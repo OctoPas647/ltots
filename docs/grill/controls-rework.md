@@ -1,6 +1,6 @@
 # Grill: controls rework + micro-stutters
 
-Status: **20 of 25 answered** (open: Q4, Q13, Q14, Q15, Q18, plus follow-ups) · started 2026-11-28
+Status: **25 of 25 answered**, follow-ups F1–F7 in progress · started 2026-11-28
 
 This is the question sheet for the visual rework of LToTS's switches, sliders and buttons, and for the micro-stutter pass. Every question has my recommended answer. Write yours under **Answer:** (or just say "rec" to take mine). Nothing in the app is changed until the questions are answered.
 
@@ -67,7 +67,7 @@ Rec: **replace it completely**, with no extra setting. Every extra style is one 
 
 **Q4. Should the knob also be draggable (slide it like iOS) or tap only?**
 Rec: **both**. Tap toggles; dragging the glass knob past halfway toggles on release.
-**Answer:**
+**Answer:** Yes, both (tap and drag).
 
 **Q5. The 2 checkboxes (Downloads multi-select, Library "shown" list): become the new switch, or stay checkboxes restyled to match (glow + springy tick)?**
 Rec: **stay checkboxes, restyled**. A list of switches reads like settings, not a selection.
@@ -107,15 +107,15 @@ Rec: **yes**. A glowing fill would cover the colours you're picking from.
 
 **Q13. Stepped sliders (pitch: 25 positions): show small tick dots on the bar, or keep them hidden like now? Add a tiny haptic tick per step?**
 Rec: **hidden dots + haptic tick per step**.
-**Answer:**
+**Answer:** Dots invisible. No haptics (see Q18).
 
 **Q14. Uiverse has a 5 s `height` transition that never actually fires (nothing changes the height). Should the bar get thicker while held instead (e.g. 14 → 18 dp), on top of the thumb growing?**
 Rec: **no**. Only the thumb grows, so the rows below don't jump.
-**Answer:**
+**Answer:** Yes, only the thumb grows.
 
 **Q15. With Outlines on, the bar gets a 1 dp outline like now (third slider in the picture). Should the glass thumb get a stronger rim then too, so it shows on a black accent?**
 Rec: **yes**.
-**Answer:**
+**Answer:** Make it a setting (details in F2).
 
 ---
 
@@ -135,7 +135,7 @@ Rec: **yes**, on `GlassCircleButton` and the bottom bar.
 
 **Q18. Haptics on every switch flip and button press (light tick)?**
 Rec: **yes for switches and stepped sliders, no for ordinary buttons**. Ticks on everything gets tiring.
-**Answer:**
+**Answer:** No haptics anywhere in these controls.
 
 ---
 
@@ -176,6 +176,18 @@ Rec: **branch + PR**. It's a big visual change and the PR doubles as documentati
 
 ---
 
+## Follow-ups
+
+**F1. Glass knob at rest:** always clear liquid glass with a white rim; swells into a bigger lens while held. **Answer:** Yes.
+**F2. Outlines thumb rim:** brighter white rim on the glass thumb. **Answer:** Make it a setting.
+**F3. Glass knob vs Smoothness:** follow Smoothness (Full blur+bend, Balanced bend, Light plain white). **Answer:** Yes, but let the user choose.
+**F4. Performance log:** Settings › Performance screen (per-area avg FPS, stutters, worst frame) + Share log; FPS counter on screen only when toggled. **Answer:** Yes.
+**F5. Tracker:** on by default, only while the screen is on, logs Smoothness level and app version. **Answer:** Yes.
+**F6. Order:** tracker alone first, then Request 1, then Request 2. **Answer:** Yes.
+**F7. Get tab intro (`UI_CHANGES_FOR_CLAUDE.txt`):** in the Request 1 push. **Answer:** Yes.
+
+---
+
 ## Decisions log
 
 Filled in as answers come in.
@@ -198,3 +210,10 @@ Filled in as answers come in.
 | Q21 | Seek bar glides every frame on the Playing tab; stops on screen off |
 | Q22 | Add Baseline Profile (CI-generated) |
 | Q23 | Measure with gfxinfo over ADB before/after |
+| Q4 | Switch: tap or drag the knob past halfway |
+| Q13/Q14 | Pitch stops invisible; bar keeps its thickness, only the thumb grows |
+| Q18 | No haptics in these controls |
+| F1 | Knob/thumb always liquid glass, swells while held |
+| F4/F5 | Settings › Performance log + Share log; on-screen FPS counter only when toggled; tracker on by default, screen-on only |
+| F6 | Order: tracker → Request 1 → Request 2 |
+| F7 | Get tab intro moves out of the glass panel in Request 1 |
