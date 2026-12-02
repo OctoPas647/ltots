@@ -1,6 +1,6 @@
 # Grill: controls rework + micro-stutters
 
-Status: **4 of 25 answered** (Q1, Q8, Q16, Q24) · started 2026-11-28
+Status: **20 of 25 answered** (open: Q4, Q13, Q14, Q15, Q18, plus follow-ups) · started 2026-11-28
 
 This is the question sheet for the visual rework of LToTS's switches, sliders and buttons, and for the micro-stutter pass. Every question has my recommended answer. Write yours under **Answer:** (or just say "rec" to take mine). Nothing in the app is changed until the questions are answered.
 
@@ -35,7 +35,7 @@ Credits that go at the top of the new code:
 
 **Q0. OK to do it in this order: Request 1 first, then Request 2 in a new request?**
 Rec: yes.
-**Answer:**
+**Answer:** Yes.
 
 ---
 
@@ -59,11 +59,11 @@ Rec: **B**. "Apple buttons" + Uiverse can only both be true with B, and it ties 
 
 **Q2. Colour when on: your accent (Look › Colours), or Uiverse's fixed blue `#0974f1`?**
 Rec: **accent**, so it follows profiles, cover colours and AMOLED themes like everything else.
-**Answer:**
+**Answer:** Accent, the same way as everything so far.
 
 **Q3. The new switch replaces the Nothing-style red-dot switch everywhere (all 42 rows). Fine to lose the Nothing look completely, or keep it as a choice?**
 Rec: **replace it completely**, with no extra setting. Every extra style is one more thing to keep working.
-**Answer:**
+**Answer:** Yes, replace completely.
 
 **Q4. Should the knob also be draggable (slide it like iOS) or tap only?**
 Rec: **both**. Tap toggles; dragging the glass knob past halfway toggles on release.
@@ -71,11 +71,11 @@ Rec: **both**. Tap toggles; dragging the glass knob past halfway toggles on rele
 
 **Q5. The 2 checkboxes (Downloads multi-select, Library "shown" list): become the new switch, or stay checkboxes restyled to match (glow + springy tick)?**
 Rec: **stay checkboxes, restyled**. A list of switches reads like settings, not a selection.
-**Answer:**
+**Answer:** Yes, stay checkboxes, restyled.
 
 **Q6. Motion: Uiverse uses a fixed 0.4 s curve with overshoot. In the app I'd make it a spring with the same overshoot, which can be caught mid-way and follows your Profile › motion firmness. OK?**
 Rec: **yes, spring**.
-**Answer:**
+**Answer:** Yes, spring.
 
 ---
 
@@ -83,7 +83,7 @@ Rec: **yes, spring**.
 
 **Q7. Orientation: the Uiverse slider is vertical (rotated 270°). Keep all app sliders horizontal like in the picture?**
 Rec: **horizontal**. Vertical would break every row layout.
-**Answer:**
+**Answer:** Yes, horizontal.
 
 **Q8. "Transparent button on top": is the clear glass circle in the picture what you meant (30 dp, white rim, see-through, grows a bit while held)?**
 Rec: **yes, as drawn**.
@@ -91,19 +91,19 @@ Rec: **yes, as drawn**.
 
 **Q9. Glow: Uiverse's glow is a soft blurred front edge *inside* the bar (that's what the picture shows). Add a halo *outside* the bar as well?**
 Rec: **inside only** (faithful to Uiverse). It's also drawn as a gradient, not a real blur, so it costs nothing on a low-end phone.
-**Answer:**
+**Answer:** Inside only. Also: the knobs themselves (switch knob, slider thumb) must be real liquid glass that refracts what's behind them.
 
 **Q10. Level colour: accent everywhere (seek bar too), or Uiverse green `#92ff77`?**
 Rec: **accent**.
-**Answer:**
+**Answer:** Accent (from Q8).
 
 **Q11. Bar thickness: Uiverse 15 px with 5 px corners (≈ 14 dp, slightly rounded rectangle) vs. now 10 dp full pill. Keep the 5 px corners, or round them into a pill?**
 Rec: **Uiverse corners** (6 dp). The touch area stays 48 dp tall either way.
-**Answer:**
+**Answer:** Yes, Uiverse corners.
 
 **Q12. Look › Colours gradient sliders (hue / saturation / brightness): keep the rainbow and only swap the thumb for the glass one, like the picture?**
 Rec: **yes**. A glowing fill would cover the colours you're picking from.
-**Answer:**
+**Answer:** Yes, only the thumb changes (from Q8).
 
 **Q13. Stepped sliders (pitch: 25 positions): show small tick dots on the bar, or keep them hidden like now? Add a tiny haptic tick per step?**
 Rec: **hidden dots + haptic tick per step**.
@@ -131,7 +131,7 @@ Rec: **(c)**, with dialog text buttons getting only the spring, no glow.
 
 **Q17. iOS 26 glass press on the round glass buttons: while pressed the button swells ~6 %, its glass brightens, and a highlight follows your finger. OK?**
 Rec: **yes**, on `GlassCircleButton` and the bottom bar.
-**Answer:**
+**Answer:** Yes.
 
 **Q18. Haptics on every switch flip and button press (light tick)?**
 Rec: **yes for switches and stepped sliders, no for ordinary buttons**. Ticks on everything gets tiring.
@@ -153,22 +153,22 @@ Rec: **yes for switches and stepped sliders, no for ordinary buttons**. Ticks on
 - [ ] the background colour drift
 - [ ] other: …
 
-**Answer:**
+**Answer:** Flipping between the app's menus, and sometimes while scrolling. Wants the app to track its own FPS and stutters and log them, so he can see which areas need the most work.
 
 **Q20. Does it happen with Smoothness set to Full only, or also on Balanced/Light? What is your Smoothness set to now (Automatic may have stepped you down)?**
-**Answer:**
+**Answer:** Not known; the in-app tracker (Q19) should record it.
 
 **Q21. Found in the code: the seek bar position is refreshed every 250 ms, so the thumb jumps 4 times a second instead of gliding. Fix: move it smoothly every frame between refreshes, only while the Playing tab is on screen (screen-rest and screen-off stay untouched).**
 Rec: **yes**. Small battery cost, only while you look at it.
-**Answer:**
+**Answer:** Yes, and it must stop when the screen turns off.
 
 **Q22. Found in the build: there is no Baseline Profile. Every screen stutters the first few times after an install/update because Android hasn't compiled that code ahead of time yet. Fix: add `profileinstaller` and a baseline profile generated in CI. Your APK gets a bit bigger (~100 KB).**
 Rec: **yes**. This is usually the biggest win for "micro-stutters" in Compose apps.
-**Answer:**
+**Answer:** Yes.
 
 **Q23. Can you measure on the Xiaomi over ADB before and after (I give you the exact commands: `dumpsys gfxinfo` per screen, and optionally a Perfetto trace)?** Without numbers I can only fix what the code shows.
 Rec: **yes, gfxinfo at least**.
-**Answer:**
+**Answer:** Yes.
 
 **Q24. Push target for both requests: straight to `main` like your last batches (CI builds the APK), or a branch + PR so your consultant can see the diff for the diploma project?**
 Rec: **branch + PR**. It's a big visual change and the PR doubles as documentation for the project.
@@ -186,3 +186,15 @@ Filled in as answers come in.
 | Q8/Q10/Q12 | Slider = clear glass thumb on a glowing accent bar, horizontal, no icon; gradient sliders keep their rainbow |
 | Q16 | New feel on everything tappable; dialog text buttons get only the spring |
 | Q24 | Push straight to main |
+| Q0 | Request 1 (switches + sliders) first, Request 2 (feel + stutters) after |
+| Q2/Q10 | Switch and slider colour = accent |
+| Q3 | Nothing-style switch removed everywhere, no setting |
+| Q5 | Checkboxes stay checkboxes, restyled |
+| Q6 | Switch motion = interruptible spring following motion firmness |
+| Q7/Q11/Q9 | Sliders horizontal, ~14 dp bar with 6 dp corners, glow inside the bar only |
+| Q9 | Switch knob and slider thumb are real liquid glass (refract what's behind) |
+| Q17 | iOS 26 glass press on round glass buttons + bottom bar |
+| Q19/Q20 | Stutters: switching menus, sometimes scrolling. Add in-app FPS/stutter tracking + log |
+| Q21 | Seek bar glides every frame on the Playing tab; stops on screen off |
+| Q22 | Add Baseline Profile (CI-generated) |
+| Q23 | Measure with gfxinfo over ADB before/after |
