@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -84,7 +82,7 @@ internal fun LibraryFilterDialog(tracks: List<Track>, settings: AppSettings, onD
                             }.padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Checkbox(shown, null, colors = CheckboxDefaults.colors(checkedColor = pal.accent))
+                            com.ltots.app.ui.components.LCheckbox(shown, null)
                             Text(name, color = if (shown) pal.text else pal.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Text("$count", color = pal.textFaint, style = MaterialTheme.typography.bodySmall)
                         }

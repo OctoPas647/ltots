@@ -237,6 +237,8 @@ object ThemeState {
         libraryHeaderGlass = cur.libraryHeaderGlass,
         libraryStatusBar = cur.libraryStatusBar,
         sliderOutlines = cur.sliderOutlines,
+        thumbRim = cur.thumbRim,
+        knobGlass = cur.knobGlass,
         scrollbarShow = cur.scrollbarShow,
         scrollbarFullHeight = cur.scrollbarFullHeight,
         playingTopFade = cur.playingTopFade,

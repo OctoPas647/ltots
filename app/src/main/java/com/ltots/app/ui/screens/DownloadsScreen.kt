@@ -51,8 +51,6 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -470,11 +468,10 @@ private fun CollectionContent(c: Collection, onToast: (String) -> Unit, onArtist
         itemsIndexed(c.tracks, key = { idx, it -> "t$idx-" + it.videoId }) { _, t ->
             val on = t.videoId in selected
             ItemRow(t, onClick = { if (on) selected.remove(t.videoId) else selected.add(t.videoId) }, leading = {
-                Checkbox(
+                com.ltots.app.ui.components.LCheckbox(
                     checked = on || done.containsKey(t.videoId),
                     onCheckedChange = { if (it) selected.add(t.videoId) else selected.remove(t.videoId) },
                     enabled = !done.containsKey(t.videoId),
-                    colors = CheckboxDefaults.colors(checkedColor = pal.accent, uncheckedColor = pal.textFaint, checkmarkColor = pal.onAccent),
                 )
             })
         }

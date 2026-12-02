@@ -116,6 +116,16 @@ enum class IconIdle(val label: String) { NOTHING("Show nothing"), SHAPE("Keep th
 
 enum class EffectsMode(val label: String) { AUTO("Automatic"), FULL("Full"), BALANCED("Balanced"), LIGHT("Light") }
 
+/** Look › Glass › Knob glass: the switch knobs and slider thumbs. */
+enum class KnobGlass(val label: String) {
+    /** Full: blurs and bends what's under it; Balanced: only bends; Light: a plain white knob. */
+    FOLLOW("Follow Smoothness"),
+    /** Always blurs and bends, whatever Smoothness is on. */
+    ALWAYS("Always glass"),
+    /** Always a plain white knob: the lightest. */
+    PLAIN("Plain"),
+}
+
 /**
  * A colour as hue (0..360), saturation and brightness (0..1). Kept next to the colour itself so
  * the three sliders stay independent: rebuilding them from the colour loses the hue and
@@ -268,6 +278,10 @@ data class ThemeConfig(
      * outline keeps the sliders visible. Off: no outlines, and its Brightness stops at 50 %.
      */
     val sliderOutlines: Boolean = false,
+    /** A brighter white rim on the slider thumbs' glass, so they show on any colour (even a black accent). */
+    val thumbRim: Boolean = true,
+    /** How the switch knobs and slider thumbs are drawn (Look › Glass). */
+    val knobGlass: KnobGlass = KnobGlass.FOLLOW,
     /** The Library's liquid-glass scroll slider on the right edge. */
     val scrollbarShow: ScrollbarShow = ScrollbarShow.SCROLLING,
     /** The slider runs down behind the mini player and nav bar; off: it ends just above them. */
@@ -478,7 +492,7 @@ object Json {
         put("freeze", t.freezeVisualizer); put("gFlow", t.gradientFlow)
         put("beat", t.coverBeat); put("beatK", t.beatStrength.toDouble()); put("beatSrc", t.beatSource.name); t.coverBarsOpacity?.let { put("coverBars", it.toDouble()) }
         put("libGlass", t.libraryHeaderGlass)
-        put("libStatus", t.libraryStatusBar); put("sliderOutlines", t.sliderOutlines); put("sbShow", t.scrollbarShow.name); put("sbFull", t.scrollbarFullHeight)
+        put("libStatus", t.libraryStatusBar); put("sliderOutlines", t.sliderOutlines); put("thumbRim", t.thumbRim); put("knobGlass", t.knobGlass.name); put("sbShow", t.scrollbarShow.name); put("sbFull", t.scrollbarFullHeight)
         put("tFade", t.playingTopFade); put("tFadeS", t.topFadeStart.toDouble()); put("tFadeL", t.topFadeLength.toDouble())
         put("tFadeD", t.topFadeDarkness.toDouble()); put("glowDown", t.glowReachDown.toDouble())
     }
@@ -548,6 +562,8 @@ object Json {
             libraryHeaderGlass = o.optBoolean("libGlass", d.libraryHeaderGlass),
             libraryStatusBar = o.optBoolean("libStatus", d.libraryStatusBar),
             sliderOutlines = o.optBoolean("sliderOutlines", d.sliderOutlines),
+            thumbRim = o.optBoolean("thumbRim", d.thumbRim),
+            knobGlass = runCatching { KnobGlass.valueOf(o.optString("knobGlass")) }.getOrDefault(d.knobGlass),
             scrollbarShow = runCatching { ScrollbarShow.valueOf(o.optString("sbShow")) }.getOrDefault(d.scrollbarShow),
             scrollbarFullHeight = o.optBoolean("sbFull", d.scrollbarFullHeight),
             playingTopFade = o.optBoolean("tFade", d.playingTopFade),

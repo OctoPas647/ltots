@@ -209,48 +209,6 @@ internal fun rememberThrottled(everyMs: Long, onChange: (Float) -> Unit): Thrott
     return t
 }
 
-/** The app's slider: with Outlines on (Look > Colours) it has an outline, so it shows at any colour. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-fun LSlider(
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    onValueChangeFinished: (() -> Unit)? = null,
-    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
-    steps: Int = 0,
-    colors: androidx.compose.material3.SliderColors = SliderDefaults.colors(),
-) {
-    if (!LocalThemeConfig.current.sliderOutlines) {
-        Slider(
-            value = value, onValueChange = onValueChange, modifier = modifier, enabled = enabled,
-            onValueChangeFinished = onValueChangeFinished, valueRange = valueRange, steps = steps, colors = colors,
-        )
-        return
-    }
-    val pal = LocalPalette.current
-    val edge = pal.text.copy(alpha = 0.8f)
-    val pill = RoundedCornerShape(50)
-    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f)
-    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-    Slider(
-        value = value, onValueChange = onValueChange, modifier = modifier, enabled = enabled,
-        onValueChangeFinished = onValueChangeFinished, colors = colors,
-        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-        steps = steps,
-        thumb = {
-            Box(Modifier.size(22.dp).clip(CircleShape).background(pal.accent).border(1.5.dp, edge, CircleShape))
-        },
-        track = {
-            Box(Modifier.fillMaxWidth().height(10.dp).clip(pill).background(pal.text.copy(alpha = 0.08f)).border(1.dp, edge, pill)) {
-                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(pal.accent))
-            }
-        },
-        valueRange = valueRange,
-    )
-}
-
 @Composable
 fun SwitchRow(
     label: String,
@@ -275,53 +233,6 @@ fun SwitchRow(
         LSwitch(checked, onChange, enabled = enabled)
     }
 }
-
-/**
- * The app's on/off switch, in the style of Nothing's phones: flat and monochrome. On: a solid
- * white track with the red dot. Off: a dark track with a thin outline and a grey dot. The dot is
- * the same size either way; only its place and colour change.
- */
-@Composable
-fun LSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val pal = LocalPalette.current
-    val pos by androidx.compose.animation.core.animateFloatAsState(
-        if (checked) 1f else 0f, androidx.compose.animation.core.tween(140), label = "switch",
-    )
-    val onTrack = if (pal.dark) Color.White else Color(0xFF111111)
-    val track = androidx.compose.ui.graphics.lerp(pal.text.copy(alpha = 0.07f), onTrack, pos)
-    val thumb = androidx.compose.ui.graphics.lerp(pal.text.copy(alpha = 0.5f), NothingRed, pos)
-    val border = pal.text.copy(alpha = 0.42f * (1f - pos))
-    Box(
-        modifier
-            .size(width = SwitchW, height = SwitchH)
-            .clip(RoundedCornerShape(50))
-            .background(track)
-            .border(1.dp, border, RoundedCornerShape(50))
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = androidx.compose.material3.ripple(bounded = false, radius = 22.dp),
-                role = androidx.compose.ui.semantics.Role.Switch,
-                onValueChange = onChange,
-            ),
-    ) {
-        val travel = SwitchW - SwitchH
-        Box(
-            Modifier
-                .padding(SwitchPad)
-                .offset(x = travel * pos)
-                .size(SwitchH - SwitchPad * 2)
-                .clip(CircleShape)
-                .background(thumb)
-        )
-    }
-}
-
-private val NothingRed = Color(0xFFD71921)
-private val SwitchW = 52.dp
-private val SwitchH = 30.dp
-private val SwitchPad = 7.dp
 
 /** Small pill-shaped choice chip. */
 @Composable

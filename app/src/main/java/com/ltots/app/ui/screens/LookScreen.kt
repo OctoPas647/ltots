@@ -182,6 +182,19 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                 )
                 LabeledSlider("Frost / tint", cfg.glassTint, { v -> set { it.copy(glassTint = v) } }, 0f..0.7f, pct(cfg.glassTint / 0.7f))
                 LabeledSlider("Rim light", cfg.rimLight, { v -> set { it.copy(rimLight = v) } }, 0f..1f, pct(cfg.rimLight))
+                Text("Knob glass", color = pal.textDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+                com.ltots.app.ui.components.PillRow(
+                    com.ltots.app.data.KnobGlass.entries.map { it to it.label }, cfg.knobGlass,
+                    { k -> set { it.copy(knobGlass = k) } }, Modifier.padding(vertical = 8.dp),
+                )
+                Text(
+                    when (cfg.knobGlass) {
+                        com.ltots.app.data.KnobGlass.FOLLOW -> "Switch knobs and slider thumbs are clear glass that bends what's under them. Smoothness decides how much: Full blurs and bends, Balanced only bends, Light draws a plain white knob."
+                        com.ltots.app.data.KnobGlass.ALWAYS -> "Switch knobs and slider thumbs always blur and bend what's under them, whatever Smoothness is on."
+                        com.ltots.app.data.KnobGlass.PLAIN -> "Switch knobs and slider thumbs are plain white: the lightest for the phone."
+                    },
+                    color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp),
+                )
                 SwitchRow(
                     "Glass Library top", cfg.libraryHeaderGlass, { on -> set { it.copy(libraryHeaderGlass = on) } },
                     sub = "The top of the Library page (title, search, buttons) floats on one glass panel, like the bars at the bottom: the songs scroll on under it, blurred. Off: it sits straight on the background above the list.",
@@ -542,6 +555,10 @@ private fun ColorCard(cfg: ThemeConfig, set: ((ThemeConfig) -> ThemeConfig) -> U
                 "Outlines on sliders", cfg.sliderOutlines, { on -> set { it.copy(sliderOutlines = on) } },
                 sub = "On: every slider has an outline, and Brightness can go all the way down to black. Off: no outlines, and Brightness stops at 50 % so nothing disappears.",
             )
+            SwitchRow(
+                "Bright thumb rim", cfg.thumbRim, { on -> set { it.copy(thumbRim = on) } },
+                sub = "A brighter white edge round every slider's glass thumb, so it stands out on any colour, even a black accent.",
+            )
         }
     }
 }
@@ -569,27 +586,17 @@ private fun GradientSlider(
             Spacer(Modifier.weight(1f))
             Text(valueText, color = pal.text, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
         }
-        Box(
-            Modifier.fillMaxWidth().padding(vertical = 8.dp).height(26.dp)
-                .then(if (outlined) Modifier.border(1.5.dp, pal.text.copy(alpha = 0.8f), RoundedCornerShape(13.dp)) else Modifier)
-        ) {
-            Canvas(Modifier.fillMaxSize().clip(RoundedCornerShape(13.dp))) {
-                drawRect(brush)
-                val r = size.height / 2
-                val t = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
-                val x = r + (size.width - 2 * r) * t
-                drawCircle(Color.Black.copy(alpha = 0.35f), r - 1f, androidx.compose.ui.geometry.Offset(x, r),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 7f))
-                drawCircle(Color.White, r - 2f, androidx.compose.ui.geometry.Offset(x, r),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4f))
-            }
-            androidx.compose.material3.Slider(
-                value = value.coerceIn(range.start, range.endInclusive), onValueChange = { throttled.change(it) }, onValueChangeFinished = { throttled.finish() }, valueRange = range,
-                modifier = Modifier.fillMaxSize(),
-                colors = androidx.compose.material3.SliderDefaults.colors(
-                    thumbColor = Color.Transparent, activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent,
-                    activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent,
-                ),
+        // The colour strip stays; only the glass thumb sits on it (it bends the colours under it).
+        com.ltots.app.ui.components.StripSlider(
+            value = value.coerceIn(range.start, range.endInclusive), onValueChange = { throttled.change(it) },
+            onValueChangeFinished = { throttled.finish() }, valueRange = range,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        ) { layer ->
+            Box(
+                Modifier.fillMaxWidth().height(26.dp)
+                    .then(if (outlined) Modifier.border(1.5.dp, pal.text.copy(alpha = 0.8f), RoundedCornerShape(13.dp)) else Modifier)
+                    .then(layer)
+                    .clip(RoundedCornerShape(13.dp)).background(brush)
             )
         }
     }
