@@ -1,6 +1,6 @@
 # Grill: controls rework + micro-stutters
 
-Status: **25 of 25 answered**, follow-ups F1–F7 in progress · started 2026-11-28
+Status: **all answered** (25 questions + follow-ups F1–F10) · confirmed 2026-12-02 · started 2026-11-28
 
 This is the question sheet for the visual rework of LToTS's switches, sliders and buttons, and for the micro-stutter pass. Every question has my recommended answer. Write yours under **Answer:** (or just say "rec" to take mine). Nothing in the app is changed until the questions are answered.
 
@@ -185,6 +185,9 @@ Rec: **branch + PR**. It's a big visual change and the PR doubles as documentati
 **F5. Tracker:** on by default, only while the screen is on, logs Smoothness level and app version. **Answer:** Yes.
 **F6. Order:** tracker alone first, then Request 1, then Request 2. **Answer:** Yes.
 **F7. Get tab intro (`UI_CHANGES_FOR_CLAUDE.txt`):** in the Request 1 push. **Answer:** Yes.
+**F8. Bright thumb rim (from F2):** its own toggle on Look › Colours under Outlines, works with Outlines on or off, on by default. **Answer:** Yes.
+**F9. Knob glass (from F3):** a Look choice next to the glass settings: Follow Smoothness (default) / Always glass / Plain. **Answer:** Yes.
+**F10. Performance log keeps 7 days**, older entries deleted automatically; Share log sends those 7 days. **Answer:** Yes.
 
 ---
 
@@ -217,3 +220,6 @@ Filled in as answers come in.
 | F4/F5 | Settings › Performance log + Share log; on-screen FPS counter only when toggled; tracker on by default, screen-on only |
 | F6 | Order: tracker → Request 1 → Request 2 |
 | F7 | Get tab intro moves out of the glass panel in Request 1 |
+| F8 | Look › Colours › Bright thumb rim toggle, on by default |
+| F9 | Look › Knob glass: Follow Smoothness (default) / Always glass / Plain |
+| F10 | Performance log keeps 7 days |

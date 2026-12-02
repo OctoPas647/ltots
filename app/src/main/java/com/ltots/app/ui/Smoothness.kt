@@ -82,7 +82,11 @@ object Smoothness {
         val t = thread ?: HandlerThread("ltots-frame-metrics").also { it.start(); thread = it }
         val listener = Window.OnFrameMetricsAvailableListener { _, m, _ ->
             if (m.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 1L) return@OnFrameMetricsAvailableListener
-            val slow = meter.add(System.nanoTime(), m.getMetric(FrameMetrics.TOTAL_DURATION), m.getMetric(FrameMetrics.DEADLINE))
+            val total = m.getMetric(FrameMetrics.TOTAL_DURATION)
+            val deadline = m.getMetric(FrameMetrics.DEADLINE)
+            // Profile › Performance files the same timing under the page on screen.
+            PerfLog.frame(total, deadline)
+            val slow = meter.add(System.nanoTime(), total, deadline)
             if (slow) activity.runOnUiThread { tooSlow() }
         }
         meter.reset()

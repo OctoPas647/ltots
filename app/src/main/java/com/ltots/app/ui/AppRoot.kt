@@ -286,6 +286,24 @@ fun AppRoot() {
     }
     LaunchedEffect(swipeNote) { CrashReport.note("swipe between tabs", swipeNote) }
     LaunchedEffect(effects) { CrashReport.note("smoothness", effects.name) }
+
+    // Profile › Performance: which page the frames belong to, and when they're a page switch.
+    val settledTab = Tab.entries[pager.settledPage.coerceIn(0, Tab.entries.lastIndex)]
+    val perfArea = when (overlay) {
+        Overlay.SOUND -> "Sound"
+        Overlay.EQ -> "EQ"
+        Overlay.ROOMS -> "Rooms"
+        null -> when {
+            settledTab == Tab.PLAYER && historyOpen -> "History"
+            settledTab == Tab.PROFILE && lookOpen -> "Look"
+            else -> settledTab.label
+        }
+    }
+    LaunchedEffect(perfArea) { PerfLog.enter(perfArea) }
+    LaunchedEffect(pager) { snapshotFlow { pager.isScrollInProgress }.collect { PerfLog.moving(it) } }
+    val perfSmooth = effects.name.lowercase().replaceFirstChar { it.uppercase() } +
+        if (cfg.effects == com.ltots.app.data.EffectsMode.AUTO) " (Automatic)" else ""
+    LaunchedEffect(perfSmooth) { PerfLog.smoothness(perfSmooth) }
     LaunchedEffect(overlay) { CrashReport.note("overlay", overlay?.name ?: "none") }
     LaunchedEffect(lookOpen) { CrashReport.note("profile tab shows", if (lookOpen) "Look" else "Profile") }
 
@@ -425,6 +443,8 @@ fun AppRoot() {
         com.ltots.app.ui.components.SignInOverlay()
         // Rooms: the code to compare when two phones meet for the first time.
         com.ltots.app.ui.screens.RoomPairingDialog()
+        // Profile › Performance › FPS counter on screen (only when switched on).
+        PerfOverlay(Modifier.align(Alignment.TopCenter))
     }
 }
 

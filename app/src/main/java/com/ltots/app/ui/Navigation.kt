@@ -146,6 +146,8 @@ class BarCollapse internal constructor(private val scope: CoroutineScope, privat
         }
 
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            // Profile › Performance: frames right after this count as scrolling.
+            if (consumed != Offset.Zero) PerfLog.scrolled()
             if (available.y > 0.5f) {
                 // Pulled down past the top of a list (or a fling ran into it): show everything.
                 expand()

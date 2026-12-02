@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
         applySystemBars()
         com.ltots.app.ui.Smoothness.init()
+        com.ltots.app.ui.PerfLog.init(this)
         setContent {
             val cfg by ThemeState.config.collectAsState()
             // A page can hide the status bar while it's open (the Library, by default).
@@ -110,6 +111,8 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         stopWatching?.invoke()
         stopWatching = null
+        // Profile › Performance: what was counted is saved as LToTS leaves the screen.
+        kotlin.concurrent.thread(name = "ltots-perf-save") { runCatching { com.ltots.app.ui.PerfLog.flush() } }
         super.onPause()
     }
 

@@ -160,6 +160,8 @@ fun ProfileScreen(top: @Composable () -> Unit = {}) {
         Spacer(Modifier.height(12.dp))
         AppSettingsCard()
         Spacer(Modifier.height(12.dp))
+        PerformanceCard()
+        Spacer(Modifier.height(12.dp))
         CrashReportsCard()
 
         Spacer(Modifier.height(12.dp))
