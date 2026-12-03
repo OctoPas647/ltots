@@ -637,8 +637,25 @@ private fun SeekBar(player: PlayerUi) {
     val pal = LocalPalette.current
     var dragging by remember { mutableStateOf<Float?>(null) }
     val dur = player.durationMs.coerceAtLeast(1)
+    // The bar glides with every frame while the song plays and this tab is on screen, instead of
+    // jumping 4 times a second. The player works out its position itself between updates, so
+    // asking each frame costs nothing. It stops when the screen turns off or LToTS leaves the
+    // screen (no frames then), while paused, and while the app rests untouched.
+    val glide = remember { androidx.compose.runtime.mutableLongStateOf(-1L) }
+    val resting by com.ltots.app.ui.ScreenRest.resting.collectAsState()
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.LaunchedEffect(player.isPlaying, resting, player.controller) {
+        glide.longValue = -1L
+        if (!player.isPlaying || resting) return@LaunchedEffect
+        while (true) {
+            com.ltots.app.ui.awaitOnScreen(lifecycle)
+            androidx.compose.runtime.withFrameNanos { }
+            glide.longValue = player.controller?.currentPosition ?: -1L
+        }
+    }
+    val shownMs = glide.longValue.takeIf { it >= 0 } ?: player.positionMs
     com.ltots.app.ui.components.LSlider(
-        value = dragging ?: (player.positionMs.toFloat() / dur).coerceIn(0f, 1f),
+        value = dragging ?: (shownMs.toFloat() / dur).coerceIn(0f, 1f),
         onValueChange = { dragging = it },
         onValueChangeFinished = { dragging?.let { player.controller?.seekTo((it * dur).toLong()) }; dragging = null },
         colors = SliderDefaults.colors(thumbColor = pal.text, activeTrackColor = pal.accent, inactiveTrackColor = pal.text.copy(alpha = 0.15f)),

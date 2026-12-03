@@ -28,6 +28,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.ltots.app.CrashReport
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CoroutineScope
@@ -83,6 +88,64 @@ fun Modifier.pressScale(source: androidx.compose.foundation.interaction.Interact
         }
     }
     graphicsLayer { val s = scale.value; scaleX = s; scaleY = s }
+}
+
+/**
+ * iOS 26's liquid-glass press, for the round glass buttons and the bottom bar's tabs: while a
+ * finger is on it the glass swells a little ([swell], about 6 %), brightens, and a soft light sits
+ * under the finger and follows it as it moves. Let go and it springs back. It replaces the ripple.
+ * Everything here is read while drawing, so a press costs no rebuilding.
+ */
+fun Modifier.glassPress(
+    source: androidx.compose.foundation.interaction.InteractionSource,
+    shape: androidx.compose.ui.graphics.Shape,
+    swell: Float = 1.06f,
+): Modifier = composed {
+    val press = remember { androidx.compose.animation.core.Animatable(0f) }
+    // Where the finger is, in this element's own coordinates (only read while drawing).
+    val finger = remember { mutableStateOf(Offset.Unspecified) }
+    androidx.compose.runtime.LaunchedEffect(source) {
+        source.interactions.collect { i ->
+            when (i) {
+                is androidx.compose.foundation.interaction.PressInteraction.Press -> {
+                    finger.value = i.pressPosition
+                    launch { press.animateTo(1f, Springs.press) }
+                }
+                is androidx.compose.foundation.interaction.PressInteraction.Release,
+                is androidx.compose.foundation.interaction.PressInteraction.Cancel -> launch { press.animateTo(0f, Springs.release) }
+            }
+        }
+    }
+    this
+        // Follow the finger without taking the touch from the button.
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    e.changes.firstOrNull()?.let { if (it.pressed) finger.value = it.position }
+                }
+            }
+        }
+        .graphicsLayer { val s = 1f + (swell - 1f) * press.value; scaleX = s; scaleY = s }
+        .drawWithContent {
+            drawContent()
+            val p = press.value
+            if (p <= 0.01f) return@drawWithContent
+            val clip = androidx.compose.ui.graphics.Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithContent)) }
+            clipPath(clip) {
+                // Brighter all over…
+                drawRect(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f * p))
+                // …and a soft light under the finger.
+                val at = finger.value.takeIf { it.isSpecified } ?: center
+                drawCircle(
+                    androidx.compose.ui.graphics.Brush.radialGradient(
+                        listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.30f * p), androidx.compose.ui.graphics.Color.Transparent),
+                        center = at, radius = size.maxDimension * 0.7f,
+                    ),
+                    radius = size.maxDimension * 0.7f, center = at,
+                )
+            }
+        }
 }
 
 /**

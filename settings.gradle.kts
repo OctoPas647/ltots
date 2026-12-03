@@ -14,3 +14,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "LToTS"
 include(":app")
+// Makes the Baseline Profile on an emulator (CI: .github/workflows/baseline-profile.yml).
+include(":baselineprofile")

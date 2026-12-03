@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -86,6 +88,10 @@ class ControlsShotTest {
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        com.ltots.app.ui.glass.GlassCircleButton({}, Modifier.size(56.dp).testTag("glassBtn")) {
+                            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Favorite, null, tint = pal.text)
+                        }
+                        Spacer(Modifier.width(12.dp))
                         var c by remember { mutableStateOf(true) }
                         LCheckbox(c, { c = it })
                         LCheckbox(false, {})
@@ -104,6 +110,7 @@ class ControlsShotTest {
         // A finger on one switch and one slider, to see the glass swell.
         rule.onNodeWithTag("held").performTouchInput { down(center) }
         rule.onNodeWithTag("pitch").performTouchInput { down(1, center) }
+        rule.onNodeWithTag("glassBtn").performTouchInput { down(2, center + androidx.compose.ui.geometry.Offset(-width * 0.2f, -height * 0.2f)) }
         rule.mainClock.advanceTimeBy(600)
         rule.waitForIdle()
         captureScreenRoboImage("build/ui-shots/70_controls_glass.png")

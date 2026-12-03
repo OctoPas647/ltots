@@ -83,6 +83,15 @@ android {
         debug {
             applicationIdSuffix = ".debug"
         }
+        // The release build, installable next to it, used only to record the Baseline Profile
+        // on an emulator (see baselineprofile/). Nothing is renamed in release builds, so the
+        // profile it records matches the real app.
+        create("benchmark") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".benchmark"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
     }
 
     compileOptions {
@@ -158,6 +167,10 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
+    // Installs the Baseline Profile (src/main/baseline-prof.txt + the libraries' own) when the
+    // APK is installed by hand, not from a store: screens are compiled ahead of time instead of
+    // stuttering the first few times they're used after an install or update.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
     val media3 = "1.11.1"
     implementation("androidx.media3:media3-exoplayer:$media3")

@@ -1,6 +1,6 @@
 package com.ltots.app.ui.glass
 
-import com.ltots.app.ui.pressScale
+import com.ltots.app.ui.glassPress
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -205,11 +205,12 @@ fun GlassCircleButton(
     val touch = remember { MutableInteractionSource() }
     Box(
         modifier
-            .pressScale(touch, 0.9f)
+            // iOS 26 glass press: swells, brightens, a light follows the finger (no ripple).
+            .glassPress(touch, CircleShape)
             .glass(CircleShape, strength = 0.7f)
             .then(if (highlighted) Modifier.background(pal.accent, CircleShape) else Modifier)
             .clip(CircleShape)
-            .clickable(touch, indication = androidx.compose.material3.ripple(), onClick = onClick),
+            .clickable(touch, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
         content = content,
     )

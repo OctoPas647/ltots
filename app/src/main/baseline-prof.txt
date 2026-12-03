@@ -1,0 +1,9 @@
+# LToTS Baseline Profile: the code compiled ahead of time when the APK is installed, so screens
+# don't stutter the first few times they're used after an install or update.
+#
+# This starter version covers all of LToTS's own code. The real one, recorded on an emulator
+# while it opens every tab, scrolls and switches pages, replaces this file from CI
+# (.github/workflows/baseline-profile.yml). Compose, Media3 and the other libraries bring
+# their own profiles, which are added automatically.
+HSPLcom/ltots/app/**;->**(**)**
+Lcom/ltots/app/**;

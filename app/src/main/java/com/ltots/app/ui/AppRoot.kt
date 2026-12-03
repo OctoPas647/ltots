@@ -608,8 +608,9 @@ private fun NavBar(bar: BarCollapse, indicator: Animatable<Float, AnimationVecto
                 val on = t == selected
                 val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 Box(
-                    Modifier.weight(1f).fillMaxHeight().pressScale(touch, 0.9f).clip(RoundedCornerShape(50))
-                        .clickable(touch, androidx.compose.material3.ripple()) { onSelect(t) },
+                    // iOS 26 glass press on the tab: swells, brightens, a light follows the finger.
+                    Modifier.weight(1f).fillMaxHeight().glassPress(touch, RoundedCornerShape(50)).clip(RoundedCornerShape(50))
+                        .clickable(touch, indication = null) { onSelect(t) },
                     contentAlignment = Alignment.Center,
                 ) {
                     // Full size: icon above its label. Compact: the label fades away and the
