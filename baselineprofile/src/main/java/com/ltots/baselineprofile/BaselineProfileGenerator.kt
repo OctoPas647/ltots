@@ -23,7 +23,7 @@ class BaselineProfileGenerator {
     private val tabs = listOf("Library", "Playing", "Get", "Profile", "Home")
 
     @Test
-    fun generate() = rule.collect(packageName = pkg, includeInStartupProfile = true) {
+    fun generate() = rule.collect(packageName = pkg) {
         // No permission questions in the way of the taps.
         for (p in listOf("POST_NOTIFICATIONS", "READ_MEDIA_AUDIO", "RECORD_AUDIO", "BLUETOOTH_CONNECT")) {
             device.executeShellCommand("pm grant $pkg android.permission.$p")

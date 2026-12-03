@@ -64,7 +64,11 @@ jobs:
       - name: Save the profile
         run: |
           set -e
-          found=$(find baselineprofile/build/outputs -name '*-baseline-prof.txt' ! -name '*startup*' | head -n 1)
+          # The recorder writes "…-baseline-prof.txt" (older versions "…-startup-prof.txt"), plus a
+          # dated copy of the same; take the undated one.
+          out=baselineprofile/build/outputs/connected_android_test_additional_output
+          found=$(find "$out" -name '*-baseline-prof.txt' ! -name '*-20[0-9][0-9]-*' | head -n 1)
+          [ -z "$found" ] && found=$(find "$out" -name '*-startup-prof.txt' ! -name '*-20[0-9][0-9]-*' | head -n 1)
           if [ -z "$found" ]; then echo "No profile was recorded"; find baselineprofile/build/outputs -type f | head -50; exit 1; fi
           {
             echo "# LToTS Baseline Profile, recorded on an emulator by .github/workflows/baseline-profile.yml"
