@@ -74,6 +74,9 @@ jobs:
             echo "# LToTS Baseline Profile, recorded on an emulator by .github/workflows/baseline-profile.yml"
             echo "# on $(date -u +%Y-%m-%d). Code listed here is compiled ahead of time on install."
             grep -v '^#' "$found"
+            # Plus all of LToTS's own code, for the screens the recorder doesn't visit.
+            echo 'HSPLcom/ltots/app/**;->**(**)**'
+            echo 'Lcom/ltots/app/**;'
           } > app/src/main/baseline-prof.txt
           echo "Rules: $(grep -vc '^#' app/src/main/baseline-prof.txt)"
 

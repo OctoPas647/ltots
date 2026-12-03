@@ -2587,3 +2587,5 @@ Lkotlinx/coroutines/sync/SemaphoreKt;
 HSPLkotlinx/coroutines/sync/SemaphoreKt;-><clinit>()V
 Lkotlinx/coroutines/sync/SemaphoreSegment;
 HSPLkotlinx/coroutines/sync/SemaphoreSegment;-><init>(JLkotlinx/coroutines/sync/SemaphoreSegment;I)V
+HSPLcom/ltots/app/**;->**(**)**
+Lcom/ltots/app/**;
