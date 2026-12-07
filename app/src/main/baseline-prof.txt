@@ -1,5 +1,5 @@
 # LToTS Baseline Profile, recorded on an emulator by .github/workflows/baseline-profile.yml
-# on 2026-12-03. Code listed here is compiled ahead of time on install.
+# on 2026-12-07. Code listed here is compiled ahead of time on install.
 L_COROUTINE/ArtificialStackFramesUnsafe;
 HSPL_COROUTINE/ArtificialStackFramesUnsafe;-><clinit>()V
 Lai/onnxruntime/OrtUtil$$ExternalSyntheticOutline3;
@@ -450,7 +450,6 @@ HSPLandroidx/room/coroutines/PooledConnectionImpl$TransactionImpl;->usePrepared(
 Landroidx/room/coroutines/RawConnectionAccessor;
 Landroidx/room/driver/SupportSQLiteConnection;
 HSPLandroidx/room/driver/SupportSQLiteConnection;-><init>(Landroidx/sqlite/db/framework/FrameworkSQLiteDatabase;)V
-HSPLandroidx/room/driver/SupportSQLiteConnection;->prepare(Ljava/lang/String;)Landroidx/room/driver/SupportSQLiteStatement;
 HSPLandroidx/room/driver/SupportSQLiteConnection;->prepare(Ljava/lang/String;)Landroidx/sqlite/SQLiteStatement;
 Landroidx/room/driver/SupportSQLiteConnectionPool;
 HSPLandroidx/room/driver/SupportSQLiteConnectionPool;-><init>(Landroidx/room/ObservedTableVersions;)V
@@ -472,7 +471,6 @@ HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->
 HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->bindText(ILjava/lang/String;)V
 HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->close()V
 HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->ensureCapacity(II)V
-HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->ensureCursor()V
 HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->getBlob(I)[B
 HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->getColumnCount()I
 HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->getColumnName(I)Ljava/lang/String;
@@ -791,6 +789,7 @@ PLandroidx/work/impl/WorkerWrapper$Resolution$Failed;-><init>()V
 Landroidx/work/impl/WorkerWrapper$Resolution$Finished;
 PLandroidx/work/impl/WorkerWrapper$Resolution$Finished;-><init>(Landroidx/work/ListenableWorker$Result;)V
 Landroidx/work/impl/WorkerWrapper$Resolution$ResetWorkerStatus;
+HSPLandroidx/work/impl/WorkerWrapper$Resolution$ResetWorkerStatus;-><init>()V
 HSPLandroidx/work/impl/WorkerWrapper$Resolution$ResetWorkerStatus;-><init>(I)V
 Landroidx/work/impl/WorkerWrapper$launch$1;
 HSPLandroidx/work/impl/WorkerWrapper$launch$1;-><init>(Landroidx/work/impl/WorkerWrapper;Lkotlin/coroutines/Continuation;B)V
@@ -1563,7 +1562,6 @@ Lcom/ltots/app/ui/theme/ThemeKt$$ExternalSyntheticLambda0;
 HSPLcom/ltots/app/ui/theme/ThemeKt$$ExternalSyntheticLambda0;-><init>(B)V
 Lcom/ltots/app/ui/theme/ThemeKt$$ExternalSyntheticLambda3;
 HSPLcom/ltots/app/ui/theme/ThemeKt$$ExternalSyntheticLambda3;-><init>(B)V
-HSPLcom/ltots/app/ui/theme/ThemeKt$$ExternalSyntheticLambda3;->invoke(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
 Lcom/ltots/app/ui/theme/ThemePreset;
 HSPLcom/ltots/app/ui/theme/ThemePreset;-><init>(Ljava/lang/String;Lcom/ltots/app/data/ThemeConfig;Ljava/lang/Boolean;)V
 Lcom/ltots/app/ui/theme/ThemeState;
@@ -1648,17 +1646,13 @@ HSPLkotlin/Unit;-><clinit>()V
 Lkotlin/UnsafeLazyImpl;
 Lkotlin/UnsignedKt;
 HSPLkotlin/UnsignedKt;->calculateNextRunTime(ZILandroidx/work/BackoffPolicy;JJIZJJJJ)J
+HPLkotlin/UnsignedKt;->contour([F)[F
 HSPLkotlin/UnsignedKt;->createCoroutineUnintercepted(Lkotlin/coroutines/Continuation;Lkotlin/coroutines/Continuation;Lkotlin/jvm/functions/Function2;)Lkotlin/coroutines/Continuation;
 HSPLkotlin/UnsignedKt;->fromByteArray([B)Landroidx/work/Data;
 HSPLkotlin/UnsignedKt;->getColumnIndexOrThrow(Landroidx/sqlite/SQLiteStatement;Ljava/lang/String;)I
-HSPLkotlin/UnsignedKt;->intercepted(Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;
-HSPLkotlin/UnsignedKt;->mapCapacity(I)I
-HSPLkotlin/UnsignedKt;->minus(Ljava/util/Map;Ljava/lang/Iterable;)Ljava/util/Map;
-HSPLkotlin/UnsignedKt;->optimizeReadOnlyMap(Ljava/util/LinkedHashMap;)Ljava/util/Map;
 HSPLkotlin/UnsignedKt;->readText(Ljava/io/Reader;)Ljava/lang/String;
 HSPLkotlin/UnsignedKt;->runBlockingUninterruptible(Lkotlin/jvm/functions/Function2;)Ljava/lang/Object;
 HSPLkotlin/UnsignedKt;->toByteArrayInternalV1(Landroidx/work/Data;)[B
-HSPLkotlin/UnsignedKt;->toMap(Ljava/lang/Iterable;)Ljava/util/Map;
 PLkotlin/UnsignedKt;->voiced([F)I
 Lkotlin/collections/AbstractCollection;
 HSPLkotlin/collections/AbstractCollection;->size()I
@@ -1740,6 +1734,11 @@ HSPLkotlin/collections/EmptySet;->iterator()Ljava/util/Iterator;
 Lkotlin/collections/Grouping;
 Lkotlin/collections/IndexedValue;
 HSPLkotlin/collections/IndexedValue;-><init>(ILjava/lang/Object;)V
+Lkotlin/collections/MapsKt__MapsKt;
+HSPLkotlin/collections/MapsKt__MapsKt;->mapCapacity(I)I
+HSPLkotlin/collections/MapsKt__MapsKt;->minus(Ljava/util/Map;Ljava/lang/Iterable;)Ljava/util/Map;
+HSPLkotlin/collections/MapsKt__MapsKt;->optimizeReadOnlyMap(Ljava/util/LinkedHashMap;)Ljava/util/Map;
+HSPLkotlin/collections/MapsKt__MapsKt;->toMap(Ljava/lang/Iterable;)Ljava/util/Map;
 Lkotlin/collections/builders/ListBuilder;
 HSPLkotlin/collections/builders/ListBuilder;-><clinit>()V
 HSPLkotlin/collections/builders/ListBuilder;-><init>(I)V
@@ -1805,7 +1804,6 @@ Lkotlin/coroutines/jvm/internal/ContinuationImpl;
 HSPLkotlin/coroutines/jvm/internal/ContinuationImpl;-><init>(Lkotlin/coroutines/Continuation;)V
 HSPLkotlin/coroutines/jvm/internal/ContinuationImpl;-><init>(Lkotlin/coroutines/Continuation;Lkotlin/coroutines/CoroutineContext;)V
 HSPLkotlin/coroutines/jvm/internal/ContinuationImpl;->getContext()Lkotlin/coroutines/CoroutineContext;
-HSPLkotlin/coroutines/jvm/internal/ContinuationImpl;->releaseIntercepted()V
 Lkotlin/coroutines/jvm/internal/CoroutineStackFrame;
 Lkotlin/coroutines/jvm/internal/SuspendLambda;
 HSPLkotlin/coroutines/jvm/internal/SuspendLambda;-><init>(ILkotlin/coroutines/Continuation;)V
@@ -2003,6 +2001,7 @@ HSPLkotlinx/coroutines/AwaitKt;->SupervisorJob$default()Lkotlinx/coroutines/Supe
 HSPLkotlinx/coroutines/AwaitKt;->coroutineScope(Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 HSPLkotlinx/coroutines/AwaitKt;->delay(JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 HSPLkotlinx/coroutines/AwaitKt;->ensureActive(Lkotlin/coroutines/CoroutineContext;)V
+HSPLkotlinx/coroutines/AwaitKt;->foldCopies(Lkotlin/coroutines/CoroutineContext;Lkotlin/coroutines/CoroutineContext;Z)Lkotlin/coroutines/CoroutineContext;
 HSPLkotlinx/coroutines/AwaitKt;->from(Ljava/util/concurrent/Executor;)Lkotlinx/coroutines/CoroutineDispatcher;
 HSPLkotlinx/coroutines/AwaitKt;->getDelay(Lkotlin/coroutines/CoroutineContext;)Lkotlinx/coroutines/Delay;
 HSPLkotlinx/coroutines/AwaitKt;->getOrCreateCancellableContinuation(Lkotlin/coroutines/Continuation;)Lkotlinx/coroutines/CancellableContinuationImpl;
@@ -2012,6 +2011,7 @@ HSPLkotlinx/coroutines/AwaitKt;->launch(Lkotlinx/coroutines/CoroutineScope;Lkotl
 HSPLkotlinx/coroutines/AwaitKt;->newCoroutineContext(Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;
 HSPLkotlinx/coroutines/AwaitKt;->recoverResult(Ljava/lang/Object;)Ljava/lang/Object;
 PLkotlinx/coroutines/AwaitKt;->recoverResult(Ljava/lang/Object;)Ljava/lang/Object;
+HSPLkotlinx/coroutines/AwaitKt;->runBlockingK(Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;)Ljava/lang/Object;
 HSPLkotlinx/coroutines/AwaitKt;->unboxState(Ljava/lang/Object;)Ljava/lang/Object;
 HSPLkotlinx/coroutines/AwaitKt;->withContext(Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 Lkotlinx/coroutines/BlockingCoroutine;
@@ -2110,10 +2110,9 @@ HSPLkotlinx/coroutines/DispatchedCoroutine;->afterResume(Ljava/lang/Object;)V
 PLkotlinx/coroutines/DispatchedCoroutine;->afterResume(Ljava/lang/Object;)V
 Lkotlinx/coroutines/DispatchedTask;
 HSPLkotlinx/coroutines/DispatchedTask;-><init>(I)V
-HSPLkotlinx/coroutines/DispatchedTask;->cancelCompletedResult$kotlinx_coroutines_core(Ljava/util/concurrent/CancellationException;)V
+PLkotlinx/coroutines/DispatchedTask;->cancelCompletedResult$kotlinx_coroutines_core(Ljava/util/concurrent/CancellationException;)V
 HSPLkotlinx/coroutines/DispatchedTask;->getExceptionalResult$kotlinx_coroutines_core(Ljava/lang/Object;)Ljava/lang/Throwable;
 HSPLkotlinx/coroutines/DispatchedTask;->getSuccessfulResult$kotlinx_coroutines_core(Ljava/lang/Object;)Ljava/lang/Object;
-HSPLkotlinx/coroutines/DispatchedTask;->run()V
 HSPLkotlinx/coroutines/DispatchedTask;->takeState$kotlinx_coroutines_core()Ljava/lang/Object;
 Lkotlinx/coroutines/Dispatchers;
 HSPLkotlinx/coroutines/Dispatchers;-><clinit>()V
@@ -2136,9 +2135,9 @@ HSPLkotlinx/coroutines/EventLoopImplBase;->enqueue(Ljava/lang/Runnable;)V
 HSPLkotlinx/coroutines/EventLoopImplBase;->enqueueDelayedTasks()V
 HSPLkotlinx/coroutines/EventLoopImplBase;->enqueueImpl(Ljava/lang/Runnable;)Z
 HSPLkotlinx/coroutines/EventLoopImplBase;->isEmpty()Z
-HSPLkotlinx/coroutines/EventLoopImplBase;->processNextEvent()J
 HSPLkotlinx/coroutines/EventLoopImplBase;->schedule(JLkotlinx/coroutines/EventLoopImplBase$DelayedTask;)V
 HSPLkotlinx/coroutines/EventLoopImplBase;->scheduleResumeAfterDelay(JLkotlinx/coroutines/CancellableContinuationImpl;)V
+HSPLkotlinx/coroutines/EventLoopImplBase;->shutdown()V
 Lkotlinx/coroutines/EventLoopImplBase$DelayedResumeTask;
 HSPLkotlinx/coroutines/EventLoopImplBase$DelayedResumeTask;-><init>(Lkotlinx/coroutines/EventLoopImplBase;JLkotlinx/coroutines/CancellableContinuationImpl;)V
 HSPLkotlinx/coroutines/EventLoopImplBase$DelayedResumeTask;->run()V
@@ -2159,7 +2158,6 @@ HSPLkotlinx/coroutines/ExecutorCoroutineDispatcherImpl;-><init>(Ljava/util/concu
 HSPLkotlinx/coroutines/ExecutorCoroutineDispatcherImpl;->dispatch(Lkotlin/coroutines/CoroutineContext;Ljava/lang/Runnable;)V
 HSPLkotlinx/coroutines/ExecutorCoroutineDispatcherImpl;->equals(Ljava/lang/Object;)Z
 HSPLkotlinx/coroutines/ExecutorCoroutineDispatcherImpl;->scheduleResumeAfterDelay(JLkotlinx/coroutines/CancellableContinuationImpl;)V
-PLkotlinx/coroutines/ExecutorCoroutineDispatcherImpl;->scheduleResumeAfterDelay(JLkotlinx/coroutines/CancellableContinuationImpl;)V
 Lkotlinx/coroutines/GlobalScope;
 HSPLkotlinx/coroutines/GlobalScope;-><clinit>()V
 HSPLkotlinx/coroutines/GlobalScope;->getCoroutineContext()Lkotlin/coroutines/CoroutineContext;
@@ -2240,6 +2238,7 @@ HSPLkotlinx/coroutines/JobSupport$Finishing;->addExceptionLocked(Ljava/lang/Thro
 HSPLkotlinx/coroutines/JobSupport$Finishing;->getList()Lkotlinx/coroutines/NodeList;
 HSPLkotlinx/coroutines/JobSupport$Finishing;->getRootCause()Ljava/lang/Throwable;
 HSPLkotlinx/coroutines/JobSupport$Finishing;->isActive()Z
+PLkotlinx/coroutines/JobSupport$Finishing;->isActive()Z
 HSPLkotlinx/coroutines/JobSupport$Finishing;->isCancelling()Z
 HSPLkotlinx/coroutines/JobSupport$Finishing;->isCompleting()Z
 HSPLkotlinx/coroutines/JobSupport$Finishing;->sealLocked(Ljava/lang/Throwable;)Ljava/util/ArrayList;
@@ -2297,7 +2296,6 @@ HSPLkotlinx/coroutines/channels/BufferedChannel;->getBufferEndCounter()J
 HSPLkotlinx/coroutines/channels/BufferedChannel;->getCloseCause()Ljava/lang/Throwable;
 PLkotlinx/coroutines/channels/BufferedChannel;->getCloseCause()Ljava/lang/Throwable;
 HSPLkotlinx/coroutines/channels/BufferedChannel;->getOnReceiveCatching()Lcom/ltots/app/audio/LToTSProcessorChain;
-HSPLkotlinx/coroutines/channels/BufferedChannel;->getReceiversCounter$kotlinx_coroutines_core()J
 HSPLkotlinx/coroutines/channels/BufferedChannel;->getSendersCounter$kotlinx_coroutines_core()J
 HSPLkotlinx/coroutines/channels/BufferedChannel;->incCompletedExpandBufferAttempts$default(Lkotlinx/coroutines/channels/BufferedChannel;)V
 HSPLkotlinx/coroutines/channels/BufferedChannel;->incCompletedExpandBufferAttempts(J)V
