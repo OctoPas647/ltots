@@ -18,7 +18,7 @@ import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import com.ltots.app.CrashReport
 
 /**
@@ -32,12 +32,15 @@ import com.ltots.app.CrashReport
  *  - Failing that, the earbuds' LE announcements, when they make any, carry a strength too.
  * When neither works on a phone, the room falls back on what the playing phone can always see:
  * its Bluetooth stream stalling, and the earbuds disconnecting.
+ *
+ * Everything here asks other parts of Android (audio, Bluetooth) once a second, and each ask can
+ * wait on them, so it runs on its own thread, never the main one that draws the screen.
  */
 class EarbudLink(context: Context) {
     private val app = context.applicationContext
-    private val handler = Handler(Looper.getMainLooper())
+    private val handler = Handler(HandlerThread("LToTS-earbud-link").apply { isDaemon = true; start() }.looper)
     private val adapter: BluetoothAdapter? = app.getSystemService(BluetoothManager::class.java)?.adapter
-    private var a2dp: BluetoothA2dp? = null
+    @Volatile private var a2dp: BluetoothA2dp? = null
 
     /** The earbuds the room follows (Bluetooth address). */
     @Volatile var target: String? = null
@@ -63,7 +66,7 @@ class EarbudLink(context: Context) {
     private var gattFailures = 0
     private var gattRetryAtMs = 0L
     private var scanning = false
-    private var running = false
+    @Volatile private var running = false
 
     fun hasPermission(): Boolean =
         app.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
@@ -86,8 +89,8 @@ class EarbudLink(context: Context) {
     fun stop() {
         running = false
         handler.removeCallbacks(tick)
-        closeGatt()
-        stopScan()
+        // On the link's own thread, so it can't cross a poll() that's still running.
+        handler.post { closeGatt(); stopScan() }
         a2dp?.let { p -> runCatching { adapter?.closeProfileProxy(BluetoothProfile.A2DP, p) } }
         a2dp = null
         connected = false
