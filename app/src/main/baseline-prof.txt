@@ -1,5 +1,5 @@
 # LToTS Baseline Profile, recorded on an emulator by .github/workflows/baseline-profile.yml
-# on 2026-12-07. Code listed here is compiled ahead of time on install.
+# on 2026-12-14. Code listed here is compiled ahead of time on install.
 L_COROUTINE/ArtificialStackFramesUnsafe;
 HSPL_COROUTINE/ArtificialStackFramesUnsafe;-><clinit>()V
 Lai/onnxruntime/OrtUtil$$ExternalSyntheticOutline3;
@@ -11,8 +11,6 @@ HSPLai/onnxruntime/OrtUtil$$ExternalSyntheticOutline3;->m(ILjava/lang/String;)Lj
 PLai/onnxruntime/OrtUtil$$ExternalSyntheticOutline3;->m(ILjava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 HSPLai/onnxruntime/OrtUtil$$ExternalSyntheticOutline3;->m(JII)I
 PLai/onnxruntime/OrtUtil$$ExternalSyntheticOutline3;->m(JII)I
-HSPLai/onnxruntime/OrtUtil$$ExternalSyntheticOutline3;->m(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/StringBuilder;
-HSPLai/onnxruntime/OrtUtil$$ExternalSyntheticOutline3;->m(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 PLai/onnxruntime/OrtUtil$$ExternalSyntheticOutline3;->m(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 HSPLai/onnxruntime/OrtUtil$$ExternalSyntheticOutline3;->m(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/StringBuilder;
 HSPLai/onnxruntime/OrtUtil$$ExternalSyntheticOutline3;->m(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/StringBuilder;
@@ -92,7 +90,6 @@ Landroidx/compose/runtime/CancellationHandle;
 Landroidx/compose/runtime/Composer;
 Landroidx/compose/runtime/GapPending$keyMap$2;
 PLandroidx/compose/runtime/GapPending$keyMap$2;-><init>(Ljava/lang/Object;B)V
-HSPLandroidx/compose/runtime/GapPending$keyMap$2;->invoke()Ljava/lang/Object;
 PLandroidx/compose/runtime/GapPending$keyMap$2;->invoke()Ljava/lang/Object;
 Landroidx/compose/runtime/Latch;
 HSPLandroidx/compose/runtime/Latch;-><init>(I)V
@@ -214,9 +211,7 @@ Landroidx/emoji2/text/FontRequestEmojiCompatConfig;
 HSPLandroidx/emoji2/text/FontRequestEmojiCompatConfig;-><clinit>()V
 HSPLandroidx/emoji2/text/FontRequestEmojiCompatConfig;-><init>(Landroidx/emoji2/text/EmojiCompat$MetadataRepoLoader;)V
 Landroidx/emoji2/text/MetadataRepo;
-HSPLandroidx/emoji2/text/MetadataRepo;->cancel(Landroidx/work/impl/StartStopToken;)V
 PLandroidx/emoji2/text/MetadataRepo;->cancel(Landroidx/work/impl/StartStopToken;)V
-HSPLandroidx/emoji2/text/MetadataRepo;->track(Landroidx/work/impl/StartStopToken;)V
 PLandroidx/emoji2/text/MetadataRepo;->track(Landroidx/work/impl/StartStopToken;)V
 Landroidx/emoji2/text/flatbuffer/Table;
 HSPLandroidx/emoji2/text/flatbuffer/Table;->checkForComodification$kotlin_stdlib()V
@@ -450,6 +445,7 @@ HSPLandroidx/room/coroutines/PooledConnectionImpl$TransactionImpl;->usePrepared(
 Landroidx/room/coroutines/RawConnectionAccessor;
 Landroidx/room/driver/SupportSQLiteConnection;
 HSPLandroidx/room/driver/SupportSQLiteConnection;-><init>(Landroidx/sqlite/db/framework/FrameworkSQLiteDatabase;)V
+HSPLandroidx/room/driver/SupportSQLiteConnection;->prepare(Ljava/lang/String;)Landroidx/room/driver/SupportSQLiteStatement;
 HSPLandroidx/room/driver/SupportSQLiteConnection;->prepare(Ljava/lang/String;)Landroidx/sqlite/SQLiteStatement;
 Landroidx/room/driver/SupportSQLiteConnectionPool;
 HSPLandroidx/room/driver/SupportSQLiteConnectionPool;-><init>(Landroidx/room/ObservedTableVersions;)V
@@ -471,6 +467,7 @@ HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->
 HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->bindText(ILjava/lang/String;)V
 HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->close()V
 HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->ensureCapacity(II)V
+HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->ensureCursor()V
 HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->getBlob(I)[B
 HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->getColumnCount()I
 HSPLandroidx/room/driver/SupportSQLiteStatement$SupportAndroidSQLiteStatement;->getColumnName(I)Ljava/lang/String;
@@ -759,7 +756,6 @@ HSPLandroidx/work/impl/WorkManagerImpl;->enqueueUniqueWork(Ljava/lang/String;Lan
 HSPLandroidx/work/impl/WorkManagerImpl;->getInstance$1(Landroid/content/Context;)Landroidx/work/impl/WorkManagerImpl;
 HSPLandroidx/work/impl/WorkManagerImpl;->initialize(Landroid/content/Context;Landroidx/work/Configuration;)V
 HSPLandroidx/work/impl/WorkManagerImpl;->onForceStopRunnableCompleted()V
-HSPLandroidx/work/impl/WorkManagerImpl;->rescheduleEligibleWork()V
 Landroidx/work/impl/WorkManagerImplExtKt$WorkManagerImpl$1;
 HSPLandroidx/work/impl/WorkManagerImplExtKt$WorkManagerImpl$1;-><clinit>()V
 Landroidx/work/impl/WorkMigration9To10;
@@ -771,14 +767,12 @@ Landroidx/work/impl/WorkerWrapper;
 HSPLandroidx/work/impl/WorkerWrapper;-><init>(Lcom/ltots/app/audio/EqSmooth$ChainLine;)V
 PLandroidx/work/impl/WorkerWrapper;->resetPeriodic()V
 HSPLandroidx/work/impl/WorkerWrapper;->runWorker(Lkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;
-PLandroidx/work/impl/WorkerWrapper;->runWorker(Lkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;
 HSPLandroidx/work/impl/WorkerWrapper;->setFailed(Landroidx/work/ListenableWorker$Result;)V
 PLandroidx/work/impl/WorkerWrapper;->setFailed(Landroidx/work/ListenableWorker$Result;)V
 Landroidx/work/impl/WorkerWrapper$$ExternalSyntheticLambda0;
 HSPLandroidx/work/impl/WorkerWrapper$$ExternalSyntheticLambda0;-><init>(Ljava/lang/Object;B)V
 HSPLandroidx/work/impl/WorkerWrapper$$ExternalSyntheticLambda0;->call()Ljava/lang/Object;
 Landroidx/work/impl/WorkerWrapper$$ExternalSyntheticLambda1;
-HSPLandroidx/work/impl/WorkerWrapper$$ExternalSyntheticLambda1;-><init>(BLjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Z)V
 PLandroidx/work/impl/WorkerWrapper$$ExternalSyntheticLambda1;-><init>(BLjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Z)V
 HSPLandroidx/work/impl/WorkerWrapper$$ExternalSyntheticLambda1;->invoke(Ljava/lang/Object;)Ljava/lang/Object;
 PLandroidx/work/impl/WorkerWrapper$$ExternalSyntheticLambda1;->invoke(Ljava/lang/Object;)Ljava/lang/Object;
@@ -801,7 +795,6 @@ HSPLandroidx/work/impl/WorkerWrapper$launch$1$$ExternalSyntheticLambda0;-><init>
 HSPLandroidx/work/impl/WorkerWrapper$launch$1$$ExternalSyntheticLambda0;->call()Ljava/lang/Object;
 Landroidx/work/impl/WorkerWrapper$runWorker$1;
 HSPLandroidx/work/impl/WorkerWrapper$runWorker$1;-><init>(Landroidx/work/impl/WorkerWrapper;Lkotlin/coroutines/jvm/internal/ContinuationImpl;)V
-PLandroidx/work/impl/WorkerWrapper$runWorker$1;-><init>(Landroidx/work/impl/WorkerWrapper;Lkotlin/coroutines/jvm/internal/ContinuationImpl;)V
 HSPLandroidx/work/impl/WorkerWrapper$runWorker$1;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
 PLandroidx/work/impl/WorkerWrapper$runWorker$1;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
 Landroidx/work/impl/WorkerWrapper$runWorker$result$1;
@@ -821,7 +814,6 @@ HSPLandroidx/work/impl/background/greedy/GreedyScheduler;-><clinit>()V
 HSPLandroidx/work/impl/background/greedy/GreedyScheduler;-><init>(Landroid/content/Context;Landroidx/work/Configuration;Landroidx/work/impl/constraints/trackers/Trackers;Landroidx/work/impl/Processor;Landroidx/room/concurrent/FileLock;Landroidx/work/impl/utils/taskexecutor/WorkManagerTaskExecutor;)V
 HSPLandroidx/work/impl/background/greedy/GreedyScheduler;->cancel(Ljava/lang/String;)V
 HSPLandroidx/work/impl/background/greedy/GreedyScheduler;->hasLimitedSchedulingSlots()Z
-HSPLandroidx/work/impl/background/greedy/GreedyScheduler;->onConstraintsStateChanged(Landroidx/work/impl/model/WorkSpec;Landroidx/work/impl/constraints/ConstraintsState;)V
 PLandroidx/work/impl/background/greedy/GreedyScheduler;->onConstraintsStateChanged(Landroidx/work/impl/model/WorkSpec;Landroidx/work/impl/constraints/ConstraintsState;)V
 HSPLandroidx/work/impl/background/greedy/GreedyScheduler;->onExecuted(Landroidx/work/impl/model/WorkGenerationalId;Z)V
 HSPLandroidx/work/impl/background/greedy/GreedyScheduler;->schedule([Landroidx/work/impl/model/WorkSpec;)V
@@ -851,7 +843,6 @@ HSPLandroidx/work/impl/background/systemjob/SystemJobService;->assertMainThread(
 HSPLandroidx/work/impl/background/systemjob/SystemJobService;->onCreate()V
 HSPLandroidx/work/impl/background/systemjob/SystemJobService;->onDestroy()V
 HSPLandroidx/work/impl/background/systemjob/SystemJobService;->onExecuted(Landroidx/work/impl/model/WorkGenerationalId;Z)V
-PLandroidx/work/impl/background/systemjob/SystemJobService;->onExecuted(Landroidx/work/impl/model/WorkGenerationalId;Z)V
 HSPLandroidx/work/impl/background/systemjob/SystemJobService;->onStartJob(Landroid/app/job/JobParameters;)Z
 HSPLandroidx/work/impl/background/systemjob/SystemJobService;->onStopJob(Landroid/app/job/JobParameters;)Z
 HSPLandroidx/work/impl/background/systemjob/SystemJobService;->workGenerationalIdFromJobParameters(Landroid/app/job/JobParameters;)Landroidx/work/impl/model/WorkGenerationalId;
@@ -876,9 +867,7 @@ PLandroidx/work/impl/constraints/SharedNetworkCallback;->onBlockedStatusChanged(
 HSPLandroidx/work/impl/constraints/SharedNetworkCallback;->onCapabilitiesChanged(Landroid/net/Network;Landroid/net/NetworkCapabilities;)V
 PLandroidx/work/impl/constraints/SharedNetworkCallback;->onCapabilitiesChanged(Landroid/net/Network;Landroid/net/NetworkCapabilities;)V
 Landroidx/work/impl/constraints/WorkConstraintsTracker$track$$inlined$combine$1$3;
-HSPLandroidx/work/impl/constraints/WorkConstraintsTracker$track$$inlined$combine$1$3;->invoke(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
 PLandroidx/work/impl/constraints/WorkConstraintsTracker$track$$inlined$combine$1$3;->invoke(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
-HSPLandroidx/work/impl/constraints/WorkConstraintsTracker$track$$inlined$combine$1$3;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
 PLandroidx/work/impl/constraints/WorkConstraintsTracker$track$$inlined$combine$1$3;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
 Landroidx/work/impl/constraints/WorkConstraintsTrackerKt;
 HSPLandroidx/work/impl/constraints/WorkConstraintsTrackerKt;-><clinit>()V
@@ -1006,7 +995,6 @@ PLandroidx/work/impl/utils/WorkForegroundUpdater;-><clinit>()V
 Landroidx/work/impl/utils/WorkProgressUpdater;
 HSPLandroidx/work/impl/utils/WorkProgressUpdater;-><clinit>()V
 PLandroidx/work/impl/utils/WorkProgressUpdater;-><clinit>()V
-HSPLandroidx/work/impl/utils/WorkProgressUpdater;-><init>(Landroidx/work/impl/WorkDatabase;Landroidx/work/impl/utils/taskexecutor/WorkManagerTaskExecutor;)V
 PLandroidx/work/impl/utils/WorkProgressUpdater;-><init>(Landroidx/work/impl/WorkDatabase;Landroidx/work/impl/utils/taskexecutor/WorkManagerTaskExecutor;)V
 Landroidx/work/impl/utils/taskexecutor/WorkManagerTaskExecutor;
 HSPLandroidx/work/impl/utils/taskexecutor/WorkManagerTaskExecutor;-><init>(Ljava/util/concurrent/ExecutorService;)V
@@ -1115,7 +1103,6 @@ HSPLcom/ltots/app/audio/LToTSProcessorChain;-><init>(Landroidx/work/Data$Builder
 HSPLcom/ltots/app/audio/LToTSProcessorChain;-><init>(Lkotlinx/coroutines/channels/BufferedChannel;Lkotlinx/coroutines/channels/BufferedChannel$$ExternalSyntheticLambda0;)V
 HSPLcom/ltots/app/audio/LToTSProcessorChain;->contains(Landroidx/work/impl/model/WorkGenerationalId;)Z
 HSPLcom/ltots/app/audio/LToTSProcessorChain;->remove(Landroidx/work/impl/model/WorkGenerationalId;)Landroidx/work/impl/StartStopToken;
-HSPLcom/ltots/app/audio/LToTSProcessorChain;->tokenFor(Landroidx/work/impl/model/WorkGenerationalId;)Landroidx/work/impl/StartStopToken;
 PLcom/ltots/app/audio/LToTSProcessorChain;->tokenFor(Landroidx/work/impl/model/WorkGenerationalId;)Landroidx/work/impl/StartStopToken;
 Lcom/ltots/app/audio/NativeDsp;
 HSPLcom/ltots/app/audio/NativeDsp;-><clinit>()V
@@ -1176,14 +1163,12 @@ HSPLcom/ltots/app/crash/CrashLog;->entry(Ljava/io/File;)Lcom/ltots/app/crash/Cra
 HSPLcom/ltots/app/crash/CrashLog;->exportOne(Landroid/content/Context;Ljava/io/File;)Z
 HSPLcom/ltots/app/crash/CrashLog;->exportPending(Landroid/content/Context;)I
 HSPLcom/ltots/app/crash/CrashLog;->list(Landroid/content/Context;)Ljava/util/List;
-HSPLcom/ltots/app/crash/CrashLog;->save(Landroid/content/Context;Lcom/ltots/app/crash/CrashLog$Kind;Ljava/lang/String;J)Ljava/io/File;
 PLcom/ltots/app/crash/CrashLog;->save(Landroid/content/Context;Lcom/ltots/app/crash/CrashLog$Kind;Ljava/lang/String;J)Ljava/io/File;
 Lcom/ltots/app/crash/CrashLog$Entry;
 HSPLcom/ltots/app/crash/CrashLog$Entry;-><init>(Ljava/io/File;Lcom/ltots/app/crash/CrashLog$Kind;JLjava/lang/String;)V
 Lcom/ltots/app/crash/CrashLog$Kind;
 HSPLcom/ltots/app/crash/CrashLog$Kind;-><clinit>()V
 HSPLcom/ltots/app/crash/CrashLog$Kind;-><init>(Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Z)V
-Lcom/ltots/app/crash/ExitScanner$Found;
 Lcom/ltots/app/crash/ExitScanner$scan$$inlined$sortedBy$1;
 HSPLcom/ltots/app/crash/ExitScanner$scan$$inlined$sortedBy$1;-><init>(B)V
 HSPLcom/ltots/app/crash/ExitScanner$scan$$inlined$sortedBy$1;->compare(Ljava/lang/Object;Ljava/lang/Object;)I
@@ -1399,10 +1384,9 @@ HSPLcom/ltots/app/identify/AiModels$Status;->copy$default(Lcom/ltots/app/identif
 HSPLcom/ltots/app/identify/AiModels$Status;->equals(Ljava/lang/Object;)Z
 PLcom/ltots/app/identify/ClipLoader;-><clinit>()V
 PLcom/ltots/app/identify/ClipLoader;->decode$default(DIILandroid/content/Context;Landroid/net/Uri;Lkotlin/coroutines/jvm/internal/ContinuationImpl;Z)Ljava/lang/Object;
-HPLcom/ltots/app/identify/ClipLoader;->normalize([F)[F
+HPLcom/ltots/app/identify/ClipLoader;->decode(DIILandroid/content/Context;Landroid/net/Uri;Lkotlin/coroutines/jvm/internal/ContinuationImpl;Z)Ljava/lang/Object;
 Lcom/ltots/app/identify/ClipLoader$SignInNeeded;
 PLcom/ltots/app/identify/Dsp;-><clinit>()V
-HPLcom/ltots/app/identify/Dsp;->resample$default([FD)[F
 PLcom/ltots/app/identify/MelodyIndex;-><clinit>()V
 PLcom/ltots/app/identify/MelodyIndex;->chart(Ljava/lang/String;)Ljava/util/List;
 PLcom/ltots/app/identify/MelodyIndex;->entries()Ljava/util/List;
@@ -1411,7 +1395,6 @@ PLcom/ltots/app/identify/MelodyIndex;->hear(Landroid/content/Context;Ljava/lang/
 PLcom/ltots/app/identify/MelodyIndex;->lastChartUpdate()J
 PLcom/ltots/app/identify/MelodyIndex;->lookup(Ljava/util/List;)Ljava/util/ArrayList;
 PLcom/ltots/app/identify/MelodyIndex;->read()Ljava/util/List;
-PLcom/ltots/app/identify/MelodyIndex$Entry;-><init>(Ljava/lang/String;Ljava/lang/String;[FZ)V
 PLcom/ltots/app/identify/MelodyIndex$hear$1;-><init>(Lcom/ltots/app/identify/MelodyIndex;Lkotlin/coroutines/jvm/internal/ContinuationImpl;)V
 PLcom/ltots/app/identify/MelodyIndex$updateCharts$2;-><init>(Landroid/content/Context;Lkotlin/coroutines/Continuation;)V
 PLcom/ltots/app/identify/MelodyIndex$updateCharts$2;->create(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;
@@ -1466,6 +1449,7 @@ Lcom/ltots/app/prep/MelodyChartsWorker;
 PLcom/ltots/app/prep/MelodyChartsWorker;-><init>(Landroid/content/Context;Landroidx/work/WorkerParameters;)V
 PLcom/ltots/app/prep/MelodyChartsWorker;->doWork(Lkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;
 PLcom/ltots/app/prep/MelodyChartsWorker$doWork$1;-><init>(Lcom/ltots/app/prep/MelodyChartsWorker;Lkotlin/coroutines/jvm/internal/ContinuationImpl;)V
+PLcom/ltots/app/prep/MelodyChartsWorker$doWork$1;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
 Lcom/ltots/app/prep/MoodWorker;
 PLcom/ltots/app/prep/MoodWorker;-><init>(Landroid/content/Context;Landroidx/work/WorkerParameters;)V
 PLcom/ltots/app/prep/MoodWorker;->doWork(Lkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;
@@ -1562,6 +1546,7 @@ Lcom/ltots/app/ui/theme/ThemeKt$$ExternalSyntheticLambda0;
 HSPLcom/ltots/app/ui/theme/ThemeKt$$ExternalSyntheticLambda0;-><init>(B)V
 Lcom/ltots/app/ui/theme/ThemeKt$$ExternalSyntheticLambda3;
 HSPLcom/ltots/app/ui/theme/ThemeKt$$ExternalSyntheticLambda3;-><init>(B)V
+HSPLcom/ltots/app/ui/theme/ThemeKt$$ExternalSyntheticLambda3;->invoke(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
 Lcom/ltots/app/ui/theme/ThemePreset;
 HSPLcom/ltots/app/ui/theme/ThemePreset;-><init>(Ljava/lang/String;Lcom/ltots/app/data/ThemeConfig;Ljava/lang/Boolean;)V
 Lcom/ltots/app/ui/theme/ThemeState;
@@ -1572,6 +1557,7 @@ HSPLcom/ltots/app/ytm/InnerTube;-><clinit>()V
 Lcom/ltots/app/ytm/InnerTube$search$2;
 HSPLcom/ltots/app/ytm/InnerTube$search$2;-><init>(Ljava/lang/Object;Lkotlin/coroutines/Continuation;B)V
 HSPLcom/ltots/app/ytm/InnerTube$search$2;->create(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;
+HSPLcom/ltots/app/ytm/InnerTube$search$2;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
 Lcom/ltots/app/ytm/Parser$$ExternalSyntheticLambda1;
 HSPLcom/ltots/app/ytm/Parser$$ExternalSyntheticLambda1;-><init>(B)V
 Lcom/ltots/app/ytm/YtItem;
@@ -1614,8 +1600,6 @@ HSPLkotlin/ResultKt;->launchOperation(Landroidx/work/SystemClock;Ljava/lang/Stri
 HSPLkotlin/ResultKt;->listOf(Ljava/lang/Object;)Ljava/util/List;
 HSPLkotlin/ResultKt;->listOf([Ljava/lang/Object;)Ljava/util/List;
 HSPLkotlin/ResultKt;->mutableListOf([Ljava/lang/Object;)Ljava/util/ArrayList;
-HSPLkotlin/ResultKt;->openIntent(Lcom/ltots/app/LToTSApp;Ljava/io/File;)Landroid/content/Intent;
-HSPLkotlin/ResultKt;->show(Lcom/ltots/app/LToTSApp;Lcom/ltots/app/crash/CrashLog$Kind;Ljava/io/File;Ljava/lang/String;I)V
 HSPLkotlin/ResultKt;->startUndispatched(Lkotlinx/coroutines/internal/ScopeCoroutine;ZLjava/lang/Object;Lkotlin/jvm/functions/Function2;)Ljava/lang/Object;
 HSPLkotlin/ResultKt;->theme(Lorg/json/JSONObject;)Lcom/ltots/app/data/ThemeConfig;
 HSPLkotlin/ResultKt;->throwOnFailure(Ljava/lang/Object;)V
@@ -1636,8 +1620,6 @@ HSPLkotlin/TuplesKt;->getTotalChangedRows(Landroidx/sqlite/SQLiteConnection;)I
 HSPLkotlin/TuplesKt;->migrateDatabase(Landroid/content/Context;)V
 HSPLkotlin/TuplesKt;->minusKey(Lkotlin/coroutines/CoroutineContext$Element;Lkotlin/coroutines/CoroutineContext$Key;)Lkotlin/coroutines/CoroutineContext;
 HSPLkotlin/TuplesKt;->plus(Lkotlin/coroutines/CoroutineContext$Element;Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;
-HSPLkotlin/TuplesKt;->reasonName(I)Ljava/lang/String;
-HSPLkotlin/TuplesKt;->report(Lcom/ltots/app/LToTSApp;Landroid/app/ApplicationExitInfo;Lcom/ltots/app/crash/CrashLog$Kind;Ljava/lang/String;)Ljava/lang/String;
 HSPLkotlin/TuplesKt;->until(II)Lkotlin/ranges/IntRange;
 Lkotlin/UNINITIALIZED_VALUE;
 HSPLkotlin/UNINITIALIZED_VALUE;-><clinit>()V
@@ -1646,14 +1628,17 @@ HSPLkotlin/Unit;-><clinit>()V
 Lkotlin/UnsafeLazyImpl;
 Lkotlin/UnsignedKt;
 HSPLkotlin/UnsignedKt;->calculateNextRunTime(ZILandroidx/work/BackoffPolicy;JJIZJJJJ)J
-HPLkotlin/UnsignedKt;->contour([F)[F
 HSPLkotlin/UnsignedKt;->createCoroutineUnintercepted(Lkotlin/coroutines/Continuation;Lkotlin/coroutines/Continuation;Lkotlin/jvm/functions/Function2;)Lkotlin/coroutines/Continuation;
 HSPLkotlin/UnsignedKt;->fromByteArray([B)Landroidx/work/Data;
 HSPLkotlin/UnsignedKt;->getColumnIndexOrThrow(Landroidx/sqlite/SQLiteStatement;Ljava/lang/String;)I
+HSPLkotlin/UnsignedKt;->intercepted(Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;
+HSPLkotlin/UnsignedKt;->mapCapacity(I)I
+HSPLkotlin/UnsignedKt;->minus(Ljava/util/Map;Ljava/lang/Iterable;)Ljava/util/Map;
+HSPLkotlin/UnsignedKt;->optimizeReadOnlyMap(Ljava/util/LinkedHashMap;)Ljava/util/Map;
 HSPLkotlin/UnsignedKt;->readText(Ljava/io/Reader;)Ljava/lang/String;
 HSPLkotlin/UnsignedKt;->runBlockingUninterruptible(Lkotlin/jvm/functions/Function2;)Ljava/lang/Object;
 HSPLkotlin/UnsignedKt;->toByteArrayInternalV1(Landroidx/work/Data;)[B
-PLkotlin/UnsignedKt;->voiced([F)I
+HSPLkotlin/UnsignedKt;->toMap(Ljava/lang/Iterable;)Ljava/util/Map;
 Lkotlin/collections/AbstractCollection;
 HSPLkotlin/collections/AbstractCollection;->size()I
 HSPLkotlin/collections/AbstractCollection;->toArray([Ljava/lang/Object;)[Ljava/lang/Object;
@@ -1679,14 +1664,12 @@ Lkotlin/collections/ArraysKt;
 PLkotlin/collections/ArraysKt;->copyInto$default([Ljava/lang/Object;I[Ljava/lang/Object;II)V
 HSPLkotlin/collections/ArraysKt;->copyInto([Ljava/lang/Object;I[Ljava/lang/Object;II)V
 HSPLkotlin/collections/ArraysKt;->fill(Ljava/lang/Object;I[Ljava/lang/Object;I)V
-PLkotlin/collections/ArraysKt;->sorted([D)Ljava/util/List;
 PLkotlin/collections/ArraysKt;->take(I[Ljava/lang/Object;)Ljava/util/List;
 PLkotlin/collections/ArraysKt;->toList([Ljava/lang/Object;)Ljava/util/List;
 HSPLkotlin/collections/ArraysKt;->toSet([Ljava/lang/Object;)Ljava/util/Set;
 Lkotlin/collections/CollectionsKt;
 PLkotlin/collections/CollectionsKt;->chunked(Ljava/lang/Iterable;I)Ljava/util/ArrayList;
 PLkotlin/collections/CollectionsKt;->distinct(Ljava/util/List;)Ljava/util/List;
-HSPLkotlin/collections/CollectionsKt;->drop(Ljava/util/List;I)Ljava/util/List;
 PLkotlin/collections/CollectionsKt;->drop(Ljava/util/List;I)Ljava/util/List;
 HSPLkotlin/collections/CollectionsKt;->firstOrNull(Ljava/util/List;)Ljava/lang/Object;
 HSPLkotlin/collections/CollectionsKt;->getOrNull(Ljava/util/List;I)Ljava/lang/Object;
@@ -1734,11 +1717,6 @@ HSPLkotlin/collections/EmptySet;->iterator()Ljava/util/Iterator;
 Lkotlin/collections/Grouping;
 Lkotlin/collections/IndexedValue;
 HSPLkotlin/collections/IndexedValue;-><init>(ILjava/lang/Object;)V
-Lkotlin/collections/MapsKt__MapsKt;
-HSPLkotlin/collections/MapsKt__MapsKt;->mapCapacity(I)I
-HSPLkotlin/collections/MapsKt__MapsKt;->minus(Ljava/util/Map;Ljava/lang/Iterable;)Ljava/util/Map;
-HSPLkotlin/collections/MapsKt__MapsKt;->optimizeReadOnlyMap(Ljava/util/LinkedHashMap;)Ljava/util/Map;
-HSPLkotlin/collections/MapsKt__MapsKt;->toMap(Ljava/lang/Iterable;)Ljava/util/Map;
 Lkotlin/collections/builders/ListBuilder;
 HSPLkotlin/collections/builders/ListBuilder;-><clinit>()V
 HSPLkotlin/collections/builders/ListBuilder;-><init>(I)V
@@ -1804,6 +1782,7 @@ Lkotlin/coroutines/jvm/internal/ContinuationImpl;
 HSPLkotlin/coroutines/jvm/internal/ContinuationImpl;-><init>(Lkotlin/coroutines/Continuation;)V
 HSPLkotlin/coroutines/jvm/internal/ContinuationImpl;-><init>(Lkotlin/coroutines/Continuation;Lkotlin/coroutines/CoroutineContext;)V
 HSPLkotlin/coroutines/jvm/internal/ContinuationImpl;->getContext()Lkotlin/coroutines/CoroutineContext;
+HSPLkotlin/coroutines/jvm/internal/ContinuationImpl;->releaseIntercepted()V
 Lkotlin/coroutines/jvm/internal/CoroutineStackFrame;
 Lkotlin/coroutines/jvm/internal/SuspendLambda;
 HSPLkotlin/coroutines/jvm/internal/SuspendLambda;-><init>(ILkotlin/coroutines/Continuation;)V
@@ -1947,7 +1926,6 @@ HSPLkotlin/text/RegexKt;->stateToInt(Landroidx/work/WorkInfo$State;)I
 HSPLkotlin/text/RegexKt;->toNetworkRequest$work_runtime_release([B)Landroidx/work/impl/utils/NetworkRequestCompat;
 Lkotlin/text/StringsKt;
 HSPLkotlin/text/StringsKt;->endsWith$default(Ljava/lang/CharSequence;Ljava/lang/String;)Z
-HSPLkotlin/text/StringsKt;->indexOf$default(Ljava/lang/CharSequence;Ljava/lang/String;IZI)I
 PLkotlin/text/StringsKt;->indexOf$default(Ljava/lang/CharSequence;Ljava/lang/String;IZI)I
 HSPLkotlin/text/StringsKt;->indexOf(Ljava/lang/CharSequence;Ljava/lang/String;IZ)I
 HSPLkotlin/text/StringsKt;->isBlank(Ljava/lang/CharSequence;)Z
@@ -1958,10 +1936,8 @@ HSPLkotlin/text/StringsKt;->requireNonNegativeLimit(I)V
 HSPLkotlin/text/StringsKt;->split$StringsKt__StringsKt(Ljava/lang/CharSequence;Ljava/lang/String;I)Ljava/util/List;
 HSPLkotlin/text/StringsKt;->split$default(Ljava/lang/CharSequence;[CI)Ljava/util/List;
 HSPLkotlin/text/StringsKt;->split$default(Ljava/lang/CharSequence;[Ljava/lang/String;)Ljava/util/List;
-HSPLkotlin/text/StringsKt;->substringBefore$default(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 HSPLkotlin/text/StringsKt;->take(ILjava/lang/String;)Ljava/lang/String;
 HSPLkotlin/text/StringsKt;->trim(Ljava/lang/CharSequence;)Ljava/lang/CharSequence;
-HSPLkotlin/text/StringsKt;->trimEnd(Ljava/lang/String;)Ljava/lang/CharSequence;
 Lkotlin/text/StringsKt__IndentKt;
 Lkotlin/text/StringsKt__IndentKt$$ExternalSyntheticLambda0;
 HSPLkotlin/text/StringsKt__IndentKt$$ExternalSyntheticLambda0;-><init>(Ljava/lang/String;B)V
@@ -2110,9 +2086,11 @@ HSPLkotlinx/coroutines/DispatchedCoroutine;->afterResume(Ljava/lang/Object;)V
 PLkotlinx/coroutines/DispatchedCoroutine;->afterResume(Ljava/lang/Object;)V
 Lkotlinx/coroutines/DispatchedTask;
 HSPLkotlinx/coroutines/DispatchedTask;-><init>(I)V
+HSPLkotlinx/coroutines/DispatchedTask;->cancelCompletedResult$kotlinx_coroutines_core(Ljava/util/concurrent/CancellationException;)V
 PLkotlinx/coroutines/DispatchedTask;->cancelCompletedResult$kotlinx_coroutines_core(Ljava/util/concurrent/CancellationException;)V
 HSPLkotlinx/coroutines/DispatchedTask;->getExceptionalResult$kotlinx_coroutines_core(Ljava/lang/Object;)Ljava/lang/Throwable;
 HSPLkotlinx/coroutines/DispatchedTask;->getSuccessfulResult$kotlinx_coroutines_core(Ljava/lang/Object;)Ljava/lang/Object;
+HSPLkotlinx/coroutines/DispatchedTask;->run()V
 HSPLkotlinx/coroutines/DispatchedTask;->takeState$kotlinx_coroutines_core()Ljava/lang/Object;
 Lkotlinx/coroutines/Dispatchers;
 HSPLkotlinx/coroutines/Dispatchers;-><clinit>()V
@@ -2135,6 +2113,7 @@ HSPLkotlinx/coroutines/EventLoopImplBase;->enqueue(Ljava/lang/Runnable;)V
 HSPLkotlinx/coroutines/EventLoopImplBase;->enqueueDelayedTasks()V
 HSPLkotlinx/coroutines/EventLoopImplBase;->enqueueImpl(Ljava/lang/Runnable;)Z
 HSPLkotlinx/coroutines/EventLoopImplBase;->isEmpty()Z
+HSPLkotlinx/coroutines/EventLoopImplBase;->processNextEvent()J
 HSPLkotlinx/coroutines/EventLoopImplBase;->schedule(JLkotlinx/coroutines/EventLoopImplBase$DelayedTask;)V
 HSPLkotlinx/coroutines/EventLoopImplBase;->scheduleResumeAfterDelay(JLkotlinx/coroutines/CancellableContinuationImpl;)V
 HSPLkotlinx/coroutines/EventLoopImplBase;->shutdown()V
@@ -2157,7 +2136,7 @@ Lkotlinx/coroutines/ExecutorCoroutineDispatcherImpl;
 HSPLkotlinx/coroutines/ExecutorCoroutineDispatcherImpl;-><init>(Ljava/util/concurrent/Executor;)V
 HSPLkotlinx/coroutines/ExecutorCoroutineDispatcherImpl;->dispatch(Lkotlin/coroutines/CoroutineContext;Ljava/lang/Runnable;)V
 HSPLkotlinx/coroutines/ExecutorCoroutineDispatcherImpl;->equals(Ljava/lang/Object;)Z
-HSPLkotlinx/coroutines/ExecutorCoroutineDispatcherImpl;->scheduleResumeAfterDelay(JLkotlinx/coroutines/CancellableContinuationImpl;)V
+PLkotlinx/coroutines/ExecutorCoroutineDispatcherImpl;->scheduleResumeAfterDelay(JLkotlinx/coroutines/CancellableContinuationImpl;)V
 Lkotlinx/coroutines/GlobalScope;
 HSPLkotlinx/coroutines/GlobalScope;-><clinit>()V
 HSPLkotlinx/coroutines/GlobalScope;->getCoroutineContext()Lkotlin/coroutines/CoroutineContext;
@@ -2613,7 +2592,6 @@ HSPLkotlinx/coroutines/internal/ResizableAtomicArray;->setSynchronized(ILkotlinx
 Lkotlinx/coroutines/internal/ScopeCoroutine;
 HSPLkotlinx/coroutines/internal/ScopeCoroutine;-><init>(Lkotlin/coroutines/Continuation;Lkotlin/coroutines/CoroutineContext;)V
 HSPLkotlinx/coroutines/internal/ScopeCoroutine;->afterCompletion(Ljava/lang/Object;)V
-HSPLkotlinx/coroutines/internal/ScopeCoroutine;->afterResume(Ljava/lang/Object;)V
 PLkotlinx/coroutines/internal/ScopeCoroutine;->afterResume(Ljava/lang/Object;)V
 HSPLkotlinx/coroutines/internal/ScopeCoroutine;->isScopedCoroutine()Z
 Lkotlinx/coroutines/internal/Segment;
@@ -2710,13 +2688,16 @@ Lkotlinx/coroutines/sync/Mutex;
 Lkotlinx/coroutines/sync/MutexImpl;
 HSPLkotlinx/coroutines/sync/MutexImpl;-><clinit>()V
 HSPLkotlinx/coroutines/sync/MutexImpl;-><init>()V
+PLkotlinx/coroutines/sync/MutexImpl;->isLocked()Z
 PLkotlinx/coroutines/sync/MutexImpl;->lock(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 PLkotlinx/coroutines/sync/MutexImpl;->tryLock()Z
+PLkotlinx/coroutines/sync/MutexImpl;->unlock(Ljava/lang/Object;)V
 Lkotlinx/coroutines/sync/MutexKt;
 HSPLkotlinx/coroutines/sync/MutexKt;-><clinit>()V
 Lkotlinx/coroutines/sync/SemaphoreAndMutexImpl;
 HSPLkotlinx/coroutines/sync/SemaphoreAndMutexImpl;-><clinit>()V
 HSPLkotlinx/coroutines/sync/SemaphoreAndMutexImpl;-><init>(I)V
+PLkotlinx/coroutines/sync/SemaphoreAndMutexImpl;->release()V
 Lkotlinx/coroutines/sync/SemaphoreImpl;
 Lkotlinx/coroutines/sync/SemaphoreKt;
 HSPLkotlinx/coroutines/sync/SemaphoreKt;-><clinit>()V
