@@ -95,7 +95,14 @@ object IconColor {
 
     fun componentFor(variant: Int): String = if (variant < 0) DEFAULT else "com.ltots.app.LauncherC%02d".format(variant)
 
-    private fun playing(): Boolean = runCatching { com.ltots.app.audio.AudioEngine.isPlaying.value }.getOrDefault(false)
+    /**
+     * Whether music plays. In the background this process isn't connected to the one that plays,
+     * so there it asks the phone (another app's music counts too: the swap just waits).
+     */
+    private fun playing(): Boolean = runCatching {
+        com.ltots.app.audio.AudioEngine.isPlaying.value ||
+            (com.ltots.app.audio.AudioEngine.remote && app.getSystemService(android.media.AudioManager::class.java).isMusicActive)
+    }.getOrDefault(false)
 
     @Synchronized
     private fun apply() {

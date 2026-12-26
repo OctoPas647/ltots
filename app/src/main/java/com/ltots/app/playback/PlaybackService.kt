@@ -26,6 +26,7 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.ltots.app.AppProcess
 import com.ltots.app.CrashReport
 import com.ltots.app.MainActivity
 import com.ltots.app.audio.AudioEngine
@@ -62,6 +63,11 @@ import com.ltots.app.data.SaveAll
  *    once audio flows again or the screen turns on.
  *  - **Pause**: the [PAUSE_GRACE_MS] count only while the phone is awake, so they never wake it.
  * The sleep timer's short fade and pre-rendering hold their own small, time-limited locks.
+ *
+ * All of this runs in a small process of its own, `:playback`, without LToTS's screen or
+ * anything it needs ([com.ltots.app.AppProcess]): while the music plays Android can end the big
+ * one. The screen is one more controller of the session, with a line for the rest of the
+ * engine's state and settings ([PlaybackBridge]).
  */
 @UnstableApi
 class PlaybackService : MediaSessionService() {
@@ -72,6 +78,10 @@ class PlaybackService : MediaSessionService() {
 
     /** True while the stall guard has let the wake lock go. */
     private var wakeReleasedForStall = false
+
+    /** The line to LToTS's own screen, in the other process. */
+    internal lateinit var bridge: PlaybackBridge.Publisher
+        private set
 
     /** The player holds, or held, a queue: emptying it then means it was cleared. */
     private var hadQueue = false
@@ -137,6 +147,12 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         AudioEngine.init(this)
         PowerStats.init(this)
+        bridge = PlaybackBridge.Publisher(this) { screen, extras -> session?.setSessionExtras(screen, extras) }
+        AudioEngine.onFrontChanged = { front ->
+            if (AppProcess.isPlayback) CrashReport.inFront = front
+            // LToTS leaves the screen and may be ended: a good moment to note how far the song is.
+            if (!front) exo?.let { if (activelyPlaying(it)) saveState(it) }
+        }
         // Media3 would hold the service in the foreground for 10 minutes after a pause. A little
         // less than LToTS's own grace, so it has let go by the time the service stops itself.
         setForegroundServiceTimeoutMs(PAUSE_GRACE_MS - 2_000L)
@@ -161,6 +177,11 @@ class PlaybackService : MediaSessionService() {
                     handler.postDelayed(releaseIdle, PAUSE_GRACE_MS)
                 }
                 exo?.let { updateStallGuard(it) }
+            }
+
+            /** Dragging the seek bar (or a lyrics line) while it plays: from there, if LToTS is ended now. */
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK && player.mediaItemCount > 0) saveState(player)
             }
 
             /** Keeps the saved queue and position up to date with whatever just changed. */
@@ -205,13 +226,25 @@ class PlaybackService : MediaSessionService() {
     }
 
     internal inner class SessionCallback : MediaSession.Callback {
-        // The sleep timer's moon button in the notification and on the lock screen.
-        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
-            MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                .setAvailableSessionCommands(
-                    MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(SLEEP_COMMAND).build()
-                )
-                .build()
+        // Everyone gets the sleep timer's moon button (the notification, the lock screen); only
+        // LToTS's own screen gets the engine's state and may change it.
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(SLEEP_COMMAND)
+            val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            if (PlaybackBridge.isScreen(controller)) {
+                commands.add(PlaybackBridge.COMMAND)
+                result.setSessionExtras(bridge.snapshot())
+            }
+            return result.setAvailableSessionCommands(commands.build()).build()
+        }
+
+        override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            if (!PlaybackBridge.isScreen(controller)) return
+            bridge.connected(controller)
+            showSavedQueue()
+        }
+
+        override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) = bridge.disconnected(controller)
 
         override fun onCustomCommand(
             session: MediaSession,
@@ -221,6 +254,10 @@ class PlaybackService : MediaSessionService() {
         ): ListenableFuture<SessionResult> {
             if (customCommand.customAction == SLEEP_ACTION) {
                 SleepTimer.toggle(this@PlaybackService)
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            if (customCommand.customAction == PlaybackBridge.COMMAND.customAction && PlaybackBridge.isScreen(controller)) {
+                bridge.handle(controller, args)
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             return super.onCustomCommand(session, controller, customCommand, args)
@@ -261,6 +298,34 @@ class PlaybackService : MediaSessionService() {
             }
             return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(saved.items, saved.currentIndex, saved.positionMs))
         }
+    }
+
+    private var lookingForQueue = false
+
+    /**
+     * LToTS opened and the player is new (its process had been ended): the queue as it was left,
+     * paused, so the last song is there to go on with instead of an empty player. The songs
+     * aren't even loaded: no decoder, no wake lock, no notification, until play is pressed.
+     */
+    private fun showSavedQueue() {
+        val p = exo ?: return
+        if (p.mediaItemCount > 0 || hadQueue || lookingForQueue || !PlaybackStateStore.hasSaved(this)) return
+        lookingForQueue = true
+        // Reading it, and checking which songs are still there, takes a moment with a long queue.
+        Thread({
+            val saved = runCatching { PlaybackStateStore.load(this)?.let { PlaybackStateStore.playable(this, it) } }
+                .onFailure { CrashReport.handled("PlaybackService.showSavedQueue", it) }.getOrNull()
+            handler.post {
+                lookingForQueue = false
+                val now = exo
+                // Something was played (or the play button brought the queue back) meanwhile.
+                if (saved == null || now == null || now.mediaItemCount > 0 || hadQueue) return@post
+                now.playWhenReady = false
+                now.repeatMode = saved.repeatMode
+                now.shuffleModeEnabled = saved.shuffleModeEnabled
+                now.setMediaItems(saved.items, saved.currentIndex, saved.positionMs)
+            }
+        }, "LToTS-saved-queue").apply { isDaemon = true; start() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -341,8 +406,8 @@ class PlaybackService : MediaSessionService() {
             letGo(p)
             return
         }
-        // Not playing: nothing of LToTS has to stay. Its own screen's connection would keep the
-        // service (it connects again when LToTS opens).
+        // Not playing: nothing of LToTS has to stay. A connection from this process (a room's)
+        // would keep the service; the screen's lets go by itself.
         handler.removeCallbacks(releaseIdle)
         PreRender.cancel()
         p?.stop()
@@ -358,6 +423,8 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacks(stallGuard)
         SleepTimer.onChanged = null
         SleepTimer.onPlayerClosed()
+        AudioEngine.onFrontChanged = null
+        bridge.close()
         session?.run {
             release()
             session = null

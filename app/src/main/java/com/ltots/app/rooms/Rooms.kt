@@ -187,13 +187,77 @@ object Rooms {
     private fun releaseEarbudSession() = RoomPlayer.onMain { earbudSession?.release(); earbudSession = null }
 
     // ------------------------------------------------------------------------------------------
+    // The screen's process (see [com.ltots.app.AppProcess])
+    //
+    // The room is where the player is, in `:playback`. In the screen's process this object only
+    // shows it ([show]), and what's asked of it is passed on ([away]) and done there ([fromScreen]).
+
+    /** True when the room is in the other process: [what] has been passed on to it. */
+    private fun away(what: String, args: JSONObject.() -> Unit = {}): Boolean {
+        if (!com.ltots.app.audio.AudioEngine.remote) return false
+        com.ltots.app.playback.PlaybackBridge.rooms(what, JSONObject().apply(args))
+        return true
+    }
+
+    /** The room as `:playback` has it; [pair]: a phone that wants to pair, and the code. */
+    internal fun show(ui: Ui, pair: Pair<String, String>?) {
+        _ui.value = ui
+        val now = _pairing.value
+        if (pair?.first != now?.peerName || pair?.second != now?.code) {
+            _pairing.value = pair?.let { PairPrompt(it.first, it.second, CompletableFuture()) }
+        }
+    }
+
+    /** One at a time and in order, off the main thread (where the player is): some of it opens sockets. */
+    private val requests by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "LToTS-rooms-ask").apply { isDaemon = true } }
+    }
+
+    /** Something asked for on the screen, in the process that plays. */
+    internal fun fromScreen(context: Context, what: String, o: JSONObject) {
+        requests.execute { runCatching { doFromScreen(context, what, o) }.onFailure { CrashReport.handled("Rooms.$what", it) } }
+    }
+
+    internal fun doFromScreen(context: Context, what: String, o: JSONObject) {
+        when (what) {
+            "resume" -> { resume(context); return }
+            "init" -> { init(context); return }
+            "start" -> { startHere(context); return }
+            "available" -> { setAvailable(context, o.optBoolean("on")); return }
+        }
+        // The rest is about a room that's there already.
+        if (!initialized) return
+        when (what) {
+            "leave" -> leave()
+            "ask" -> sendToMain(o)
+            "main" -> makeMeMain()
+            "calibrate" -> calibrate()
+            "address" -> connectByAddress(o.optString("text"))
+            "connect" -> connectTo(o.optString("id"))
+            "forget" -> forget(o.optString("id"))
+            // The answer to the code that was on screen, never to another phone's that came since.
+            "pair" -> if (_pairing.value?.code == o.optString("code")) answerPairing(o.optBoolean("ok"))
+        }
+    }
+
+    /** LToTS opened: a phone left available for rooms is so again. Off the main thread. */
+    fun resume(context: Context) {
+        if (away("resume")) return
+        // Not even the phone's keys are read in `:playback` for someone who doesn't use Rooms.
+        val wanted = context.getSharedPreferences("rooms", Context.MODE_PRIVATE).getBoolean("available", false)
+        if (!wanted && com.ltots.app.AppProcess.isPlayback) return
+        init(context)
+        if (wanted) setAvailable(context, true)
+    }
+
+    // ------------------------------------------------------------------------------------------
     // Setup
 
     // Synchronized and volatile: the screen (now off the main thread) and the room's service can
     // both start Rooms at the same moment.
     @Synchronized
     fun init(context: Context) {
-        if (initialized) return
+        if (initialized || away("init")) return
         initialized = true
         app = context.applicationContext
         prefs = app.getSharedPreferences("rooms", Context.MODE_PRIVATE)
@@ -203,13 +267,11 @@ object Rooms {
         publish()
     }
 
-    /** Was this phone left available for rooms (the service brings that back)? */
-    fun wantsAvailable(): Boolean = initialized && prefs.getBoolean("available", false)
-
     val myName: String get() = if (initialized) me.name else ""
 
     /** This phone starts a room and plays the main role. */
     fun startHere(context: Context) {
+        if (away("start")) return
         init(context)
         if (role == Role.MAIN) return
         // Already in someone's room: take it over instead of starting a second one.
@@ -221,6 +283,7 @@ object Rooms {
 
     /** This phone joins rooms on the Wi-Fi by itself (and waits for one). */
     fun setAvailable(context: Context, on: Boolean) {
+        if (away("available") { put("on", on) }) return
         init(context)
         prefs.edit().putBoolean("available", on).apply()
         if (on) {
@@ -241,6 +304,7 @@ object Rooms {
 
     /** Leave the room (as main: end it for everyone). */
     fun leave() {
+        if (away("leave")) return
         if (!initialized) return
         scope.launch { leaveNow() }
     }
@@ -378,6 +442,8 @@ object Rooms {
 
     /** The person's answer to the code on screen. */
     fun answerPairing(ok: Boolean) {
+        val code = _pairing.value?.code ?: return
+        if (away("pair") { put("code", code); put("ok", ok) }) { _pairing.value = null; return }
         _pairing.value?.answer?.complete(ok)
         _pairing.value = null
     }
@@ -446,6 +512,7 @@ object Rooms {
 
     /** Connect by address: a Tailscale IP or name (100.x.y.z, phone.tailnet.ts.net), optional :port. */
     fun connectByAddress(text: String) {
+        if (away("address") { put("text", text) }) return
         val t = text.trim().removePrefix("http://").removePrefix("https://")
         if (t.isBlank()) return
         val host: String
@@ -533,11 +600,13 @@ object Rooms {
 
     /** "Join" / "Add" on a phone in the nearby list (first time: compare codes). */
     fun connectTo(id: String) {
+        if (away("connect") { put("id", id) }) return
         val n = discovery?.list()?.firstOrNull { it.id == id } ?: return
         dial(n)
     }
 
     fun forget(id: String) {
+        if (away("forget") { put("id", id) }) return
         me.forget(id)
         links[id]?.close()
         publish()
@@ -1042,6 +1111,7 @@ object Rooms {
     // Requests from this phone's screen
 
     private fun sendToMain(o: JSONObject) {
+        if (away("ask") { for (k in o.keys()) put(k, o.get(k)) }) return
         if (role == Role.MAIN) control(me.id, o)
         else mainId?.let { links[it] }?.sendJson(RoomWire.CONTROL, o)
     }
@@ -1056,12 +1126,16 @@ object Rooms {
     /** Which outputs [node] plays to (empty: its usual one). */
     fun setOutputs(node: String, keys: List<String>) =
         sendToMain(JSONObject().put("cmd", "outputs").put("node", node).put("keys", JSONArray(keys)))
-    fun calibrate() = sendToMain(JSONObject().put("cmd", "calibrate").put("node", me.id))
+    fun calibrate() {
+        if (away("calibrate")) return // which phone this is, only `:playback` knows
+        sendToMain(JSONObject().put("cmd", "calibrate").put("node", me.id))
+    }
     /** Keep the speakers lined up by themselves (the room's main decides). */
     fun autoAlign(on: Boolean) = sendToMain(JSONObject().put("cmd", "align").put("on", on))
 
     /** Make this phone the main. */
     fun makeMeMain() {
+        if (away("main")) { _ui.value = _ui.value.copy(handingOver = true); return }
         if (role != Role.NODE) return
         mainId?.let { links[it] }?.sendJson(RoomWire.MAIN_REQUEST, JSONObject())
         _ui.value = _ui.value.copy(handingOver = true)

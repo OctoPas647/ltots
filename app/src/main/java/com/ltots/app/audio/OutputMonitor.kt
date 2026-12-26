@@ -45,7 +45,8 @@ data class OutputDevice(
         }
 }
 
-class OutputMonitor(context: Context) {
+/** [mirror]: in the screen's process it only repeats what the one in `:playback` found ([show]). */
+class OutputMonitor(context: Context, private val mirror: Boolean = false) {
     private val am = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
 
@@ -64,11 +65,19 @@ class OutputMonitor(context: Context) {
     }
 
     init {
-        runCatching { am.registerAudioDeviceCallback(callback, handler) }
-        refresh()
+        if (!mirror) {
+            runCatching { am.registerAudioDeviceCallback(callback, handler) }
+            refresh()
+        }
+    }
+
+    internal fun show(name: String, kind: OutputDevice.Kind, bitPerfect: String) {
+        _device.value = OutputDevice(name, kind)
+        _bitPerfectStatus.value = bitPerfect
     }
 
     fun refresh() {
+        if (mirror) return
         val d = runCatching { currentDevice() }.getOrDefault(OutputDevice())
         if (d.info?.id != _device.value.info?.id || d.kind != _device.value.kind) {
             _device.value = d

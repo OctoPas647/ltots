@@ -16,6 +16,11 @@ import java.util.Locale
  * In all of those the app is gone before any of its code can run — but Android keeps a record
  * of why every process ended (ApplicationExitInfo). Each start, LToTS reads the records it
  * hasn't seen yet and writes a report for each one that matters.
+ *
+ * LToTS is two processes (see [com.ltots.app.AppProcess]). Android ending the screen's one while
+ * it isn't on screen is exactly what they were split for: no report, and nothing to put right in
+ * the phone's battery settings. It only matters when it was on screen, and for `:playback` when
+ * the music was playing.
  */
 object ExitScanner {
     private const val SEEN = "exit_seen"
@@ -25,40 +30,56 @@ object ExitScanner {
 
     /**
      * Reads new exit records and saves a report for each that matters. [lastTrail] is what the
-     * previous run was doing when it ended (its saved steps), for the newest record.
+     * previous run was doing when it ended (its saved steps), for the newest record;
+     * [playbackTrail] the same for `:playback`, given when it ended.
      */
-    fun scan(context: Context, lastTrail: String?): List<Found> {
+    fun scan(context: Context, lastTrail: String?, playbackTrail: (Long) -> String? = { null }): List<Found> {
         val am = context.getSystemService(ActivityManager::class.java) ?: return emptyList()
         val prefs = prefs(context)
         val seen = prefs.getLong(SEEN, 0L)
         val infos = runCatching { am.getHistoricalProcessExitReasons(context.packageName, 0, 32) }.getOrNull().orEmpty()
-            .filter { it.processName == context.packageName } // the app itself, not the crash screen's process
+            // The screen's process and the music's, not the crash report's.
+            .filter { it.processName == context.packageName || isPlayback(context, it) }
             .sortedBy { it.timestamp }
         if (infos.isEmpty()) return emptyList()
         val fresh = infos.filter { it.timestamp > seen }
         prefs.edit().putLong(SEEN, infos.last().timestamp).apply()
         // Java crashes LToTS already reported itself (and the kill that ends them).
         val own = CrashLog.list(context).filter { it.kind == CrashLog.Kind.CRASH }.map { it.at }
-        val newest = fresh.lastOrNull()
+        val newest = fresh.lastOrNull { !isPlayback(context, it) }
+        val newestPlayback = fresh.lastOrNull { isPlayback(context, it) }
         val out = ArrayList<Found>()
         for (info in fresh) {
-            val kind = kindOf(info) ?: continue
+            val playback = isPlayback(context, info)
+            val kind = kindOf(info, playback) ?: continue
             if ((kind == CrashLog.Kind.CRASH || info.reason == ApplicationExitInfo.REASON_SIGNALED) &&
                 own.any { kotlin.math.abs(it - info.timestamp) < 30_000L }
             ) continue
-            val text = runCatching { report(context, info, kind, if (info === newest) lastTrail else null) }.getOrNull() ?: continue
+            val trail = when {
+                info === newest -> lastTrail
+                info === newestPlayback -> playbackTrail(info.timestamp)
+                else -> null
+            }
+            val text = runCatching { report(context, info, kind, trail, playback) }.getOrNull() ?: continue
             val file = runCatching { CrashLog.save(context, kind, text, info.timestamp) }.getOrNull() ?: continue
-            if (endedMidSong(kind, info.importance, info.reason, doing(info))) notePlaybackKill(context, info.timestamp)
+            if (endedInUse(kind, info, playback)) notePlaybackKill(context, info.timestamp)
             out += Found(file, kind, CrashLog.entry(file)?.summary ?: kind.title)
         }
         return out
     }
 
+    private fun isPlayback(context: Context, info: ApplicationExitInfo): Boolean =
+        info.processName == context.packageName + com.ltots.app.AppProcess.PLAYBACK_SUFFIX
+
+    /** How reports call the two processes. */
+    internal fun processLabel(playback: Boolean): String = if (playback) "the music player (:playback)" else "the app's screen (main)"
+
     /** Which kind of report this exit gets, or null when it was a normal end. */
-    internal fun kindOf(info: ApplicationExitInfo): CrashLog.Kind? {
-        // Did it matter? On screen, or playing in the background (the media service keeps the
-        // app at "foreground service" importance while music plays).
-        val mattered = info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE
+    internal fun kindOf(info: ApplicationExitInfo, playback: Boolean): CrashLog.Kind? {
+        // Did it matter? The music's process: only while it played. The screen's: only on screen;
+        // anywhere else Android is welcome to its memory.
+        val mattered = if (playback) wasPlaying(info.importance, doing(info))
+            else info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
         return when (info.reason) {
             ApplicationExitInfo.REASON_CRASH -> CrashLog.Kind.CRASH
             ApplicationExitInfo.REASON_CRASH_NATIVE -> CrashLog.Kind.NATIVE
@@ -90,18 +111,31 @@ object ExitScanner {
 
     private fun prefs(context: Context) = context.getSharedPreferences("crash_log", Context.MODE_PRIVATE)
 
+    /** The media service keeps its process at "foreground service" importance while music plays. */
+    private fun wasPlaying(importance: Int, doing: String?): Boolean = when {
+        importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE -> false
+        // Without a word from LToTS: in the foreground as a service means playing. (Higher means
+        // LToTS's screen was connected to it, which says nothing about the music.)
+        doing.isNullOrBlank() -> importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+        else -> "playing=true" in doing
+    }
+
+    /** The phone ended LToTS while it was in use: playing, or on screen. Then its battery settings may help. */
+    private fun endedInUse(kind: CrashLog.Kind, info: ApplicationExitInfo, playback: Boolean): Boolean =
+        if (playback) endedMidSong(kind, info.importance, info.reason, doing(info))
+        // (A report of this kind already means it was on screen.)
+        else kind == CrashLog.Kind.KILLED && !settingsChanged(info.reason)
+
+    /** A permission or one of LToTS's components was changed: battery settings don't help against that. */
+    private fun settingsChanged(reason: Int) =
+        reason == ApplicationExitInfo.REASON_PERMISSION_CHANGE || reason == ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE
+
     /**
      * Whether the phone stopped the music: LToTS was ended (not a crash) while Android counted it
-     * as in use, and it was playing. Not when a permission or one of its components was changed:
-     * battery settings don't help against that.
+     * as in use, and it was playing. Not when a permission or one of its components was changed.
      */
-    internal fun endedMidSong(kind: CrashLog.Kind, importance: Int, reason: Int, doing: String?): Boolean {
-        if (kind != CrashLog.Kind.KILLED || importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE) return false
-        if (reason == ApplicationExitInfo.REASON_PERMISSION_CHANGE || reason == ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE) return false
-        // Without a word from LToTS: in the foreground as a service means playing, on screen doesn't.
-        return if (doing.isNullOrBlank()) importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
-        else "playing=true" in doing
-    }
+    internal fun endedMidSong(kind: CrashLog.Kind, importance: Int, reason: Int, doing: String?): Boolean =
+        kind == CrashLog.Kind.KILLED && !settingsChanged(reason) && wasPlaying(importance, doing)
 
     internal fun notePlaybackKill(context: Context, at: Long) {
         val p = prefs(context)
@@ -144,7 +178,7 @@ object ExitScanner {
         else -> "in the background, idle"
     } + " ($i)"
 
-    private fun report(context: Context, info: ApplicationExitInfo, kind: CrashLog.Kind, trail: String?): String {
+    private fun report(context: Context, info: ApplicationExitInfo, kind: CrashLog.Kind, trail: String?, playback: Boolean): String {
         val trace: ByteArray? = runCatching {
             info.traceInputStream?.use { s ->
                 // ANR traces can be several MB; the start (the main thread) is what matters.
@@ -185,7 +219,7 @@ object ExitScanner {
             }
             else -> {
                 details = ""
-                what = "Stopped by Android: " + reasonName(info.reason).substringBefore(" (") +
+                what = (if (playback) "Music player stopped by Android: " else "Stopped by Android: ") + reasonName(info.reason).substringBefore(" (") +
                     (info.description?.takeIf { it.isNotBlank() }?.let { " — $it" } ?: "")
             }
         }
@@ -194,11 +228,12 @@ object ExitScanner {
         return buildString {
             appendLine("LToTS — ${kind.title}")
             appendLine("What: $what")
+            appendLine("Process: ${processLabel(playback)}")
             appendLine("When: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date(info.timestamp))}")
             appendLine("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}); LToTS now $version")
             appendLine("Android's reason: ${reasonName(info.reason)}")
             info.description?.takeIf { it.isNotBlank() }?.let { appendLine("Android's note: $it") }
-            appendLine("LToTS was: ${importanceName(info.importance)}")
+            appendLine("It was: ${importanceName(info.importance)}")
             appendLine("Memory then: PSS ${info.pss / 1024} MB, RSS ${info.rss / 1024} MB")
             if (!summary.isNullOrBlank()) appendLine("Doing: $summary")
             appendLine("Found by: Android's exit record (read when LToTS next started)")

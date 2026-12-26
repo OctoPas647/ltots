@@ -469,6 +469,12 @@ newer APK updates the app and keeps your settings.
     mAh per hour of listening;
   - the player only wakes when the audio output actually needs more sound, instead of every
     10 ms;
+  - **The music plays in a small process of its own** (`:playback`): the player, its EQ and pitch,
+    Rooms, the sleep timer and the notification, with nothing of the screen in it. Close LToTS or
+    lock the phone and Android can end the big part (the screen, the download engine, the AI
+    models) to get its memory back while the music goes on; opening LToTS connects to it again. If
+    that was ended too, the last queue is there, paused at the same place. With no screen open the
+    two don't exchange anything;
   - **LToTS only asks to be kept alive while music plays**: 45 seconds after a pause (or at once
     when it's swiped away while paused) the decoder, audio output and wake lock are released, the
     service stops, and Android may end LToTS whenever it likes. The queue, song, position, shuffle
@@ -568,7 +574,7 @@ complete download pipeline with the bundled yt-dlp).
 app/src/main/java/com/ltots/app/
   audio/     EQ maths, the real-time EQ processor, analyzer/FFT, output & bit-perfect handling
   data/      local library, per-song profiles, presets, theme & settings storage (per user), users,
-             EQ profiles, picked icons
+             EQ profiles, picked icons; PlayLog (what `:playback` heard, on its way to the history)
   profiles/  switching user, exporting and importing looks, EQs and users
   ytm/       YouTube Music client: search, albums, playlists, artists, song details, links;
              YtmAccount (signed-in home & history for recommendations)
@@ -576,7 +582,9 @@ app/src/main/java/com/ltots/app/
   download/  yt-dlp engine, download queue, tagging/cover, background service
   identify/  song finder: clip audio (link/file/mic), music separator (ONNX), Shazam signature +
              client, Whisper lyrics listener (JNI), ranking, the finder's state, AI model downloads
-  playback/  background playback service + connection
+  AppProcess.kt  which process this is: the screen's, `:playback` (owns the player), `:crash`
+  playback/  background playback service + connection; PlaybackBridge (commands and state between
+             the two processes), SpectrumStream (the visualizer's frames, only while one is open)
   ui/        glass system, Smoothness (frame-time watcher), screens (Home, Library, Playing/History,
              EQ, Get, Look, Profile, Sound), components
   ui/components/

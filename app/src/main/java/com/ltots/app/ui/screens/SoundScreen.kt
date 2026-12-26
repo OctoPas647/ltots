@@ -49,7 +49,7 @@ fun SoundScreen(onBack: () -> Unit, onOpenRooms: () -> Unit = {}) {
     val context = LocalContext.current
     val device by AudioEngine.output.device.collectAsState()
     val bitPerfect by AudioEngine.output.bitPerfectStatus.collectAsState()
-    val info by AudioEngine.tap.info.collectAsState()
+    val info by AudioEngine.streamInfo.collectAsState()
     val settings by AudioEngine.settings.collectAsState()
     val direct by AudioEngine.direct.collectAsState()
     val batteryEq by AudioEngine.batteryEqActive.collectAsState()

@@ -8,14 +8,14 @@ import com.ltots.app.data.Store
 import com.ltots.app.ui.theme.ThemeState
 
 @UnstableApi
-class LToTSApp : Application(), androidx.work.Configuration.Provider {
+open class LToTSApp : Application(), androidx.work.Configuration.Provider {
     override val workManagerConfiguration: androidx.work.Configuration
         get() = androidx.work.Configuration.Builder().setMinimumLoggingLevel(android.util.Log.WARN).build()
 
     /**
-     * Runs for every start of the process, most of them without a screen: the headphones' play
-     * button, the sleep timer's alarm, a background job, notification access. So only what
-     * playing music needs; everything else waits for whoever needs it ([ensureUiInitialized],
+     * Runs for every start of a process, most of them without a screen: the headphones' play
+     * button, the sleep timer's alarm, a background job, notification access. So only what that
+     * process can't do without; everything else waits for whoever needs it ([ensureUiInitialized],
      * [ensureLibraryInitialized], DownloadManager.ensureInit). Nothing here may start a service:
      * Android refuses that from the background.
      */
@@ -27,12 +27,24 @@ class LToTSApp : Application(), androidx.work.Configuration.Provider {
         Store.init(this)
         // Screen on/off and charging, for everything that saves battery with the screen off.
         runCatching { com.ltots.app.playback.ScreenState.init(this) }
-        AudioEngine.init(this)
+        if (isPlaybackProcess(this)) {
+            // The music's own process: the player and nothing else.
+            runCatching { com.ltots.app.audio.PowerStats.init(this) }
+            AudioEngine.init(this)
+            return
+        }
+        // The screen's process only mirrors the player (in the desktop tests it's both).
+        AudioEngine.init(this, remote = AppProcess.remoteAudio)
+        if (AudioEngine.remote) com.ltots.app.playback.PlaybackBridge.startClient(this)
     }
 
     companion object {
         private var uiReady = false
         private var libraryReady = false
+
+        /** Whether this is `:playback`, the small process the music plays in (see [AppProcess]). */
+        @Suppress("UNUSED_PARAMETER")
+        fun isPlaybackProcess(context: Context): Boolean = AppProcess.isPlayback
 
         /**
          * What working on the songs needs (waveforms, beats, lyrics and the AI models that help
@@ -40,7 +52,7 @@ class LToTSApp : Application(), androidx.work.Configuration.Provider {
          */
         @Synchronized
         fun ensureLibraryInitialized(context: Context) {
-            if (libraryReady) return
+            if (libraryReady || AppProcess.isPlayback) return
             libraryReady = true
             val app = context.applicationContext
             com.ltots.app.audio.WaveIndex.init(app)
@@ -53,11 +65,13 @@ class LToTSApp : Application(), androidx.work.Configuration.Provider {
         /** Everything the screen needs, before it's first drawn (MainActivity). Does its work once. */
         @Synchronized
         fun ensureUiInitialized(context: Context) {
-            if (uiReady) return
+            if (uiReady || AppProcess.isPlayback) return
             uiReady = true
             val app = context.applicationContext
             com.ltots.app.ui.components.NetImages.init(app)
             com.ltots.app.recs.SongPreview.init(app)
+            // A song playing ends a recommendation preview.
+            AudioEngine.onPlayingStarted = { com.ltots.app.recs.SongPreview.stop() }
             val pkg = app.packageManager.getPackageInfo(app.packageName, 0)
             ThemeState.init(freshInstall = pkg.firstInstallTime == pkg.lastUpdateTime)
             com.ltots.app.data.EqProfiles.load()

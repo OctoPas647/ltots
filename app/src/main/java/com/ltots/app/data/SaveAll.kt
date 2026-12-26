@@ -18,6 +18,7 @@ object SaveAll {
     /** Before returning. */
     fun now() {
         Store.flush()
-        DownloadManager.flush()
+        // Downloads live in the screen's process; the music's never even loads them.
+        if (com.ltots.app.AppProcess.hasUi) DownloadManager.flush()
     }
 }

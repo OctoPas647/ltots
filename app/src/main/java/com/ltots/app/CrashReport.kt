@@ -38,6 +38,10 @@ import kotlin.system.exitProcess
  *    ended ([ExitScanner]) and turns it into a report (notification + screen).
  *  - **A freeze that recovers**: the [Watchdog] writes down where the main thread was stuck.
  *
+ * The music plays in a process of its own (`:playback`), which has this too, in a light form: its
+ * own crashes and its own last steps. Reading Android's records (of both) and the freeze watch
+ * are the screen's process's. Reports say which of the two it was.
+ *
  * Every report is a text file (Profile › Crash reports, and Download/LToTS/Crash reports).
  * The report screen runs in its own small process, so it never crashes itself.
  */
@@ -141,7 +145,19 @@ object CrashReport {
     // ---- the trail on disk ---------------------------------------------------------------------------
     // For the endings no code can see (native crash, kill): the steps as they were a moment before.
 
-    private fun trailFile(context: Context) = File(CrashLog.dir(context), "trail.log")
+    // One per process.
+
+    private fun trailFile(context: Context, playback: Boolean = AppProcess.isPlayback) =
+        File(CrashLog.dir(context), if (playback) "trail-playback.log" else "trail.log")
+    /** What `:playback` did in its last run, once a new one has started. */
+    private fun lastPlaybackTrail(context: Context) = File(CrashLog.dir(context), "trail-playback.last.log")
+
+    /** The last steps of the `:playback` that ended at [endedAt] (not those of one that runs now). */
+    private fun playbackTrail(context: Context, endedAt: Long): String? =
+        // Its own file, unless a new run has started since: then that run has set it aside.
+        listOf(trailFile(context, playback = true), lastPlaybackTrail(context))
+            .firstOrNull { it.isFile && it.lastModified() <= endedAt + 2_000L }
+            ?.let { f -> runCatching { f.readText() }.getOrNull() }
 
     /** A burst of changes (a song change, a swipe) is saved once, this long after its first. */
     private const val SAVE_AFTER_MS = 1_000L
@@ -183,8 +199,11 @@ object CrashReport {
     /** Catches every crash in this process from now on. Call first thing in Application.onCreate. */
     fun install(app: Application) {
         this.app = app
+        val playback = AppProcess.isPlayback
+        // For the screen's process to read: this one doesn't look into how it ended.
+        if (playback) runCatching { trailFile(app).takeIf { it.isFile }?.renameTo(lastPlaybackTrail(app)) }
         // What the previous run was doing when it ended (for a native crash or a kill).
-        val lastTrail = runCatching {
+        val lastTrail = if (playback) null else runCatching {
             val f = trailFile(app)
             if (f.exists()) f.readText().also { f.delete() } else null
         }.getOrNull()
@@ -202,6 +221,8 @@ object CrashReport {
         startPersister(app)
         // Not in the desktop tests (their main thread only runs when the test lets it).
         if (Build.FINGERPRINT == "robolectric") return
+        // No thread that wakes up every second, no reading of records, where the music plays.
+        if (playback) return
         Watchdog.start(app)
         // How the last run ended, once the app is up (never in the way of starting).
         Thread({
@@ -223,12 +244,13 @@ object CrashReport {
         // screen from opening, and this is how the report still reaches you.
         CrashNotify.show(app, CrashLog.Kind.CRASH, file, whatLine(thread, error))
         if (inFront) {
-            runCatching { app.startActivity(CrashNotify.openIntent(app, file, clearTask = true)) }
+            // The music's process crashed: LToTS's screen is still there, the report goes on top.
+            runCatching { app.startActivity(CrashNotify.openIntent(app, file, clearTask = !AppProcess.isPlayback)) }
         }
     }
 
     private fun scanExits(app: Application, lastTrail: String?) {
-        val found = ExitScanner.scan(app, lastTrail)
+        val found = ExitScanner.scan(app, lastTrail) { playbackTrail(app, it) }
         if (found.isEmpty()) return
         val newest = found.last()
         CrashNotify.show(app, newest.kind, newest.file, newest.summary, extra = found.size - 1)
@@ -257,6 +279,7 @@ object CrashReport {
             appendLine("LToTS $version crashed")
             appendLine("What: ${runCatching { whatLine(thread, error) }.getOrDefault(error.toString())}")
             appendLine("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("Process: ${ExitScanner.processLabel(AppProcess.isPlayback)}")
             appendLine("Thread: ${thread.name}")
             appendLine("App: ${if (front) "on screen" else "in the background"}")
             appendLine("Time: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date())}")

@@ -13,12 +13,16 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import com.ltots.app.AppProcess
 import com.ltots.app.data.AppSettings
+import com.ltots.app.data.PlayLog
 import com.ltots.app.data.ScreenOffEq
 import com.ltots.app.data.ScreenOffPitch
 import com.ltots.app.playback.ScreenState
 import com.ltots.app.data.SongProfile
+import com.ltots.app.data.StatsThread
 import com.ltots.app.data.Store
+import com.ltots.app.playback.PlaybackBridge
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -43,13 +47,23 @@ import kotlin.math.roundToInt
  * The audio thread reads settings through [SoundSource] (by song id), so each song gets its own
  * EQ and pitch from its first sample. The UI edits through the functions below; pitch changes
  * reach the audio instantly, speed changes are applied when a slider is released.
+ *
+ * It lives in two processes (see [com.ltots.app.AppProcess]). In `:playback` it is all of the
+ * above. In the screen's process it's a mirror ([remote]): no player, no audio output, no
+ * effects. The same functions change what the screen shows at once, save it, and pass it on to
+ * `:playback`, whose state comes back into the same flows ([com.ltots.app.playback.PlaybackBridge]).
  */
 @UnstableApi
 object AudioEngine : SoundSource {
-    val tap = AnalyzerTap()
-    val eqProcessor = EqProcessor(tap, this)
-    val timePitch = TimePitchProcessor(this)
-    val outputStage = OutputStage()
+    /** This process only shows and passes on: the player is in `:playback`. Set once, by [init]. */
+    @Volatile var remote = false
+        internal set // (tests play both parts in turn)
+
+    // Made on first use: never in a process that doesn't play.
+    val tap by lazy { AnalyzerTap() }
+    val eqProcessor by lazy { EqProcessor(tap, this) }
+    val timePitch by lazy { TimePitchProcessor(this) }
+    val outputStage by lazy { OutputStage() }
     /** The phone's own EQ, used instead of LToTS's when Battery EQ is on. */
     val phoneEq = PhoneEq()
     private val scope = MainScope()
@@ -104,19 +118,37 @@ object AudioEngine : SoundSource {
     private val _tape = MutableStateFlow(false)
     val tape: StateFlow<Boolean> = _tape
 
+    private val _remoteInfo = MutableStateFlow(StreamInfo())
+    /** What the audio path is doing right now (the Sound page). */
+    val streamInfo: StateFlow<StreamInfo> get() = if (remote) _remoteInfo else tap.info
+
+    /** Called when music starts playing, in the process with the screen. */
+    @Volatile var onPlayingStarted: (() -> Unit)? = null
+    /** Called when LToTS comes to the screen or leaves it, in the process that plays. */
+    @Volatile var onFrontChanged: ((Boolean) -> Unit)? = null
+
     private var initialized = false
 
-    fun init(context: Context) {
+    /** [remote]: the player is in the other process, this one mirrors it. */
+    fun init(context: Context, remote: Boolean = false) {
         if (initialized) return
         initialized = true
+        this.remote = remote
         appContext = context.applicationContext
         settings = MutableStateFlow(Store.loadSettings())
         defaultEq = MutableStateFlow(Store.loadDefaultEq())
-        output = OutputMonitor(appContext)
+        output = OutputMonitor(appContext, mirror = remote)
         effectiveEq = combine(defaultEq, _songProfile) { def, prof -> prof?.eq ?: def }
             .stateIn(scope, SharingStarted.Eagerly, defaultEq.value)
-        outputStage.int16Output = settings.value.bitPerfectUsb
         if (!settings.value.perSongPitchSpeed) loadGlobalPitchSpeed()
+        // Beats only feed the cover's Move with the beat, so they're worked out only while that's
+        // on and the screen is on (the songs that played meanwhile are done when it turns on).
+        if (AppProcess.hasUi) scope.launch {
+            combine(ScreenState.screenOn, com.ltots.app.ui.theme.ThemeState.config.map { it.coverBeat }.distinctUntilChanged()) { on, beat -> on && beat }
+                .collect { if (it) prepareBeats() }
+        }
+        if (remote) return
+        outputStage.int16Output = settings.value.bitPerfectUsb
         output.onDeviceChanged = { reapplyBitPerfect() }
         scope.launch { tap.info.collect { reapplyBitPerfect() } }
         // Battery EQ follows every EQ change (edits, presets, a new song's own EQ) as it happens.
@@ -130,12 +162,6 @@ object AudioEngine : SoundSource {
         ScreenState.addListener(powerListener)
         // Screen on/off: the screen-off sound modes, pre-rendering (these can wait a moment).
         scope.launch { ScreenState.screenOn.collect { on -> runCatching { onScreen(on) } } }
-        // Beats only feed the cover's Move with the beat, so they're worked out only while that's
-        // on and the screen is on (the songs that played meanwhile are done when it turns on).
-        scope.launch {
-            combine(ScreenState.screenOn, com.ltots.app.ui.theme.ThemeState.config.map { it.coverBeat }.distinctUntilChanged()) { on, beat -> on && beat }
-                .collect { if (it) prepareBeats() }
-        }
     }
 
     private fun changed() { versionCounter.incrementAndGet() }
@@ -155,7 +181,15 @@ object AudioEngine : SoundSource {
      */
     fun reloadForUser() {
         if (!initialized) return
-        updateSettings { Store.loadSettings() }
+        if (remote) {
+            settings.value = Store.loadSettings()
+            defaultEq.value = Store.loadDefaultEq()
+            _songProfile.value = _songKey.value?.let { Store.loadProfile(it) }
+            showPitchSpeed()
+            PlaybackBridge.reloadForUser()
+            return
+        }
+        takeSettings(Store.loadSettings())
         defaultEq.value = Store.loadDefaultEq()
         val item = _player.value?.currentMediaItem
         if (item != null) onSongChanged(item) else _songProfile.value = _songKey.value?.let { Store.loadProfile(it) }
@@ -225,6 +259,7 @@ object AudioEngine : SoundSource {
     // ---- player ----------------------------------------------------------------------------
 
     fun buildPlayer(context: Context): ExoPlayer {
+        check(!remote) { "The player lives in ${AppProcess.PLAYBACK_SUFFIX}, not in the screen's process" }
         val chain = LToTSProcessorChain(eqProcessor, timePitch, outputStage)
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
@@ -267,10 +302,8 @@ object AudioEngine : SoundSource {
                 val album = md?.albumTitle?.toString() ?: ""
                 val duration = md?.durationMs ?: 0L
                 val playing = p.isPlaying
-                com.ltots.app.data.StatsThread.post {
-                    com.ltots.app.data.PlayStats.onSong(key, duration, playing)
-                    com.ltots.app.data.ListenHistory.onSong(key, trackId, title, artist, album, duration, playing)
-                }
+                StatsThread.post { PlayLog.onSong(key, trackId, title, artist, album, duration, playing) }
+                logSoon()
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
@@ -279,12 +312,9 @@ object AudioEngine : SoundSource {
                 // Nothing is heard while paused, so modes can switch right away.
                 if (!isPlaying) latchLean()
                 PowerStats.onPlaying(isPlaying)
-                com.ltots.app.data.StatsThread.post {
-                    com.ltots.app.data.PlayStats.onPlaying(isPlaying)
-                    com.ltots.app.data.ListenHistory.onPlaying(isPlaying)
-                }
-                // A song playing ends a recommendation preview.
-                if (isPlaying) com.ltots.app.recs.SongPreview.stop()
+                StatsThread.post { PlayLog.onPlaying(isPlaying) }
+                logSoon()
+                if (isPlaying) onPlayingStarted?.invoke()
             }
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 if (p.shuffleModeEnabled) shuffleFromCurrent(p)
@@ -304,6 +334,21 @@ object AudioEngine : SoundSource {
         syncPhoneEq()
         if (initialized) Crossfade.attach(context, p)
         return p
+    }
+
+    private var logJob: Job? = null
+
+    /**
+     * While LToTS is on screen, the song that's playing goes into the history a moment after it
+     * starts rather than at its next pause or change. Out of sight nothing is timed.
+     */
+    private fun logSoon() {
+        logJob?.cancel()
+        if (!appInFront || !_isPlaying.value) return
+        logJob = scope.launch {
+            delay(PlayLog.LOG_AFTER_MS + 200)
+            StatsThread.post { PlayLog.tick() }
+        }
     }
 
     /** Which queue the current shuffle order was made for (0: none). */
@@ -345,6 +390,7 @@ object AudioEngine : SoundSource {
 
     fun releasePlayer() {
         directJob?.cancel()
+        logJob?.cancel()
         phoneEq.release()
         phoneEqHandles = false
         _player.value?.release()
@@ -365,6 +411,38 @@ object AudioEngine : SoundSource {
 
     private fun onPlayerThread(p: Player) = android.os.Looper.myLooper() == p.applicationLooper
 
+    /** In the screen's process: its controller of the player in `:playback`. */
+    private var remotePlayer: Player? = null
+    private val viewed: Player? get() = _player.value ?: remotePlayer
+
+    private val remoteListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(
+                    Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                )
+            ) lookAhead(player)
+        }
+    }
+
+    private fun lookAhead(p: Player) {
+        upcomingSnapshot = runCatching { readUpcoming(p, SNAPSHOT_COUNT) }.getOrDefault(emptyList())
+        prepareBeats()
+    }
+
+    /** Follows the queue through [p] (null: not connected). Main thread. */
+    internal fun attachRemote(p: Player?) {
+        if (!remote) return
+        remotePlayer?.removeListener(remoteListener)
+        remotePlayer = p
+        p?.addListener(remoteListener)
+        p?.let { lookAhead(it) }
+    }
+
+    /** Where the song is and how fast it plays, for the visualizer. Main thread. */
+    val positionMs: Long get() = viewed?.currentPosition ?: 0L
+    val playingSpeed: Float get() = viewed?.playbackParameters?.speed ?: 1f
+
     /** Refreshes [upcomingSnapshot] and reads those songs' profiles ahead (main thread, whenever the queue or the song changes). */
     private fun snapshotUpcoming() {
         val p = _player.value ?: return
@@ -379,7 +457,7 @@ object AudioEngine : SoundSource {
      * player's thread it answers from the snapshot taken on the main thread.
      */
     fun upcomingUris(count: Int): List<android.net.Uri> {
-        val p = _player.value ?: return listOfNotNull(_songUri.value)
+        val p = viewed ?: return listOfNotNull(_songUri.value)
         if (!onPlayerThread(p)) return upcomingSnapshot.take(count).ifEmpty { listOfNotNull(_songUri.value) }
         return readUpcoming(p, count)
     }
@@ -398,6 +476,7 @@ object AudioEngine : SoundSource {
 
     /** Beats for the playing song and the next two, so each is ready before it plays. */
     private fun prepareBeats() {
+        if (!AppProcess.hasUi) return // the screen's process does this, for its own cover
         // Only for Move with the beat, and only while someone can see it.
         if (!com.ltots.app.ui.theme.ThemeState.config.value.coverBeat || !ScreenState.screenOn.value) return
         runCatching { BeatIndex.request(appContext, upcomingUris(3)) }
@@ -405,7 +484,7 @@ object AudioEngine : SoundSource {
 
     /** The playing song's file and the next one in the queue. Safe from any thread. */
     fun upcomingUris(): List<android.net.Uri> {
-        val p = _player.value ?: return listOfNotNull(_songUri.value)
+        val p = viewed ?: return listOfNotNull(_songUri.value)
         if (!onPlayerThread(p)) return upcomingSnapshot.take(2).ifEmpty { listOfNotNull(_songUri.value) }
         val next = p.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { uriOf(p.getMediaItemAt(it)) }
         return listOfNotNull(uriOf(p.currentMediaItem), next)
@@ -432,17 +511,23 @@ object AudioEngine : SoundSource {
 
     val songHasOwnEq: Boolean get() = _songProfile.value?.eq != null
 
+    private fun saveProfile(key: String, p: SongProfile?) {
+        Store.saveProfile(key, p)
+        if (remote) PlaybackBridge.profile(key, p)
+    }
+
     fun updateEq(transform: (EqState) -> EqState) {
         val key = _songKey.value
         val prof = _songProfile.value
         if (key != null && prof?.eq != null) {
             val updated = prof.copy(eq = transform(prof.eq))
             _songProfile.value = updated
-            Store.saveProfile(key, updated)
+            saveProfile(key, updated)
         } else {
             val updated = transform(defaultEq.value)
             defaultEq.value = updated
             Store.saveDefaultEq(updated)
+            if (remote) PlaybackBridge.defaultEq(updated)
         }
         edited()
         updateDirect(settle = true)
@@ -452,7 +537,7 @@ object AudioEngine : SoundSource {
         val key = _songKey.value ?: return
         val prof = (_songProfile.value ?: SongProfile()).copy(eq = effectiveEq.value)
         _songProfile.value = prof
-        Store.saveProfile(key, prof)
+        saveProfile(key, prof)
         edited()
         updateDirect()
     }
@@ -461,7 +546,7 @@ object AudioEngine : SoundSource {
         val key = _songKey.value ?: return
         val prof = _songProfile.value?.copy(eq = null)
         _songProfile.value = prof
-        Store.saveProfile(key, prof)
+        saveProfile(key, prof)
         edited()
         updateDirect()
     }
@@ -536,7 +621,7 @@ object AudioEngine : SoundSource {
                 tape = t.takeIf { it },
             )
             _songProfile.value = prof
-            Store.saveProfile(key, prof)
+            saveProfile(key, prof)
         } else {
             updateSettingsQuiet { it.copy(globalPitchCents = c, globalSpeed = s, globalTape = t) }
         }
@@ -555,13 +640,34 @@ object AudioEngine : SoundSource {
         val new = transform(settings.value)
         settings.value = new
         Store.saveSettings(new)
+        if (remote) PlaybackBridge.settings(new)
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val old = settings.value
-        val new = transform(old)
-        settings.value = new
+        if (remote) {
+            val old = settings.value
+            updateSettingsQuiet(transform)
+            if (old.perSongPitchSpeed != settings.value.perSongPitchSpeed) showPitchSpeed()
+            return
+        }
+        val new = transform(settings.value)
         Store.saveSettings(new)
+        takeSettings(new)
+    }
+
+    /** Pitch and speed as saved for the song (or for all songs), for the sliders. */
+    private fun showPitchSpeed() {
+        if (!settings.value.perSongPitchSpeed) { loadGlobalPitchSpeed(); return }
+        val prof = _songProfile.value
+        _pitchCents.value = prof?.pitchCents ?: 0
+        _speed.value = prof?.speed ?: 1f
+        _tape.value = prof?.tape ?: false
+    }
+
+    /** Plays by [new] from now on (saving it is the caller's). */
+    private fun takeSettings(new: AppSettings) {
+        val old = settings.value
+        settings.value = new
         if (old.perSongPitchSpeed != new.perSongPitchSpeed) {
             if (new.perSongPitchSpeed) onSongChanged(_player.value?.currentMediaItem) else {
                 loadGlobalPitchSpeed()
@@ -579,6 +685,90 @@ object AudioEngine : SoundSource {
         edited()
         updateDirect()
     }
+
+    // ---- edits made in the screen's process (it has saved them already) ----------------------
+
+    internal fun settingsFromScreen(new: AppSettings) {
+        val old = settings.value
+        if (new == old) return
+        takeSettings(new)
+        if (!new.perSongPitchSpeed &&
+            (new.globalPitchCents != _pitchCents.value || new.globalSpeed != _speed.value || new.globalTape != _tape.value)
+        ) {
+            loadGlobalPitchSpeed()
+            updateDirect(settle = true)
+            applySpeedToPlayer()
+            edited()
+        }
+    }
+
+    internal fun defaultEqFromScreen(eq: EqState) {
+        defaultEq.value = eq
+        edited()
+        updateDirect(settle = true)
+    }
+
+    internal fun profileFromScreen(key: String, p: SongProfile?) {
+        Store.putProfile(key, p)
+        if (key == _songKey.value) {
+            _songProfile.value = p
+            if (settings.value.perSongPitchSpeed) showPitchSpeed()
+        }
+        // As in [commit]: out of direct playback before a new speed reaches the player.
+        updateDirect(settle = true)
+        applySpeedToPlayer()
+        edited()
+    }
+
+    // ---- what `:playback` says, into the screen's flows ----------------------------------------
+
+    internal class PlayState(
+        val direct: Boolean, val playing: Boolean, val uri: android.net.Uri?, val batteryEq: Boolean,
+        val screenOffModes: Boolean, val bassBlocked: Boolean, val info: StreamInfo,
+    )
+
+    internal fun playState() = PlayState(
+        _direct.value, _isPlaying.value, _songUri.value, _batteryEqActive.value, _screenOffModes.value, bassBoostBlocked, tap.info.value,
+    )
+
+    internal fun mirror(s: PlayState) {
+        val started = s.playing && !_isPlaying.value
+        _direct.value = s.direct
+        _songUri.value = s.uri
+        _batteryEqActive.value = s.batteryEq
+        _screenOffModes.value = s.screenOffModes
+        remoteBassBlocked = s.bassBlocked
+        _remoteInfo.value = s.info
+        _isPlaying.value = s.playing
+        if (started) onPlayingStarted?.invoke()
+    }
+
+    /** The song that's playing and its sound. What's equal keeps its identity (an EQ band being dragged). */
+    internal fun mirror(key: String?, profile: SongProfile?, eq: EqState, cents: Int, speed: Float, tape: Boolean) {
+        fun EqState.keep(now: EqState?) = if (now != null && sameSound(now, this)) now else this
+        _songKey.value = key
+        if (!sameSound(defaultEq.value, eq)) defaultEq.value = eq
+        _songProfile.value = profile?.let { p -> p.copy(eq = p.eq?.keep(_songProfile.value?.eq)) }
+        _pitchCents.value = cents
+        _speed.value = speed
+        _tape.value = tape
+    }
+
+    /** Equal apart from the bands' ids, which only tell them apart on screen. */
+    private fun sameSound(a: EqState, b: EqState): Boolean = a === b || (
+        a.bands.size == b.bands.size && a.copy(bands = b.bands) == b &&
+            a.bands.indices.all { a.bands[it].copy(id = b.bands[it].id) == b.bands[it] }
+        )
+
+    /** The connection to `:playback` is gone (it ended, or LToTS left the screen): nothing is known to play. */
+    internal fun remoteLost() {
+        if (!remote) return
+        attachRemote(null)
+        _isPlaying.value = false
+        _direct.value = false
+    }
+
+    @Volatile private var remoteBassBlocked: Boolean? = null
 
     // ---- Battery EQ (the phone's own EQ) ---------------------------------------------------
 
@@ -655,7 +845,7 @@ object AudioEngine : SoundSource {
     /** Whether the bass boost is in use with the 5-band EQ right now (for the settings). */
     val bassBoostActive: Boolean get() = ((phoneEq.status.value as? PhoneEq.Status.Ready)?.bassDb ?: 0f) > 0f
     /** Whether the phone's bass boost was found to stop the chip playing by itself. */
-    val bassBoostBlocked: Boolean get() = initialized && bassBlocksChip
+    val bassBoostBlocked: Boolean get() = initialized && (remoteBassBlocked ?: bassBlocksChip)
 
     /** Whether [eq] needs LToTS's processor (not when it's flat, when the phone's EQ plays it, or with the screen-off EQ Off). */
     private fun eqNeedsProcessor(eq: EqState): Boolean = !phoneEqHandles && leanEq != ScreenOffEq.OFF && !EqMath.isNeutral(eq)
@@ -783,8 +973,11 @@ object AudioEngine : SoundSource {
 
     /** Called by the activity: true while LToTS is on screen. In front, full quality returns at once. */
     fun setAppInFront(front: Boolean) {
+        if (remote) { PlaybackBridge.front(front); return }
+        val changed = appInFront != front
         appInFront = front
         if (!initialized) return
+        if (changed) onFrontChanged?.invoke(front)
         applyPowerState()
         if (front) {
             PreRender.cancel()
@@ -795,6 +988,7 @@ object AudioEngine : SoundSource {
             if (p == null || !p.isPlaying) latchLean()
             maybePreRender()
         }
+        logSoon()
     }
 
     // ---- pre-render ----------------------------------------------------------------------------
@@ -874,6 +1068,24 @@ object AudioEngine : SoundSource {
             } else p.replaceMediaItem(i, PreRender.originalItem(item))
         }
         keepRenderedFiles()
+    }
+
+    /** Throws every pre-rendered file away; the songs that still need one get it made afresh. */
+    fun clearPreRendered() {
+        if (remote) { PlaybackBridge.clearPreRendered(); return }
+        PreRender.cancel()
+        _player.value?.let { p ->
+            for (i in p.mediaItemCount - 1 downTo 0) {
+                val item = p.getMediaItemAt(i)
+                if (!PreRender.isRendered(item)) continue
+                val pos = p.currentPosition
+                p.replaceMediaItem(i, PreRender.originalItem(item))
+                if (i == p.currentMediaItemIndex) p.seekTo(i, pos)
+            }
+        }
+        keepRenderedFiles()
+        PreRender.clear()
+        maybePreRender()
     }
 
     private fun keepRenderedFiles() {

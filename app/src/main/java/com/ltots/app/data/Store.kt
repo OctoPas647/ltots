@@ -24,6 +24,12 @@ import java.util.concurrent.ConcurrentHashMap
  * Everything that belongs to a person (looks, EQs, settings, each song's own EQ, pitch and speed)
  * lives in that user's own folder, `users/<id>/`; things about the phone (Smoothness) and the
  * list of users stay at the top.
+ *
+ * Two processes use these files (see [com.ltots.app.AppProcess]). Each file has one writer: the
+ * screen's process, where everything is edited, except for the listening log and the battery
+ * session, which `:playback` keeps. Every write replaces the file in one step, so the other
+ * process never reads half of one. (Songs lent by another phone in a room bring their sound along
+ * into `:playback`, which saves it for those songs.)
  */
 object Store {
     private lateinit var root: File
@@ -84,6 +90,23 @@ object Store {
     fun useUser(id: String) {
         flush()
         userDir = dirOf(id).apply { mkdirs() }
+        File(userDir, "profiles").mkdirs()
+        profiles = ProfileCache(userDir)
+    }
+
+    /**
+     * The other process switched to another user (it has saved everything): this one reads who
+     * it is now and uses their folder. What still waited to be saved goes to the folder it was
+     * for, unless that user has been deleted.
+     */
+    fun reopen() {
+        val users = File(root, "users")
+        synchronized(pending) {
+            pending.values.filter { p -> p.file.startsWith(users) && !File(users, p.file.relativeTo(users).invariantSeparatorsPath.substringBefore('/')).isDirectory }
+                .forEach { p -> p.job.cancel(); pending.remove(p.file.path) }
+        }
+        flush()
+        userDir = File(users, Users.loadActiveId(root)).apply { mkdirs() }
         File(userDir, "profiles").mkdirs()
         profiles = ProfileCache(userDir)
     }
@@ -284,9 +307,14 @@ object Store {
         }
     }
 
+    /** The song's profile as the other process just saved it: in memory here, the file is its job. */
+    fun putProfile(key: String, p: SongProfile?) {
+        profiles?.read?.put(key, CachedProfile(p?.takeUnless { it.isEmpty }))
+    }
+
     fun saveProfile(key: String, p: SongProfile?) {
         val empty = p == null || p.isEmpty
-        profiles?.read?.put(key, CachedProfile(if (empty) null else p))
+        putProfile(key, p)
         if (empty) deleteFile(profileFile(key))
         else writeDebounced(profileFile(key)) { Json.profile(p).toString() }
     }

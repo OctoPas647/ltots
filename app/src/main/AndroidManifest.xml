@@ -334,8 +334,12 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- The music has a small process of its own, ":playback": the player, Rooms, the sleep
+             timer's alarm and the headphones' play button, and nothing of the screen. While it
+             plays, Android can end the rest of LToTS (see AppProcess.kt). -->
         <service
             android:name=".playback.PlaybackService"
+            android:process=":playback"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
@@ -345,6 +349,7 @@
         <!-- Play on the headphones after Android has ended LToTS: the last queue carries on. -->
         <receiver
             android:name=".playback.ResumeButtonReceiver"
+            android:process=":playback"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
@@ -353,6 +358,7 @@
         <!-- Rooms: this phone playing with your other phones. -->
         <service
             android:name=".rooms.RoomService"
+            android:process=":playback"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback|connectedDevice|microphone" />
         <!-- The crash report (its own process, so it can always open). -->
@@ -364,6 +370,7 @@
             android:theme="@android:style/Theme.Material.NoActionBar" />
         <receiver
             android:name=".playback.SleepTimer$Receiver"
+            android:process=":playback"
             android:exported="false" />
         <service
             android:name=".download.DownloadService"

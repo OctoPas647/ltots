@@ -25,13 +25,16 @@ import java.io.File
 object UserSwitch {
     fun switchTo(id: String) {
         if (id == Users.active.value || Users.users.value.none { it.id == id }) return
-        Store.useUser(id)
-        Users.setActive(id)
-        ThemeState.reloadForUser()
-        EqProfiles.load()
-        AudioEngine.reloadForUser()
-        com.ltots.app.data.ListenHistory.reload()
-        com.ltots.app.data.ListenStats.reload()
+        com.ltots.app.data.PlayLog.whileNotFolding {
+            // Saves what's still waiting first: the process that plays reads the files next.
+            Store.useUser(id)
+            Users.setActive(id)
+            ThemeState.reloadForUser()
+            EqProfiles.load()
+            AudioEngine.reloadForUser()
+            com.ltots.app.data.ListenStats.reload()
+            com.ltots.app.data.ListenHistory.reload()
+        }
     }
 
     /** Deletes user [id] and everything they kept; the user in use moves to another first. */

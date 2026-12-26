@@ -226,6 +226,147 @@ class PlaybackServiceTest {
         assertEquals(Player.REPEAT_MODE_OFF, player.repeatMode)
     }
 
+    // ---- LToTS opens again after Android ended the player ------------------------------------------
+
+    private fun screen() = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+        ctx.packageName, 1, android.os.Process.myUid(), 1, 1, true, Bundle().apply { putBoolean(PlaybackBridge.HINT_SCREEN, true) }, true,
+    )
+
+    /** The queue is looked up in the background. */
+    private fun waitForQueue(want: Int) {
+        val end = System.currentTimeMillis() + 5_000
+        while (player.mediaItemCount != want && System.currentTimeMillis() < end) { Thread.sleep(10); idle() }
+        assertEquals(want, player.mediaItemCount)
+    }
+
+    private fun connectScreen(s: PlaybackService) {
+        val cb = s.SessionCallback()
+        val who = screen()
+        val r = cb.onConnect(s.session!!, who)
+        assertTrue("the screen may send commands", r.availableSessionCommands.contains(PlaybackBridge.COMMAND))
+        cb.onPostConnect(s.session!!, who)
+    }
+
+    @Test fun openingLToTSShowsTheLastSongPaused() {
+        PlaybackStateStore.saveNow(ctx, PlaybackStateStore.State(songs(4), 2, 1_234, shuffleModeEnabled = true, repeatMode = Player.REPEAT_MODE_ALL, savedAtWallMs = 1L))
+        File(ctx.cacheDir, "s1.wav").delete()
+        val s = start()
+        connectScreen(s)
+        waitForQueue(3)
+        assertEquals(listOf("song:2", "song:3", "song:4"), (0 until 3).map { player.getMediaItemAt(it).mediaId })
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals(1_234L, player.currentPosition)
+        assertTrue(player.shuffleModeEnabled)
+        assertEquals(Player.REPEAT_MODE_ALL, player.repeatMode)
+        // Paused, and nothing that costs anything has started.
+        assertFalse(player.playWhenReady)
+        assertEquals("not even loaded", Player.STATE_IDLE, player.playbackState)
+        idle(PlaybackService.PAUSE_GRACE_MS + 1_000)
+        assertEquals("never in the foreground", 0, shadowOf(s).lastForegroundNotificationId)
+        assertNull("nor started", shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedService)
+        assertFalse(shadowOf(s).isStoppedBySelf)
+        assertNull("no wake lock", org.robolectric.shadows.ShadowPowerManager.getLatestWakeLock()?.takeIf { it.isHeld })
+        // Play carries on from there.
+        player.prepare()
+        player.play()
+        idle()
+        assertTrue(PlaybackService.activelyPlaying(player))
+        assertEquals(1, player.currentMediaItemIndex)
+    }
+
+    @Test fun openingLToTSLeavesARunningPlayerAlone() {
+        PlaybackStateStore.saveNow(ctx, PlaybackStateStore.State(songs(4), 3, 500, false, Player.REPEAT_MODE_OFF, 1L))
+        val s = start()
+        playing(index = 1)
+        connectScreen(s)
+        Thread.sleep(200)
+        idle()
+        assertEquals(3, player.mediaItemCount)
+        assertTrue(player.playWhenReady)
+    }
+
+    @Test fun othersConnectingDontBringTheQueueBack() {
+        PlaybackStateStore.saveNow(ctx, PlaybackStateStore.State(songs(2), 0, 0, false, Player.REPEAT_MODE_OFF, 1L))
+        val s = start()
+        val cb = s.SessionCallback()
+        val r = cb.onConnect(s.session!!, someone())
+        assertFalse("nor may they send commands", r.availableSessionCommands.contains(PlaybackBridge.COMMAND))
+        assertNull("or get the state", r.sessionExtras?.getString(PlaybackBridge.Section.SOUND.name))
+        cb.onPostConnect(s.session!!, someone())
+        Thread.sleep(200)
+        idle()
+        assertEquals(0, player.mediaItemCount)
+    }
+
+    @Test fun aClearedQueueStaysCleared() {
+        val s = start()
+        player.setMediaItems(songs(3))
+        idle()
+        player.clearMediaItems()
+        idle()
+        connectScreen(s)
+        Thread.sleep(200)
+        idle()
+        assertEquals(0, player.mediaItemCount)
+    }
+
+    /** Tapping the seek bar or a lyrics line, without a pause after it. */
+    @Test fun seekingSavesTheNewPlace() {
+        start()
+        playing(index = 0, pos = 100)
+        player.seekTo(2_000)
+        idle()
+        val s = saved()!!
+        assertEquals(0, s.currentIndex)
+        assertTrue("at ${s.positionMs}", s.positionMs >= 2_000)
+    }
+
+    @Test fun leavingTheScreenSavesThePlace() {
+        start()
+        AudioEngine.setAppInFront(true)
+        playing(index = 1, pos = 400)
+        PlaybackStateStore.clear(ctx)
+        PlaybackStateStore.flush(ctx)
+        AudioEngine.setAppInFront(false)
+        assertEquals(1, saved()!!.currentIndex)
+        // Paused, that has been saved already.
+        player.pause()
+        idle()
+        AudioEngine.setAppInFront(true)
+        PlaybackStateStore.clear(ctx)
+        PlaybackStateStore.flush(ctx)
+        AudioEngine.setAppInFront(false)
+        assertNull(saved())
+    }
+
+    /** The real thing: Media3's own controller on the session, commands one way and state the other. */
+    @Test fun aRealControllerCarriesTheBridge() {
+        val s = start()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val binder = s.onBind(Intent(androidx.media3.session.MediaSessionService.SERVICE_INTERFACE))
+        shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), binder)
+        val extras = ArrayList<Bundle>()
+        val future = androidx.media3.session.MediaController.Builder(ctx, androidx.media3.session.SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java)))
+            .setConnectionHints(Bundle().apply { putBoolean(PlaybackBridge.HINT_SCREEN, true) })
+            .setListener(object : androidx.media3.session.MediaController.Listener {
+                override fun onExtrasChanged(controller: androidx.media3.session.MediaController, e: Bundle) { extras += e }
+            }).buildAsync()
+        val end = System.currentTimeMillis() + 5_000
+        while (!future.isDone && System.currentTimeMillis() < end) { idle(); Thread.sleep(5) }
+        val c = future.get()
+        assertEquals("everything on connecting", PlaybackBridge.Section.entries.map { it.name }.toSet(), c.sessionExtras.keySet().filter { k -> PlaybackBridge.Section.entries.any { it.name == k } }.toSet())
+        assertEquals(1, s.bridge.connectedScreens)
+
+        c.sendCustomCommand(PlaybackBridge.COMMAND, Bundle().apply { putString("op", "TIMER_START"); putLong("seq", 7); putInt("v", 25) })
+        idle()
+        assertTrue("the command ran", SleepTimer.state.value != null)
+        val told = extras.last { it.containsKey(PlaybackBridge.Section.TIMER.name) }
+        assertEquals("and the state says so", 7L, told.getLong(PlaybackBridge.ACK))
+        c.release()
+        idle()
+        assertEquals("the screen closed", 0, s.bridge.connectedScreens)
+    }
+
     private fun playButton() = Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(ComponentName(ctx, PlaybackService::class.java))
         .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
 

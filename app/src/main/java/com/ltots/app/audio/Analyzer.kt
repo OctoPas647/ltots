@@ -144,6 +144,13 @@ class SpectrumFrame(
     /** Peak level of the newest audio (0..1), for the meter. */
     var peak: Float = 0f,
 ) {
+    /** Everything falls towards rest: [k] is what's left of it. */
+    fun decay(k: Float) {
+        for (b in 0 until bands) { post[b] *= k; pre[b] *= k }
+        for (c in 0 until WAVE_COLUMNS) { waveMin[c] *= k; waveMax[c] *= k }
+        peak *= k
+    }
+
     companion object {
         const val WAVE_COLUMNS = 240
         const val MIN_FREQ = 20.0
@@ -152,6 +159,17 @@ class SpectrumFrame(
         /** Frequency at the centre of band [i] of [n] (log spacing, 20 Hz – 20 kHz). */
         fun bandFreq(i: Int, n: Int): Double = MIN_FREQ * (MAX_FREQ / MIN_FREQ).pow((i + 0.5) / n)
     }
+}
+
+/** Where a visualizer's frames come from: worked out here ([Analyzer]), or in `:playback` ([com.ltots.app.playback.RemoteSpectrum]). */
+interface Spectrum {
+    val bands: Int
+    /** Seconds of history shown in the scrolling waveform. */
+    val waveSeconds: Float
+    /** Frames are wanted, about [fps] a second, until the returned function is called. */
+    fun watch(fps: Int): () -> Unit
+    fun update(positionUs: Long, playing: Boolean, pre: Boolean = true, wave: Boolean = true): SpectrumFrame
+    fun seed(f: SpectrumFrame): SpectrumFrame
 }
 
 /**
@@ -170,7 +188,7 @@ class SpectrumFrame(
  *  - the scrolling waveform only measures the newly arrived audio each frame and scrolls the
  *    rest, instead of re-reading 2.5 s of samples every frame.
  */
-class Analyzer(private val tap: AnalyzerTap, val bands: Int = 96) {
+class Analyzer(private val tap: AnalyzerTap, override val bands: Int = 96) : Spectrum {
     private class Resolution(val size: Int) {
         val window = FloatArray(size) { (0.5 - 0.5 * cos(2.0 * PI * it / (size - 1))).toFloat() }
         val fft = Fft(size)
@@ -206,7 +224,9 @@ class Analyzer(private val tap: AnalyzerTap, val bands: Int = 96) {
     private var colFrames = 0
 
     /** Seconds of history shown in the scrolling waveform. */
-    var waveSeconds = 2.5f
+    override var waveSeconds = 2.5f
+
+    override fun watch(fps: Int): () -> Unit = tap.watch()
 
     /**
      * @param positionUs where the player says playback currently is.
@@ -217,7 +237,7 @@ class Analyzer(private val tap: AnalyzerTap, val bands: Int = 96) {
     /** The time source for smoothing (tests drive it frame by frame). */
     internal var clock: () -> Long = System::nanoTime
 
-    fun update(positionUs: Long, playing: Boolean, pre: Boolean = true, wave: Boolean = true): SpectrumFrame {
+    override fun update(positionUs: Long, playing: Boolean, pre: Boolean, wave: Boolean): SpectrumFrame {
         val now = clock()
         val dt = if (lastNanos == 0L) 1f / 60f else ((now - lastNanos) / 1e9f).coerceIn(0.001f, 0.1f)
         lastNanos = now
@@ -255,7 +275,7 @@ class Analyzer(private val tap: AnalyzerTap, val bands: Int = 96) {
      * Starts from [f], a frozen picture (Look > Freeze when music stops): it shows at once, and
      * the bars move on from it when the music plays again instead of jumping up from nothing.
      */
-    fun seed(f: SpectrumFrame): SpectrumFrame {
+    override fun seed(f: SpectrumFrame): SpectrumFrame {
         if (f.bands == bands) {
             f.post.copyInto(frame.post); f.pre.copyInto(frame.pre)
             f.post.copyInto(smoothPost); f.pre.copyInto(smoothPre)

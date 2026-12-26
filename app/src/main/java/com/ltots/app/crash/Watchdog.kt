@@ -32,7 +32,9 @@ object Watchdog {
         private set
     internal const val THREAD = "LToTS-watchdog"
 
-    private fun watching() = com.ltots.app.CrashReport.inFront || com.ltots.app.playback.ScreenState.screenOn.value
+    // Without the player (it's in `:playback`) this process has nothing to freeze out of sight.
+    private fun watching() = com.ltots.app.CrashReport.inFront ||
+        (!com.ltots.app.AppProcess.remoteAudio && com.ltots.app.playback.ScreenState.screenOn.value)
 
     /** LToTS came to the front or the screen turned on: watch again (if it was waiting). */
     fun onActivityChanged() = synchronized(gate) { gate.notifyAll() }

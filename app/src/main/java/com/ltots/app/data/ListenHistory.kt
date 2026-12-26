@@ -35,12 +35,10 @@ data class Listen(
  *
  * A song is logged once it has really played for a moment (so flicking through a queue doesn't
  * fill the history), and how long it was listened to is kept, so finished songs count more than
- * skipped ones. Kept per user, the last [MAX] plays.
+ * skipped ones. Kept per user, the last [MAX] plays. What's played reaches it through [PlayLog].
  */
 object ListenHistory {
     const val MAX = 3000
-    /** A song is logged after this much playing. */
-    private const val LOG_AFTER_MS = 2_500L
 
     private val _items = MutableStateFlow<List<Listen>>(emptyList())
     /** Newest first. */
@@ -48,77 +46,43 @@ object ListenHistory {
 
     private var loaded = false
 
-    // The song now loaded in the player.
-    private var current: Listen? = null
-    private var logged = false
-    private var playingSince = 0L
-
     private fun file() = Store.userFile("history.json")
 
+    /** Reads the saved history, with what was played since (see [PlayLog]). Does its work once. */
+    fun ensureLoaded() { if (load()) PlayLog.fold() }
+
+    /** Only the saved history. True the first time. */
     @Synchronized
-    fun ensureLoaded() {
-        if (loaded) return
+    internal fun load(): Boolean {
+        if (loaded) return false
         loaded = true
         _items.value = runCatching { parse(file().readText()) }.getOrDefault(emptyList())
+        return true
     }
 
     /** After switching user: their own history. */
-    @Synchronized
     fun reload() {
-        loaded = false
-        current = null; logged = false; playingSince = 0L
+        synchronized(this) { loaded = false }
         ensureLoaded()
     }
 
-    /** A new song was loaded in the player (null: nothing). */
-    @Synchronized
-    fun onSong(key: String?, trackId: Long, title: String, artist: String, album: String, durationMs: Long, playing: Boolean) {
-        ensureLoaded()
-        settle()
-        // The song being left was started and dropped within its first seconds: a skip.
-        current?.let { prev -> if (logged && prev.skipped) runCatching { ListenStats.addSkip(prev.title, prev.artist, prev.at) } }
-        current = key?.let { Listen(it, trackId, title, artist.takeIf { a -> a != Track.UNKNOWN } ?: "", album, durationMs, System.currentTimeMillis()) }
-        logged = false
-        playingSince = if (playing && current != null) System.currentTimeMillis() else 0L
-    }
+    // ---- from the play log -----------------------------------------------------------------------
 
+    /** A song that has played for a moment. */
     @Synchronized
-    fun onPlaying(playing: Boolean) {
-        ensureLoaded()
-        settle()
-        playingSince = if (playing && current != null) System.currentTimeMillis() else 0L
-    }
+    internal fun add(l: Listen) = publish(listOf(l) + _items.value)
 
-    /** Called now and then while playing, so a song gets logged without waiting for a pause. */
+    internal fun has(key: String, at: Long): Boolean = _items.value.any { it.at == at && it.key == key }
+
+    /** More of a song already in the history was heard: [totalMs] in all. False if it's in already. */
     @Synchronized
-    fun tick() {
-        // Only until the song is logged; after that, pauses and song changes update it.
-        if (playingSince > 0 && !logged) { settle(); playingSince = System.currentTimeMillis() }
-    }
-
-    /** Adds the time played since the last event; logs the song once it has played a moment. */
-    private fun settle() {
-        val c = current ?: return
-        val added = if (playingSince > 0) System.currentTimeMillis() - playingSince else 0L
-        if (playingSince > 0) current = c.copy(listenedMs = c.listenedMs + added)
-        playingSince = 0L
-        val now = current ?: return
-        if (!logged && now.listenedMs >= LOG_AFTER_MS) {
-            logged = true
-            publish(listOf(now) + _items.value)
-            // The all-time numbers (Home's stats and Wrapped): one play, and the time so far.
-            runCatching {
-                ListenStats.addPlay(
-                    now.title, now.artist, now.album, now.listenedMs,
-                    night = Awake.asleepAt(), timer = runCatching { com.ltots.app.playback.SleepTimer.state.value != null }.getOrDefault(false),
-                )
-            }
-        } else if (logged) {
-            runCatching { ListenStats.addTime(now.title, now.artist, added) }
-            // Update the listened time of the entry already logged (always the newest one).
-            val list = _items.value
-            if (list.isNotEmpty() && list[0].key == now.key && list[0].at == now.at) publish(listOf(now) + list.drop(1))
-        }
+    internal fun extend(key: String, at: Long, totalMs: Long): Boolean {
+        val list = _items.value
+        val i = list.indexOfFirst { it.at == at && it.key == key }
+        if (i < 0) return true // removed from the history: the statistics still count it
+        if (list[i].listenedMs >= totalMs) return false
+        publish(list.toMutableList().also { it[i] = it[i].copy(listenedMs = totalMs) })
+        return true
     }
 
     private fun publish(list: List<Listen>) {
@@ -128,17 +92,16 @@ object ListenHistory {
     }
 
     /** Removes one entry (long-press > Remove from history). */
-    @Synchronized
     fun remove(entry: Listen) {
         ensureLoaded()
-        publish(_items.value.filterNot { it.key == entry.key && it.at == entry.at })
+        synchronized(this) { publish(_items.value.filterNot { it.key == entry.key && it.at == entry.at }) }
     }
 
-    @Synchronized
     fun clear() {
         ensureLoaded()
-        current = current?.copy(listenedMs = 0L, at = System.currentTimeMillis()); logged = false
-        publish(emptyList())
+        synchronized(this) { publish(emptyList()) }
+        // The song that's playing counts as a new entry from here.
+        com.ltots.app.playback.PlaybackBridge.restartPlayLog()
     }
 
     // ---- grouping, as YouTube Music shows it -----------------------------------------------

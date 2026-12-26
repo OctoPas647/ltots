@@ -170,6 +170,13 @@ object PreRender {
 
     fun cancel() = synchronized(this) { runningJob?.cancel(); runningJob = null; running = null }
 
+    /** Removes every file the queue doesn't use. */
+    fun clear() {
+        if (!::root.isInitialized) return
+        val keep = synchronized(inUse) { inUse.toSet() }
+        root.listFiles()?.filter { it.nameWithoutExtension !in keep }?.forEach { it.delete() }
+    }
+
     /** A queue entry that plays [file] in place of [item]'s own file. */
     fun renderedItem(item: MediaItem, file: File, key: String): MediaItem {
         val orig = item.localConfiguration?.uri ?: item.requestMetadata.mediaUri

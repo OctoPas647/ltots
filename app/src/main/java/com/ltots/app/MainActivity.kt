@@ -39,8 +39,7 @@ class MainActivity : ComponentActivity() {
         val appCtx = applicationContext
         Thread({
             runCatching {
-                com.ltots.app.rooms.Rooms.init(appCtx)
-                if (com.ltots.app.rooms.Rooms.wantsAvailable()) com.ltots.app.rooms.Rooms.setAvailable(appCtx, true)
+                com.ltots.app.rooms.Rooms.resume(appCtx)
             }.onFailure { CrashReport.handled("Rooms.init", it) }
         }, "LToTS-rooms-start").apply { isDaemon = true }.start()
         handleIntent(intent)
@@ -92,7 +91,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         CrashReport.inFront = true
         com.ltots.app.crash.Watchdog.onActivityChanged()
-        PlayerConnection.connect(this)
+        PlayerConnection.setOnScreen(this, true)
         com.ltots.app.ui.IconColor.onForeground(true)
         // Screen-off sound modes give way to full quality while LToTS is open.
         runCatching { com.ltots.app.audio.AudioEngine.setAppInFront(true) }
@@ -106,6 +105,7 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) {
             com.ltots.app.ui.IconColor.onForeground(false)
             runCatching { com.ltots.app.audio.AudioEngine.setAppInFront(false) }
+            PlayerConnection.setOnScreen(this, false)
         }
     }
 

@@ -43,6 +43,13 @@ object CrashLog {
     private fun prefs(context: Context) = context.getSharedPreferences("crash_log", Context.MODE_PRIVATE)
 
     /**
+     * Names the report not looked at yet. A file rather than a preference: LToTS's processes each
+     * keep their own copy of the preferences, and one wouldn't hear of the other's crash.
+     */
+    private fun unseen(context: Context) = File(dir(context), "unseen")
+    private fun unseenName(context: Context): String? = runCatching { unseen(context).readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+
+    /**
      * Saves a report and returns its file. The first line of [text] is its summary. Safe to call
      * from the uncaught-exception handler.
      */
@@ -54,7 +61,7 @@ object CrashLog {
         while (f.exists()) f = File(dir(context), "${stamp}_${kind.name}_${i++}.txt")
         f.writeText(text)
         // Not seen yet: a crash opens its report the next time LToTS opens.
-        if (kind.opensScreen) runCatching { prefs(context).edit().putString("unseen", f.name).commit() }
+        if (kind.opensScreen) runCatching { unseen(context).writeText(f.name) }
         trim(context)
         return f
     }
@@ -82,23 +89,23 @@ object CrashLog {
 
     fun delete(context: Context, f: File) {
         f.delete()
-        if (prefs(context).getString("unseen", null) == f.name) prefs(context).edit().remove("unseen").apply()
+        if (unseenName(context) == f.name) unseen(context).delete()
     }
 
     fun deleteAll(context: Context) {
         dir(context).listFiles()?.forEach { if (it.isFile && it.name.endsWith(".txt")) it.delete() }
-        prefs(context).edit().remove("unseen").apply()
+        unseen(context).delete()
     }
 
     /** The crash report not looked at yet, if any (and clears it: it's shown once). */
     fun takeUnseen(context: Context): File? {
-        val name = prefs(context).getString("unseen", null) ?: return null
-        prefs(context).edit().remove("unseen").apply()
+        val name = unseenName(context) ?: return null
+        unseen(context).delete()
         return File(dir(context), name).takeIf { it.exists() }
     }
 
     fun markSeen(context: Context, f: File) {
-        if (prefs(context).getString("unseen", null) == f.name) prefs(context).edit().remove("unseen").apply()
+        if (unseenName(context) == f.name) unseen(context).delete()
     }
 
     private fun trim(context: Context) {

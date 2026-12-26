@@ -28,6 +28,9 @@ import kotlinx.coroutines.flow.StateFlow
  * The timer is also kept on disk (by the clock on the wall, which carries on across processes):
  * Android may end LToTS during a pause and start it again for the headphones' play button, and
  * the music then still stops when it was meant to.
+ *
+ * It runs in `:playback`, with the player; the screen's process passes the taps on and shows
+ * [state] as it comes back.
  */
 @UnstableApi
 object SleepTimer {
@@ -60,6 +63,9 @@ object SleepTimer {
 
     /** Called whenever the timer starts, stops or changes (the notification's button follows it). */
     var onChanged: (() -> Unit)? = null
+
+    /** In the screen's process: the timer as it runs in `:playback`. */
+    internal fun show(s: State?) { _state.value = s }
 
     /** Gets ready, picking up a timer that was running when LToTS's last process ended. */
     fun init(context: Context) {
@@ -106,6 +112,7 @@ object SleepTimer {
 
     /** Starts (or restarts) the timer for [minutes]. */
     fun start(context: Context, minutes: Int) {
+        if (AudioEngine.remote) { PlaybackBridge.startTimer(minutes); return }
         app = context.applicationContext
         stopFade(restore = true)
         set(State(SystemClock.elapsedRealtime() + minutes * 60_000L))
@@ -115,6 +122,7 @@ object SleepTimer {
 
     /** Stops the timer; the music carries on as it is (at full volume). */
     fun cancel() {
+        if (AudioEngine.remote) { PlaybackBridge.cancelTimer(); return }
         if (_state.value == null) return
         set(null)
         unschedule()
@@ -125,6 +133,7 @@ object SleepTimer {
 
     /** The notification's moon button: start the usual length, or stop a running timer. */
     fun toggle(context: Context) {
+        if (AudioEngine.remote) { PlaybackBridge.toggleTimer(); return }
         if (_state.value != null) cancel() else start(context, AudioEngine.settings.value.sleepMinutes)
     }
 

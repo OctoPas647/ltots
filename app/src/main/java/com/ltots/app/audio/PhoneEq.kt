@@ -27,6 +27,9 @@ class PhoneEq {
     private val _status = MutableStateFlow<Status>(Status.Off)
     val status: StateFlow<Status> = _status
 
+    /** In the screen's process: what the one in `:playback` says. */
+    internal fun show(s: Status) { _status.value = s }
+
     private var effect: Equalizer? = null
     /** The phone's bass boost, used with the EQ for the deepest bass (null if there isn't one). */
     private var bass: BassBoost? = null

@@ -11,22 +11,15 @@ import java.io.File
  * song's [Track.profileKey], like the per-song EQ.
  */
 object PlayStats {
-    private const val LISTEN_MS = 30_000L
-
     private val counts = HashMap<String, Int>()
     private var loaded = false
     private val _plays = MutableStateFlow<Map<String, Int>>(emptyMap())
     val plays: StateFlow<Map<String, Int>> = _plays
 
-    private var current: String? = null
-    private var durationMs = 0L
-    private var listenedMs = 0L
-    private var playingSince = 0L
-    private var counted = false
-
     private fun file() = File(Store.rootDir, "play_counts.json")
 
-    private fun ensureLoaded() {
+    @Synchronized
+    fun ensureLoaded() {
         if (loaded) return
         loaded = true
         runCatching {
@@ -36,35 +29,14 @@ object PlayStats {
         _plays.value = HashMap(counts)
     }
 
-    /** A new song started (or nothing is loaded, when [key] is null). */
+    /** One more play of [key] (it was listened to for long enough: see [PlayLog]). */
     @Synchronized
-    fun onSong(key: String?, durationMs: Long, playing: Boolean) {
+    internal fun add(key: String) {
         ensureLoaded()
-        settle()
-        current = key; this.durationMs = durationMs; listenedMs = 0; counted = false
-        playingSince = if (playing) System.currentTimeMillis() else 0L
-    }
-
-    @Synchronized
-    fun onPlaying(playing: Boolean) {
-        ensureLoaded()
-        settle()
-        playingSince = if (playing) System.currentTimeMillis() else 0L
-    }
-
-    /** Adds the time listened since the last event, and counts the play once it's long enough. */
-    private fun settle() {
-        if (playingSince > 0) listenedMs += System.currentTimeMillis() - playingSince
-        playingSince = 0L
-        val key = current ?: return
-        val needed = if (durationMs in 1 until 2 * LISTEN_MS) durationMs / 2 else LISTEN_MS
-        if (!counted && listenedMs >= needed) {
-            counted = true
-            counts[key] = (counts[key] ?: 0) + 1
-            _plays.value = HashMap(counts)
-            val json = JSONObject().apply { counts.forEach { (k, v) -> put(k, v) } }.toString()
-            runCatching { Store.writeFileNow(file(), json) }
-        }
+        counts[key] = (counts[key] ?: 0) + 1
+        _plays.value = HashMap(counts)
+        val json = JSONObject().apply { counts.forEach { (k, v) -> put(k, v) } }.toString()
+        runCatching { Store.writeFileNow(file(), json) }
     }
 
     /**

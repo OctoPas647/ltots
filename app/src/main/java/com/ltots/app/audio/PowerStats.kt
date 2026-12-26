@@ -72,6 +72,9 @@ object PowerStats {
         _session.value = runCatching { parse(JSONObject(file().readText())) }.getOrNull()
     }
 
+    /** In the screen's process: the session as `:playback` counts it (it's the one that saves it). */
+    internal fun show(s: Session?) { _session.value = s }
+
     private fun file() = Store.userFile("power_session.json")
 
     @Synchronized fun onPlaying(on: Boolean) {
@@ -143,14 +146,14 @@ object PowerStats {
         runCatching { Store.writeLater(file()) { json(s).toString() } }
     }
 
-    private fun json(s: Session) = JSONObject().apply {
+    internal fun json(s: Session) = JSONObject().apply {
         put("start", s.startedAt); put("played", s.playedMs); put("direct", s.directMs)
         put("rendered", s.renderedMs); put("processed", s.processedMs); put("off", s.screenOffMs)
         put("b0", s.batteryStart); put("b1", s.batteryNow); put("used", s.usedMicroAh)
         put("charged", s.charged); put("renders", s.renders); put("renderMs", s.renderMs)
     }
 
-    private fun parse(o: JSONObject) = Session(
+    internal fun parse(o: JSONObject) = Session(
         startedAt = o.optLong("start"), playedMs = o.optLong("played"), directMs = o.optLong("direct"),
         renderedMs = o.optLong("rendered"), processedMs = o.optLong("processed"), screenOffMs = o.optLong("off"),
         batteryStart = o.optInt("b0", -1), batteryNow = o.optInt("b1", -1), usedMicroAh = o.optLong("used", -1),

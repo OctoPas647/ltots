@@ -86,7 +86,11 @@ fun rememberPlayerUi(controller: MediaController?): PlayerUi {
     val ui = remember { PlayerUi() }
     ui.controller = controller
     DisposableEffect(controller) {
-        if (controller == null) return@DisposableEffect onDispose { }
+        if (controller == null) {
+            // The process that plays ended: the song stays shown, ready to go on, but it's silent.
+            if (com.ltots.app.playback.PlayerConnection.lost) ui.isPlaying = false
+            return@DisposableEffect onDispose { }
+        }
         val listener = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) = ui.refresh()
         }
@@ -101,8 +105,6 @@ fun rememberPlayerUi(controller: MediaController?): PlayerUi {
         while (true) {
             awaitOnScreen(lifecycle)
             ui.controller?.let { ui.positionMs = it.currentPosition; ui.bufferedFraction = it.bufferedPercentage / 100f }
-            // The song that's playing shows up in the history after a moment, not only at its end.
-            if (ui.isPlaying) com.ltots.app.data.StatsThread.post { com.ltots.app.data.ListenHistory.tick() }
             delay(if (ui.isPlaying) 250 else 700)
         }
     }

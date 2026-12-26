@@ -90,3 +90,106 @@ class HeadlessStartTest {
         assertEquals(after, AudioEngine.version)
     }
 }
+
+/** The music's own process, as Android starts it. */
+class PlaybackProcessApp : LToTSApp() {
+    override fun attachBaseContext(base: android.content.Context?) {
+        AppProcess.nameForTest = "com.ltots.app:playback"
+        super.attachBaseContext(base)
+    }
+}
+
+/** The screen's process with the music in another one, as on a phone. */
+class ScreenProcessApp : LToTSApp() {
+    override fun attachBaseContext(base: android.content.Context?) {
+        AppProcess.remoteForTest = true
+        super.attachBaseContext(base)
+    }
+}
+
+private fun started(o: Any, field: String): Any? = o.javaClass.getDeclaredField(field).apply { isAccessible = true }.get(o)
+private fun made(o: Any, lazy: String): Boolean = (started(o, "$lazy\$delegate") as Lazy<*>).isInitialized()
+
+/** `:playback` starts with the player and nothing else: that's what lets it stay small. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [36], application = PlaybackProcessApp::class)
+class PlaybackProcessStartTest {
+    private val app get() = ApplicationProvider.getApplicationContext<Application>()
+
+    @org.junit.After fun tearDown() { AppProcess.nameForTest = null }
+
+    private fun nothingOfTheScreen() {
+        assertNull("previews", started(com.ltots.app.recs.SongPreview, "app"))
+        assertFalse("screen", started(LToTSApp.Companion, "uiReady", LToTSApp::class.java) as Boolean)
+        assertFalse("songs' waveforms, beats, lyrics, AI", started(LToTSApp.Companion, "libraryReady", LToTSApp::class.java) as Boolean)
+        assertNull("the preview hook", AudioEngine.onPlayingStarted)
+        assertFalse("history", started(com.ltots.app.data.ListenHistory, "loaded") as Boolean)
+        assertNull("statistics", started(com.ltots.app.data.ListenStats, "loadedFrom"))
+        assertFalse("play counts", started(com.ltots.app.data.PlayStats, "loaded") as Boolean)
+        assertTrue("downloads", DownloadManager.tasks.value.isEmpty())
+        assertFalse("background jobs", androidx.work.WorkManager.isInitialized())
+        assertNull(shadowOf(app).nextStartedService)
+    }
+
+    private fun started(o: Any, field: String, of: Class<*>): Any? = of.getDeclaredField(field).apply { isAccessible = true }.get(o)
+
+    @Test fun onlyWhatPlaysStarts() {
+        assertTrue(LToTSApp.isPlaybackProcess(app))
+        assertFalse("it plays itself", AudioEngine.remote)
+        nothingOfTheScreen()
+        // Not even when asked.
+        LToTSApp.ensureUiInitialized(app)
+        LToTSApp.ensureLibraryInitialized(app)
+        nothingOfTheScreen()
+
+        // Its service comes up, plays, writes down what was heard and goes, all without them.
+        val service = org.robolectric.Robolectric.buildService(com.ltots.app.playback.PlaybackService::class.java).create()
+        val player = AudioEngine.player.value!!
+        val wav = File(app.cacheDir, "h.wav").also { com.ltots.app.audio.RealPlayerTest.writeWav(it, 3, sr = 8000) }
+        player.setMediaItem(androidx.media3.common.MediaItem.Builder().setMediaId("song:h").setUri(android.net.Uri.fromFile(wav)).build())
+        player.prepare()
+        player.play()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(4, java.util.concurrent.TimeUnit.SECONDS)
+        player.pause()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        service.destroy()
+        val done = java.util.concurrent.CountDownLatch(1)
+        com.ltots.app.data.StatsThread.post { done.countDown() }
+        done.await()
+        nothingOfTheScreen()
+    }
+}
+
+/** The screen's process never plays: no player, no audio output, none of the sound's machinery. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [36], application = ScreenProcessApp::class)
+class ScreenProcessStartTest {
+    private val app get() = ApplicationProvider.getApplicationContext<Application>()
+
+    @org.junit.After fun tearDown() { AppProcess.remoteForTest = false }
+
+    @Test fun itOnlyMirrorsThePlayer() {
+        assertFalse(LToTSApp.isPlaybackProcess(app))
+        assertTrue(AudioEngine.remote)
+        // (There's no other process here to connect to.)
+        shadowOf(app).declareComponentUnbindable(android.content.ComponentName(app, com.ltots.app.playback.PlaybackService::class.java))
+        AudioEngine.updateEq { EqState(enabled = true, preampDb = -4f) }
+        AudioEngine.updateSettings { it.copy(batteryEq = true, bitPerfectUsb = true) }
+        AudioEngine.setPitch(200)
+        AudioEngine.setAppInFront(true)
+        com.ltots.app.playback.ScreenState.setScreenOnForTest(false)
+        com.ltots.app.playback.ScreenState.setScreenOnForTest(true)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals("shown at once", -4f, AudioEngine.effectiveEq.value.preampDb, 0f)
+
+        assertNull(AudioEngine.player.value)
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) { AudioEngine.buildPlayer(app) }
+        for (part in listOf("tap", "eqProcessor", "timePitch", "outputStage")) assertFalse(part, made(AudioEngine, part))
+        assertNull("the phone's EQ", started(AudioEngine.phoneEq, "effect"))
+        assertNull("pre-rendering", started(com.ltots.app.audio.PreRender, "root"))
+        // It saved the edits: it's the one that keeps those files.
+        Store.flush()
+        assertEquals(-4f, Store.loadDefaultEq().preampDb, 0f)
+        assertTrue(Store.loadSettings().batteryEq)
+    }
+}

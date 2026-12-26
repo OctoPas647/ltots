@@ -29,6 +29,7 @@ import androidx.media3.common.util.UnstableApi
 import com.ltots.app.audio.Analyzer
 import com.ltots.app.audio.AudioEngine
 import com.ltots.app.audio.EqMath
+import com.ltots.app.audio.Spectrum
 import com.ltots.app.audio.SpectrumFrame
 import com.ltots.app.data.BehindLayout
 import com.ltots.app.data.SpectrumStyle
@@ -41,7 +42,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 
 /** Holds the analyzer and a frame counter that triggers redraws (not recompositions). */
-class LiveVisual(val analyzer: Analyzer) {
+class LiveVisual(val analyzer: Spectrum) {
     var tick by mutableLongStateOf(0L)
     var frame: SpectrumFrame = SpectrumFrame(analyzer.bands)
     /** Frames per second the visual is running at (0 = off). */
@@ -80,7 +81,7 @@ class LiveVisual(val analyzer: Analyzer) {
         val map = AudioEngine.songUri.value?.let { com.ltots.app.audio.BeatIndex.peek(it) }
         if (map != null) {
             beatFromMap = true
-            val speed = AudioEngine.player.value?.playbackParameters?.speed ?: 1f
+            val speed = AudioEngine.playingSpeed
             val target = if (playing) map.pulse(posMs / 1000.0, beats.source, speed) else 0f
             // Paused: let it settle instead of freezing mid-pulse.
             beat = if (playing) target else beat * kotlin.math.exp(-dt / 0.12f)
@@ -127,7 +128,9 @@ fun rememberLiveVisual(wave: Boolean = true): LiveVisual {
     val fps = visualizerFps(cfg.visualizerFps, saver, com.ltots.app.ui.LocalEffects.current, if (resting) settings.restVisualizerFps else 0)
     val freeze = cfg.freezeVisualizer
     val lv = remember(cfg.analyzerBands) {
-        LiveVisual(Analyzer(AudioEngine.tap, cfg.analyzerBands)).also { v ->
+        // The sound is in the other process: so is the analysis, only while this is on screen.
+        val source = if (AudioEngine.remote) com.ltots.app.playback.RemoteSpectrum(cfg.analyzerBands) else Analyzer(AudioEngine.tap, cfg.analyzerBands)
+        LiveVisual(source).also { v ->
             val last = FrozenFrame.last
             if (freeze && !AudioEngine.isPlaying.value && last != null) v.frame = v.analyzer.seed(last)
         }
@@ -149,7 +152,7 @@ fun rememberLiveVisual(wave: Boolean = true): LiveVisual {
             lv.frame = SpectrumFrame(lv.analyzer.bands); lv.tick++
             return@WhileOnScreen
         }
-        val release = AudioEngine.tap.watch()
+        val release = lv.analyzer.watch(fps)
         try {
             runVisual(lv, fps, ghost, wave, freeze)
         } finally {
@@ -207,12 +210,11 @@ private suspend fun runVisual(lv: LiveVisual, fps: Int, ghost: Boolean, wave: Bo
             val wait = (last + intervalNs - now) / 1_000_000L
             if (last != 0L && wait > 1) delay(wait - 1)
             last = withInfiniteAnimationFrameNanos { it }
-            val p = AudioEngine.player.value
             val eq = AudioEngine.effectiveEq.value
             if (eq !== lastEq) { lastEq = eq; eqNeutral = EqMath.isNeutral(eq) }
             val pre = ghost && !eqNeutral
             lv.preMirrorsPost = eqNeutral
-            val posMs = p?.currentPosition ?: 0L
+            val posMs = AudioEngine.positionMs
             val w = indexed()
             lv.frame = lv.analyzer.update(
                 posMs * 1000L,
