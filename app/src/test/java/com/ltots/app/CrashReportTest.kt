@@ -46,4 +46,15 @@ class CrashReportTest {
         val bare = CrashReport.report(ctx, Thread.currentThread(), IllegalStateException("boom"))
         assertTrue(bare, "UI at the time" !in bare)
     }
+
+    /** The handler stands in for Android's own, so the stack trace has to be in logcat because of it. */
+    @Test fun aCrashIsInLogcatToo() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.shadows.ShadowLog.clear()
+        val error = IllegalStateException("boom")
+        CrashReport.onCrash(app, Thread.currentThread(), error)
+        val logged = org.robolectric.shadows.ShadowLog.getLogsForTag("LToTS").single { it.throwable === error }
+        assertTrue(logged.msg, logged.type == android.util.Log.ERROR && Thread.currentThread().name in logged.msg)
+        assertTrue("and the report is saved", com.ltots.app.crash.CrashLog.list(app).any { "boom" in it.file.readText() })
+    }
 }

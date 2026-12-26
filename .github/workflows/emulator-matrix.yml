@@ -58,6 +58,8 @@ jobs:
         run: ./gradlew --no-daemon -Pltots.allAbis=true :app:assembleDebug :app:assembleDebugAndroidTest
 
       # The script is one line on purpose: the action runs each line in a shell of its own.
+      # leaveApksInstalledAfterRun: Gradle would uninstall LToTS after the tests, and its crash
+      # reports (app storage) with it.
       # (-noaudio only mutes the computer: Android still has its audio output and keeps time.)
       - name: Test on an emulator
         uses: reactivecircus/android-emulator-runner@v2
@@ -70,7 +72,7 @@ jobs:
           emulator-boot-timeout: 900
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: ./gradlew --no-daemon -Pltots.allAbis=true :app:connectedDebugAndroidTest; status=$?; adb logcat -d > logcat.txt; exit $status
+          script: ./gradlew --no-daemon -Pltots.allAbis=true -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true :app:connectedDebugAndroidTest; status=$?; adb logcat -d > logcat.txt; adb shell "run-as com.ltots.app.debug sh -c 'cat files/crash-reports/*.txt' 2>/dev/null || true" > crash-reports.txt; exit $status
 
       - name: Keep the results
         if: always()
@@ -81,4 +83,5 @@ jobs:
             app/build/reports/androidTests/connected/
             app/build/outputs/androidTest-results/connected/
             logcat.txt
+            crash-reports.txt
           if-no-files-found: ignore

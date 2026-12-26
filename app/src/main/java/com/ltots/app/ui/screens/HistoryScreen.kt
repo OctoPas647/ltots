@@ -76,7 +76,7 @@ fun HistoryPage(player: PlayerUi, onPlayed: () -> Unit, onBack: (() -> Unit)?, o
     val items by ListenHistory.items.collectAsStateWithLifecycle()
     // The files on the phone, to play history entries (a deleted file stays listed, greyed out).
     val library by produceState(LocalLibrary.cached() ?: emptyList()) {
-        if (LocalLibrary.cached() == null && com.ltots.app.prep.LibraryPrep.hasAudioPermission(context)) value = LocalLibrary.load(context)
+        if (LocalLibrary.cached() == null && com.ltots.app.prep.LibraryPrep.hasAudioPermission(context)) value = LocalLibrary.loadForScreen(context)
     }
     val byId = remember(library) { library.associateBy { it.id } }
     val byKey = remember(library) { library.associateBy { it.profileKey } }

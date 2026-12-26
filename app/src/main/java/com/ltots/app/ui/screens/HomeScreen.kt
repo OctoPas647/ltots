@@ -157,7 +157,7 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
     val library by produceState(emptyList<Track>()) {
         // The phone's songs as last seen at once (read off the main thread), then fresh.
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { LocalLibrary.cachedSongs() }?.let { value = it }
-        if (com.ltots.app.prep.LibraryPrep.hasAudioPermission(context)) value = LocalLibrary.loadSongs(context)
+        if (com.ltots.app.prep.LibraryPrep.hasAudioPermission(context)) value = LocalLibrary.loadSongsForScreen(context)
     }
     val moods by com.ltots.app.moods.MoodIndex.embeddings.collectAsStateWithLifecycle()
     val mixes by produceState(Mixes.peek(library, moods)?.take(10) ?: emptyList(), library, moods) {

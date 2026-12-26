@@ -95,10 +95,11 @@ class TwoProcessPlaybackInstrumentedTest {
         return r!!.getOrThrow()
     }
 
-    private fun waitFor(what: String, ms: Long = 20_000, ok: () -> Boolean) {
+    /** [state]: what to say about it when it doesn't happen. */
+    private fun waitFor(what: String, ms: Long = 20_000, state: () -> String = { "" }, ok: () -> Boolean) {
         val end = SystemClock.elapsedRealtime() + ms
         while (!ok()) {
-            if (SystemClock.elapsedRealtime() > end) throw AssertionError("timed out: $what\n${CrashReport.uiSection()}")
+            if (SystemClock.elapsedRealtime() > end) throw AssertionError("timed out: $what ${state()}\n${CrashReport.uiSection()}")
             Thread.sleep(50)
         }
     }
@@ -135,15 +136,15 @@ class TwoProcessPlaybackInstrumentedTest {
 
     // ---- the music ---------------------------------------------------------------------------------
 
-    /** Three seconds of A4 in stereo, 16-bit at 44.1 kHz. */
+    /** [TONE_S] seconds of A4 in stereo, 16-bit at 44.1 kHz. */
     private fun writeTone(f: File) {
         val rate = 44_100
-        val data = rate * 3 * 4
+        val data = rate * TONE_S * 4
         val b = ByteBuffer.allocate(44 + data).order(ByteOrder.LITTLE_ENDIAN)
         b.put("RIFF".toByteArray()).putInt(36 + data).put("WAVEfmt ".toByteArray())
             .putInt(16).putShort(1).putShort(2).putInt(rate).putInt(rate * 4).putShort(4).putShort(16)
             .put("data".toByteArray()).putInt(data)
-        for (i in 0 until rate * 3) {
+        for (i in 0 until rate * TONE_S) {
             val v = (0.2 * sin(2 * PI * 440 * i / rate) * Short.MAX_VALUE).toInt().toShort()
             b.putShort(v).putShort(v)
         }
@@ -197,6 +198,19 @@ class TwoProcessPlaybackInstrumentedTest {
         assertTrue("$what: still playing", onMain { c.isPlaying })
     }
 
+    /**
+     * Asks a paused player where it is. A controller doesn't know by itself: it goes by the clock
+     * from the last position it was told, sound or no sound, and all it's told about a pause is
+     * the position at that moment, before the playback thread has worked out the exact one. Every
+     * change makes the player send its position again, so the volume is nudged (nothing is saved
+     * for that). The answer takes a moment to get here: ask until it stays the same.
+     */
+    private fun askPosition(c: MediaController): Long {
+        onMain { c.volume = if (c.volume < 1f) 1f else 0.9f }
+        Thread.sleep(50)
+        return onMain { c.currentPosition }
+    }
+
     // ---- the tests ----------------------------------------------------------------------------------
 
     @Test fun theMusicPlaysInItsOwnProcessAndComesBackAfterItEnded() {
@@ -233,6 +247,8 @@ class TwoProcessPlaybackInstrumentedTest {
         waitFor("and shown here") { SleepTimer.state.value != null }
         assertEquals(300, AudioEngine.pitchCents.value)
         waitFor("the EQ shown here") { AudioEngine.effectiveEq.value.preampDb == -6f }
+        // Well into the song, so that carrying on there later can't be mistaken for its beginning.
+        onMain { c.seekTo(5_000) }
         // Rubber Band has no stand-in: without the native library this would have ended :playback.
         assertAdvances(c, "with Rubber Band and the EQ")
         assertEquals("the same process all along", pid, playbackPid)
@@ -241,10 +257,23 @@ class TwoProcessPlaybackInstrumentedTest {
         waitFor("timer gone") { !section(PlaybackBridge.Section.TIMER).has("ends") && SleepTimer.state.value == null }
 
         // Paused: on disk (this process has nothing of it in memory).
+        val pausing = System.currentTimeMillis()
         onMain { c.pause() }
-        waitFor("paused") { onMain { !c.isPlaying } }
-        val at = onMain { c.currentPosition }
-        waitFor("saved") { PlaybackStateStore.load(app)?.let { it.items.size == 1 && kotlin.math.abs(it.positionMs - at) < 150 } == true }
+        waitFor("paused") { onMain { !c.playWhenReady && !c.isPlaying } }
+        var at = -1L
+        var agreed = 0
+        waitFor("saved", state = {
+            val s = PlaybackStateStore.load(app)
+            "(the player is at $at ms, paused at $pausing; on disk: " +
+                (s?.let { "${it.items.size} songs, at ${it.positionMs} ms, saved at ${it.savedAtWallMs}" } ?: "nothing") + ")"
+        }) {
+            at = askPosition(c)
+            val s = PlaybackStateStore.load(app)
+            val same = s != null && s.items.size == 1 && s.savedAtWallMs >= pausing && kotlin.math.abs(s.positionMs - at) < 150
+            agreed = if (same) agreed + 1 else 0
+            agreed >= 5
+        }
+        assertTrue("paused at $at ms, after going to 5000", at >= 5_000)
         assertEquals(SONG, PlaybackStateStore.load(app)!!.items[0].mediaId)
         val saved = PlaybackStateStore.load(app)!!.positionMs
 
@@ -312,5 +341,7 @@ class TwoProcessPlaybackInstrumentedTest {
 
     private companion object {
         const val SONG = "it:tone"
+        /** Long enough that it doesn't start over before the pause, which would send the position back to 0. */
+        const val TONE_S = 30
     }
 }

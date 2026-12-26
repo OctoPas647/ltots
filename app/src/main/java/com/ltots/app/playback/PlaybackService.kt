@@ -128,6 +128,20 @@ class PlaybackService : MediaSessionService() {
         PlaybackStateStore.capture(p)?.let { PlaybackStateStore.saveLater(this, it) }
     }
 
+    /**
+     * Just paused: saves the place again once it's exact. Until then [ExoPlayer.getCurrentPosition]
+     * says where the song was when the playback thread last woke up, which is seconds ago with
+     * [com.ltots.app.audio.ScreenOffBuffer]'s long buffer. That thread works out the real place
+     * as it stops the sound, and nothing announces it: the message goes through the same thread
+     * after the pause, so it's back here right after the place is.
+     */
+    private fun saveSettledPlace(p: ExoPlayer) {
+        val savedAt = p.currentPosition
+        p.createMessage { _, _ ->
+            if (exo === p && !p.playWhenReady && p.currentPosition != savedAt) saveState(p)
+        }.setLooper(handler.looper).send()
+    }
+
     /** Still stuck buffering with the screen off: stop holding the phone awake for it. */
     private val stallGuard = Runnable {
         val p = exo ?: return@Runnable
@@ -201,7 +215,10 @@ class PlaybackService : MediaSessionService() {
                         Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED,
                     )
                 ) saveState(player)
-                if (paused) SaveAll.soon()
+                if (paused) {
+                    exo?.let { saveSettledPlace(it) }
+                    SaveAll.soon()
+                }
             }
         })
         val openApp = PendingIntent.getActivity(

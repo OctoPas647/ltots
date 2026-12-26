@@ -232,7 +232,10 @@ object CrashReport {
         }, "LToTS-crash-scan").apply { isDaemon = true; priority = Thread.MIN_PRIORITY; start() }
     }
 
-    private fun onCrash(app: Application, thread: Thread, error: Throwable) {
+    internal fun onCrash(app: Application, thread: Thread, error: Throwable) {
+        // First of all: this handler stands in for Android's own, which would have logged it. The
+        // whole stack trace then is in logcat, whatever happens to the report below.
+        runCatching { android.util.Log.e("LToTS", "Uncaught crash on ${thread.name}", error) }
         val text = report(app, thread, error)
         val file = runCatching { CrashLog.save(app, CrashLog.Kind.CRASH, text) }.getOrNull()
         if (file == null) {

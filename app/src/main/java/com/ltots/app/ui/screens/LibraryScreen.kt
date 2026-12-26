@@ -144,7 +144,7 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     val downloadsDone by com.ltots.app.download.DownloadManager.libraryVersion.collectAsStateWithLifecycle()
     // Shown straight from memory when the tab opens again; only re-read when something changed.
     val allTracks by produceState(if (hasPerm) LocalLibrary.cached() ?: emptyList() else emptyList(), hasPerm, reload, downloadsDone) {
-        value = if (hasPerm) LocalLibrary.load(context, version = reload * 100_003 + downloadsDone) else emptyList()
+        value = if (hasPerm) LocalLibrary.loadForScreen(context, version = reload * 100_003 + downloadsDone) else emptyList()
     }
 
     // Songs or All: what isn't a song (recordings, voice notes, call recordings, ringtones, short

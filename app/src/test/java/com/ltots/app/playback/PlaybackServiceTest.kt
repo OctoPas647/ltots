@@ -120,6 +120,39 @@ class PlaybackServiceTest {
         assertEquals(2L, s.items[1].mediaMetadata.extras!!.getLong("trackId"))
     }
 
+    /**
+     * The playback thread sleeps for long stretches, and the player's position is as old as its
+     * last wake-up. The exact one is known only once that thread has handled the pause.
+     */
+    @Test fun aPauseSavesThePlaceOnceItsExact() {
+        start()
+        player.repeatMode = Player.REPEAT_MODE_ONE
+        playing(index = 1)
+        var moved = 0
+        repeat(10) { round ->
+            player.play()
+            // (The simulated output starts with the clock.)
+            val from = player.currentPosition
+            com.ltots.app.waitFor("round $round: sound") { idle(20); player.currentPosition != from }
+            // The playback thread is busy: whatever plays meanwhile, the player doesn't know yet.
+            val busy = java.util.concurrent.CountDownLatch(1)
+            player.createMessage { _, _ -> busy.await(5, TimeUnit.SECONDS) }.send()
+            idle(200)
+            player.pause()
+            val early = player.currentPosition
+            // Through the playback thread and back, after the pause.
+            var settled = false
+            player.createMessage { _, _ -> settled = true }.setLooper(android.os.Looper.getMainLooper()).send()
+            busy.countDown()
+            com.ltots.app.waitFor("round $round: paused") { settled }
+            if (player.currentPosition != early) moved++
+            val s = saved()!!
+            assertEquals("round $round, first said to be at $early", player.currentPosition, s.positionMs)
+            assertEquals(1, s.currentIndex)
+        }
+        assertTrue("the first answer is never exact here", moved > 0)
+    }
+
     @Test fun everyChangeIsSaved() {
         start()
         player.setMediaItems(songs(3))

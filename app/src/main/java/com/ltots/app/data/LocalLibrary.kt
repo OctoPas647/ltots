@@ -4,7 +4,9 @@ import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.ext.SdkExtensions
 import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
@@ -123,11 +125,39 @@ object LocalLibrary {
         if (c != null && !stale && version == cachedVersion) return c
         watch(context)
         stale = false // cleared before reading, so a change during the read marks it again
-        val fresh = query(context)
+        val fresh = try { query(context) } catch (e: Throwable) { stale = true; throw e }
         cache = fresh
         cachedVersion = version
         return fresh
     }
+
+    /**
+     * [load] for a screen, where an error nobody catches ends LToTS: when Android's media database
+     * can't answer (the permission just taken back, a phone's own version of it failing), the
+     * library as last seen, or none. Background jobs use [load] and fail, to be tried again.
+     */
+    suspend fun loadForScreen(context: Context, version: Int = 0): List<Track> = try {
+        load(context, version)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        com.ltots.app.CrashReport.handled("LocalLibrary.load", e)
+        cache ?: emptyList()
+    }
+
+    /** [loadSongs] for a screen (see [loadForScreen]). */
+    suspend fun loadSongsForScreen(context: Context): List<Track> {
+        SongKinds.load()
+        return SongKinds.songs(loadForScreen(context))
+    }
+
+    /**
+     * Whether Android's media database has the sample rate and bit depth: from Android 16, and
+     * from SDK extension 15 on Android 13 to 15 (it's updated apart from the system). Asked for
+     * anywhere else, it refuses the whole query ("Invalid column samplerate").
+     */
+    private fun knowsQuality(): Boolean = Build.VERSION.SDK_INT >= 36 ||
+        (Build.VERSION.SDK_INT >= 33 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU) >= 15)
 
     private fun watch(context: Context) {
         synchronized(this) {
@@ -169,19 +199,22 @@ object LocalLibrary {
             add(MediaStore.Audio.Media.IS_ALARM)
             add(MediaStore.Audio.Media.IS_PODCAST)
             add(MediaStore.Audio.Media.IS_AUDIOBOOK)
-            if (android.os.Build.VERSION.SDK_INT >= 34) {
-                add(MediaStore.Audio.Media.SAMPLERATE)
-                add(MediaStore.Audio.Media.BITS_PER_SAMPLE)
-            }
-        }.toTypedArray()
-        val tracks = mutableListOf<Track>()
-        context.contentResolver.query(
-            collection, projection,
+        }
+        fun ask(columns: List<String>) = context.contentResolver.query(
+            collection, columns.toTypedArray(),
             // Every audio file: the Library's "Songs" view leaves out what isn't a song
             // (recordings, voice notes, ringtones…), sorted by [SongKinds]; "All" shows them too.
             "${MediaStore.Audio.Media.DURATION} > 0",
             null, "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC",
-        )?.use { c ->
+        )
+        val quality = listOf(MediaStore.Audio.Media.SAMPLERATE, MediaStore.Audio.Media.BITS_PER_SAMPLE)
+        val cursor = if (!knowsQuality()) ask(projection) else try {
+            ask(projection + quality)
+        } catch (_: IllegalArgumentException) {
+            ask(projection) // a phone maker's own media database, without them after all
+        }
+        val tracks = mutableListOf<Track>()
+        cursor?.use { c ->
             val iId = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val iTitle = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
             val iArtist = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
