@@ -1,0 +1,84 @@
+# Runs LToTS for real on Android emulators (12, 14 and 16): both processes, the real audio output,
+# Rubber Band compiled for the device (app/src/androidTest). The desktop tests in build.yml can't
+# show any of that. Never blocks the APK build.
+name: Emulator matrix
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 3 * * 3"
+  push:
+    branches: [main, stability-release]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Android API ${{ matrix.api-level }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      # One Android version failing says nothing about the others.
+      fail-fast: false
+      matrix:
+        # Google has a plain "google_apis" x86_64 image for each of these (for 16:
+        # system-images;android-36;google_apis;x86_64). Later ones carry a minor version in their
+        # name ("android-37.0"), which needs more than a number here.
+        api-level: [31, 34, 36]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865" "cmake;4.1.2" > /dev/null
+
+      - name: Let the emulator use the processor's virtualisation (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # ltots.allAbis: LToTS is ARM only, and these emulators are x86-64. They can translate ARM
+      # code (how baseline-profile.yml gets by), but that would test the translator, slowly.
+      # Built before the emulator starts, which then has the machine to itself.
+      - name: Build the app and its tests
+        run: ./gradlew --no-daemon -Pltots.allAbis=true :app:assembleDebug :app:assembleDebugAndroidTest
+
+      # The script is one line on purpose: the action runs each line in a shell of its own.
+      # (-noaudio only mutes the computer: Android still has its audio output and keeps time.)
+      - name: Test on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 6000M
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: ./gradlew --no-daemon -Pltots.allAbis=true :app:connectedDebugAndroidTest; status=$?; adb logcat -d > logcat.txt; exit $status
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: emulator-api-${{ matrix.api-level }}
+          path: |
+            app/build/reports/androidTests/connected/
+            app/build/outputs/androidTest-results/connected/
+            logcat.txt
+          if-no-files-found: ignore

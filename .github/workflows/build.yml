@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       HAS_KEY: ${{ secrets.LTOTS_KEYSTORE_BASE64 != '' }}
     steps:
@@ -37,14 +37,34 @@ jobs:
         if: env.HAS_KEY == 'true'
         run: echo "${{ secrets.LTOTS_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/ltots.jks"
 
-      # Robolectric's Android image, kept between builds instead of downloaded every time.
+      # Robolectric's Android images (12, 13, 14, 15 and 16; about 150 MB each), kept between builds
+      # instead of downloaded every time. The versions are listed in MultiApiCompatibilityTest.
       - uses: actions/cache@v6
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ hashFiles('app/build.gradle.kts') }}
+          key: robolectric-${{ hashFiles('app/build.gradle.kts', 'app/src/test/java/com/ltots/app/MultiApiCompatibilityTest.kt') }}
           restore-keys: robolectric-
 
-      - name: Tests (shared code, audio engine, YouTube Music parser, UI screens)
+      # Kotlin/Native's compiler, for the iOS check below.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.konan
+          key: konan-${{ hashFiles('build.gradle.kts', 'shared/build.gradle.kts', 'gradle/**') }}
+          restore-keys: konan-
+
+      # Quick ones first. The C++ that iOS shares has to compile by itself, as standard C++17, with
+      # nothing of JNI, Android or Linux in reach of it (Gradle's checkPortableDsp also looks at
+      # its #includes and its C header).
+      - name: Portable audio code (plain C++17)
+        run: g++ -std=c++17 -O3 -Wall -Wextra -Werror -pedantic -c app/src/main/cpp/ltots/ltots_dsp_core.cpp -o /tmp/ltots_dsp_core.o
+
+      - name: Phone benchmark's own tests
+        run: python3 -m unittest tools/test_device_bench.py
+
+      - name: Shared code compiles for iOS
+        run: ./gradlew --no-daemon :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64
+
+      - name: Tests (shared code, audio engine, YouTube Music parser, UI screens, Android 12 to 16)
         run: ./gradlew --no-daemon :shared:jvmTest :app:testDebugUnitTest
 
       - name: Keep UI screenshots

@@ -12,3 +12,5 @@ keystore.properties
 .cxx/
 app/.cxx/
 __pycache__/
+# Reports of tools/device_bench.py
+ltots-bench-*

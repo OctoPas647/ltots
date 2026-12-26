@@ -4,6 +4,7 @@ import android.app.ForegroundServiceStartNotAllowedException
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -326,6 +327,18 @@ class PlaybackService : MediaSessionService() {
                 now.setMediaItems(saved.items, saved.currentIndex, saved.positionMs)
             }
         }, "LToTS-saved-queue").apply { isDaemon = true; start() }
+    }
+
+    /**
+     * Media3 starts the service this way before it goes to the foreground, and is ready for one kind
+     * of refusal only. Android (and some makers' versions of it) also refuses with a
+     * SecurityException ("process is bad", auto-start switched off), which would end LToTS when it
+     * comes with a late cover for the notification: told to Media3 as the kind it knows.
+     */
+    override fun startForegroundService(service: Intent?): ComponentName? = try {
+        super.startForegroundService(service)
+    } catch (e: SecurityException) {
+        throw ForegroundServiceStartNotAllowedException(e.message ?: "refused").apply { initCause(e) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

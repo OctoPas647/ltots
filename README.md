@@ -572,7 +572,12 @@ runs the same ones as iOS code.
   own everything, switching, deleting, export and import);
 - the song finder: the Shazam fingerprint against a reference made by shazamio-core, the FFT and
   resampler, ranking (clues adding up, sped-up edits, other versions, artist spellings), picking
-  the moments to listen to, link detection and TikTok's music tag.
+  the moments to listen to, link detection and TikTok's music tag;
+- starting, playing, letting go and resuming, the sleep timer, exit records and the screen on
+  Android 12, 13, 14, 15 and 16 (`MultiApiCompatibilityTest`);
+- what phones do to a music player (`StabilityStressTest`): foreground services refused, Android
+  15's time limits, each maker's battery manager, an hour with the screen off (no wake lock, no
+  thread that ticks), and bursts of edits, pauses, seeks and screen switches.
 
 With `-Dltots.live=true -Dltots.models=<dir> -Dltots.clips=<dir>` the song finder runs for real:
 the separation model (checked against the Python reference), Shazam, and the whole pipeline on a
@@ -580,6 +585,15 @@ sped-up clip and on a clip with someone talking over the music.
 
 With `-Dltots.live=true` two extra tests talk to the real YouTube Music / YouTube (search and the
 complete download pipeline with the bundled yt-dlp).
+
+**On an emulator or phone:** `./gradlew :app:connectedDebugAndroidTest` plays through both processes
+and the real audio output: commands and state across them, the saved queue in a new `:playback`, the
+screen coming and going. On a computer's (x86-64) emulator add `-Pltots.allAbis=true`: LToTS is
+otherwise built for ARM only. `emulator-matrix.yml` runs this on Android 12, 14 and 16.
+
+**On your phone, for battery and stability:** `python tools/device_bench.py` measures battery use
+(next to YouTube Music if you like), audio offload, wake locks and memory, and kills LToTS's
+processes to see the music survive. How: [tools/README.md](tools/README.md).
 
 ## Shared with iOS
 

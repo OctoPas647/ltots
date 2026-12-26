@@ -90,6 +90,8 @@ android {
         // The download engine (Python, ffmpeg) is native code; ship only the 64-bit ARM build
         // that every current phone uses, which keeps the APK roughly half the size.
         ndk { abiFilters += "arm64-v8a" }
+        // The tests in src/androidTest run on a phone or an emulator (emulator-matrix.yml).
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -118,6 +120,11 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
+            // -Pltots.allAbis=true: also for a computer's emulator, which is x86-64. Google's own
+            // emulator images can translate ARM code (the Baseline Profile recorder relies on
+            // that), but then the tests would be about the translator: a real AudioTrack fed by
+            // Rubber Band in real time should run as itself. Release builds stay ARM only.
+            if (providers.gradleProperty("ltots.allAbis").orNull.toBoolean()) ndk { abiFilters += "x86_64" }
         }
         // The release build, installable next to it, used only to record the Baseline Profile
         // on an emulator (see baselineprofile/). Nothing is renamed in release builds, so the
@@ -255,4 +262,10 @@ dependencies {
     testImplementation("androidx.work:work-testing:2.11.2")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("org.json:json:20260814")
+
+    // On a phone or emulator: both processes for real (src/androidTest).
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:rules:1.7.0")
+    androidTestImplementation("androidx.test:core-ktx:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
