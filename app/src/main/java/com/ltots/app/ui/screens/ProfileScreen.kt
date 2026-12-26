@@ -143,6 +143,9 @@ fun ProfileScreen(top: @Composable () -> Unit = {}) {
         }
         Spacer(Modifier.height(14.dp))
 
+        // Only after the phone ended LToTS mid-song, until dismissed.
+        ReliabilitySuggestion()
+
         // How the last listening session played (Battery card, App settings).
         BatteryStatsCard()
 

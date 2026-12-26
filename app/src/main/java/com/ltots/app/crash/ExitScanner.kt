@@ -29,7 +29,7 @@ object ExitScanner {
      */
     fun scan(context: Context, lastTrail: String?): List<Found> {
         val am = context.getSystemService(ActivityManager::class.java) ?: return emptyList()
-        val prefs = context.getSharedPreferences("crash_log", Context.MODE_PRIVATE)
+        val prefs = prefs(context)
         val seen = prefs.getLong(SEEN, 0L)
         val infos = runCatching { am.getHistoricalProcessExitReasons(context.packageName, 0, 32) }.getOrNull().orEmpty()
             .filter { it.processName == context.packageName } // the app itself, not the crash screen's process
@@ -48,6 +48,7 @@ object ExitScanner {
             ) continue
             val text = runCatching { report(context, info, kind, if (info === newest) lastTrail else null) }.getOrNull() ?: continue
             val file = runCatching { CrashLog.save(context, kind, text, info.timestamp) }.getOrNull() ?: continue
+            if (endedMidSong(kind, info.importance, info.reason, doing(info))) notePlaybackKill(context, info.timestamp)
             out += Found(file, kind, CrashLog.entry(file)?.summary ?: kind.title)
         }
         return out
@@ -76,6 +77,43 @@ object ExitScanner {
             -> if (mattered) CrashLog.Kind.KILLED else null
             else -> null // EXIT_SELF (a normal close), PACKAGE_UPDATED (an update), USER_STOPPED…
         }
+    }
+
+    /** What LToTS was doing in its last moments, as it told Android (CrashReport's summary). */
+    private fun doing(info: ApplicationExitInfo): String? =
+        runCatching { info.processStateSummary?.toString(Charsets.UTF_8) }.getOrNull()
+
+    // ---- the phone ending LToTS in the middle of a song ----------------------------------------------
+
+    private const val KILLED_AT = "killed_playing_at"
+    private const val KILL_DISMISSED = "killed_playing_dismissed"
+
+    private fun prefs(context: Context) = context.getSharedPreferences("crash_log", Context.MODE_PRIVATE)
+
+    /**
+     * Whether the phone stopped the music: LToTS was ended (not a crash) while Android counted it
+     * as in use, and it was playing. Not when a permission or one of its components was changed:
+     * battery settings don't help against that.
+     */
+    internal fun endedMidSong(kind: CrashLog.Kind, importance: Int, reason: Int, doing: String?): Boolean {
+        if (kind != CrashLog.Kind.KILLED || importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE) return false
+        if (reason == ApplicationExitInfo.REASON_PERMISSION_CHANGE || reason == ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE) return false
+        // Without a word from LToTS: in the foreground as a service means playing, on screen doesn't.
+        return if (doing.isNullOrBlank()) importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+        else "playing=true" in doing
+    }
+
+    internal fun notePlaybackKill(context: Context, at: Long) {
+        val p = prefs(context)
+        if (at > p.getLong(KILLED_AT, 0L)) p.edit().putLong(KILLED_AT, at).apply()
+    }
+
+    /** Whether to suggest the battery settings: it happened, and hasn't been dismissed since. */
+    fun suggestReliability(context: Context): Boolean = prefs(context).let { it.getLong(KILLED_AT, 0L) > it.getLong(KILL_DISMISSED, 0L) }
+
+    fun dismissReliability(context: Context) {
+        val p = prefs(context)
+        p.edit().putLong(KILL_DISMISSED, p.getLong(KILLED_AT, 0L)).apply()
     }
 
     private fun reasonName(r: Int): String = when (r) {
@@ -152,7 +190,7 @@ object ExitScanner {
             }
         }
         val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
-        val summary = runCatching { info.processStateSummary?.toString(Charsets.UTF_8) }.getOrNull()
+        val summary = doing(info)
         return buildString {
             appendLine("LToTS — ${kind.title}")
             appendLine("What: $what")

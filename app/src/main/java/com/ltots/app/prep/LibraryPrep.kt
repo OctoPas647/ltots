@@ -15,6 +15,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.ltots.app.LToTSApp
 import com.ltots.app.audio.WaveIndex
 import com.ltots.app.data.LocalLibrary
 import com.ltots.app.data.Track
@@ -116,6 +117,7 @@ object LibraryPrep {
 class WaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val ctx = applicationContext
+        LToTSApp.ensureLibraryInitialized(ctx)
         if (!LibraryPrep.hasAudioPermission(ctx)) return Result.success()
         // Files the Library isn't sure are songs get listened to first (quick, a few files).
         runCatching { com.ltots.app.data.SongKinds.classify(ctx, LocalLibrary.load(ctx)) }
@@ -145,6 +147,7 @@ class WaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 /** Once a week on Wi-Fi: the tunes of the most played songs, for recognising covers of them. */
 class MelodyChartsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        LToTSApp.ensureLibraryInitialized(applicationContext)
         runCatching { com.ltots.app.identify.MelodyIndex.updateCharts(applicationContext) }
         return Result.success()
     }
@@ -153,6 +156,7 @@ class MelodyChartsWorker(context: Context, params: WorkerParameters) : Coroutine
 class LyricsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val ctx = applicationContext
+        LToTSApp.ensureLibraryInitialized(ctx)
         if (!LibraryPrep.hasAudioPermission(ctx)) return Result.success()
         val tracks = LocalLibrary.loadSongs(ctx)
         var failures = 0
@@ -175,6 +179,7 @@ class LyricsWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 class MoodWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val ctx = applicationContext
+        LToTSApp.ensureLibraryInitialized(ctx)
         if (!LibraryPrep.hasAudioPermission(ctx)) return Result.success()
         if (!com.ltots.app.identify.AiModels.isInstalled(com.ltots.app.identify.AiModels.Model.MOODS)) return Result.success()
         val tracks = LocalLibrary.loadSongs(ctx)

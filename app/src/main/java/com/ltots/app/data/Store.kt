@@ -15,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Small JSON-file store in the app's private storage. Reads are synchronous (tiny files);
@@ -32,7 +33,20 @@ object Store {
 
     private class Pending(val file: File, val content: () -> String, val job: Job)
     private val pending = mutableMapOf<String, Pending>()
-    private val profileCache = HashMap<String, SongProfile?>()
+
+    /** A song's profile as read from its file; [profile] null: it has none. */
+    private class CachedProfile(val profile: SongProfile?)
+
+    /**
+     * One user's song profiles: where they are, and the ones read so far. Reading the cache never
+     * waits (the audio thread does), not even while another thread is reading files into it.
+     */
+    private class ProfileCache(val userDir: File) {
+        val read = ConcurrentHashMap<String, CachedProfile>()
+        /** Being read in the background right now. */
+        val loading: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    }
+    @Volatile private var profiles: ProfileCache? = null
 
     /** Files that make up one user, besides the per-song profiles in `profiles/`. */
     val userFiles = listOf("theme.json", "settings.json", "default_eq.json", "look_profiles.json", "eq_profiles.json", "presets.json")
@@ -43,6 +57,7 @@ object Store {
         if (!File(root, "users.json").exists() && !users.exists()) migrateToFirstUser()
         userDir = File(users, Users.loadActiveId(root)).apply { mkdirs() }
         File(userDir, "profiles").mkdirs()
+        profiles = ProfileCache(userDir)
     }
 
     /** The app's own folder (where the user list and the users' folders are). */
@@ -70,7 +85,7 @@ object Store {
         flush()
         userDir = dirOf(id).apply { mkdirs() }
         File(userDir, "profiles").mkdirs()
-        synchronized(profileCache) { profileCache.clear() }
+        profiles = ProfileCache(userDir)
     }
 
     /** Writes every change still waiting, right now. */
@@ -229,17 +244,49 @@ object Store {
         return "profiles/$hash.json"
     }
 
-    /** Thread-safe (also called from the audio thread); "no profile" is cached too. */
-    fun loadProfile(key: String): SongProfile? = synchronized(profileCache) {
-        if (profileCache.containsKey(key)) return profileCache[key]
-        val p = read(profileFile(key))?.let { Json.profile(it) }
-        profileCache[key] = p
-        p
+    /**
+     * Thread-safe; "no profile" is cached too. Reads the file the first time, so never call it on
+     * the audio thread: that's what [peekProfile] and [preloadProfiles] are for.
+     */
+    fun loadProfile(key: String): SongProfile? {
+        val c = profiles ?: return null
+        c.read[key]?.let { return it.profile }
+        val p = readFile(File(c.userDir, profileFile(key)))?.let { o -> runCatching { Json.profile(o) }.getOrNull() }
+        // A profile saved while this was reading is newer than the file: it wins.
+        return (c.read.putIfAbsent(key, CachedProfile(p)) ?: CachedProfile(p)).profile
+    }
+
+    /** Whether [peekProfile] knows the answer for this song. Never waits. */
+    fun isProfileLoaded(key: String): Boolean = profiles?.read?.containsKey(key) == true
+
+    /** The song's profile if it's in memory; null when it has none or hasn't been read yet. Never waits. */
+    fun peekProfile(key: String): SongProfile? = profiles?.read?.get(key)?.profile
+
+    /**
+     * Reads these songs' profiles in the background, so [peekProfile] has them when they play.
+     * [onLoaded] runs (on a background thread) if any of them turned out to have one. Never waits.
+     */
+    fun preloadProfiles(keys: Collection<String>, onLoaded: () -> Unit = {}) {
+        val c = profiles ?: return
+        val todo = keys.filter { !c.read.containsKey(it) && c.loading.add(it) }
+        if (todo.isEmpty()) return
+        io.launch {
+            var found = false
+            try {
+                for (k in todo) {
+                    if (profiles !== c) return@launch // another user meanwhile
+                    if (loadProfile(k) != null) found = true
+                }
+            } finally {
+                c.loading.removeAll(todo.toSet())
+            }
+            if (found) onLoaded()
+        }
     }
 
     fun saveProfile(key: String, p: SongProfile?) {
         val empty = p == null || p.isEmpty
-        synchronized(profileCache) { profileCache[key] = if (empty) null else p }
+        profiles?.read?.put(key, CachedProfile(if (empty) null else p))
         if (empty) deleteFile(profileFile(key))
         else writeDebounced(profileFile(key)) { Json.profile(p).toString() }
     }

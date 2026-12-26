@@ -140,7 +140,10 @@ newer APK updates the app and keeps your settings.
   next time LToTS starts, with the native backtrace or the frozen thread's stack; and **freezes
   that recover**, caught by a watch on the main thread. Each report says what was playing, screen
   on/off, the room and the last 30 steps. They're listed in Profile (tap to read, copy, share,
-  delete) and saved as text files in **Download/LToTS/Crash reports**.
+  delete) and saved as text files in **Download/LToTS/Crash reports**. If the phone itself stopped
+  LToTS mid-song, Profile suggests the battery settings that prevent it on that make of phone
+  (always under **Background playback reliability** there, too). None of this wakes the phone
+  with the screen off.
 - **Crash fixes** – the history and play statistics are no longer updated on the main thread
   (with a big imported history that froze Home on opening, and the player while songs changed);
   Home's "most played" shelves are worked out in the background; the icon colour no longer
@@ -466,8 +469,13 @@ newer APK updates the app and keeps your settings.
     mAh per hour of listening;
   - the player only wakes when the audio output actually needs more sound, instead of every
     10 ms;
-  - after 10 minutes paused, the decoder and audio output are released (play resumes exactly
-    where it stopped);
+  - **LToTS only asks to be kept alive while music plays**: 45 seconds after a pause (or at once
+    when it's swiped away while paused) the decoder, audio output and wake lock are released, the
+    service stops, and Android may end LToTS whenever it likes. The queue, song, position, shuffle
+    and repeat are on disk, so play on the headphones carries on exactly where it stopped, even
+    after Android ended LToTS. The sleep timer survives that too;
+  - in Rooms, the processor and Wi-Fi are only held awake while music goes through the phone, not
+    while it waits for a room;
   - the live spectrum's audio copy is only made while a spectrum is on screen;
   - the live spectrum and wave run at 120 fps by default (30/60/120/off in Look); everything to
     do with them is shut down completely when the screen turns off or the app goes to the

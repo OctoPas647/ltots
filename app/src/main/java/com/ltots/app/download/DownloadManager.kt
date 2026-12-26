@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import com.ltots.app.data.Store
 import com.ltots.app.ytm.Collection
 import com.ltots.app.ytm.InnerTube
 import com.ltots.app.ytm.YtSong
@@ -106,20 +107,38 @@ object DownloadManager {
             runCatching { YoutubeDL.destroyProcessById("$pid-$i-info") }
         }
     }
-    private var initialized = false
+    @Volatile private var initialized = false
+    private var resumed = false
 
+    /** For the app's screen: everything read, and downloads left in the queue carry on. */
     fun init(context: Context) {
+        ensureInit(context)
+        resumeQueued()
+    }
+
+    /**
+     * Reads the queue and the history, and starts nothing: safe wherever LToTS runs without its
+     * screen (Android only lets a download service start from there in few cases). Anything that
+     * uses downloads outside the screen calls this first.
+     */
+    @Synchronized
+    fun ensureInit(context: Context) {
         if (initialized) return
-        initialized = true
         app = context.applicationContext
         downloader = Downloader(app)
         Engine.init(app)
         load()
+        initialized = true
         // Downloads whose files were deleted from the phone move to the "Deleted" list, so they
         // can be downloaded again (and are one tap away there).
         scope.launch { runCatching { pruneMissing() } }
-        // Anything that was mid-download when the app closed starts again.
+        // Anything that was mid-download when the app closed goes back in the queue.
         update { list -> list.map { if (it.state.active) it.copy(state = TaskState.QUEUED, progress = 0f) else it } }
+    }
+
+    /** Carries on with what was still queued when LToTS last ended (once: when its screen opens). */
+    private fun resumeQueued() {
+        synchronized(lock) { if (resumed) return; resumed = true }
         if (_tasks.value.any { it.state == TaskState.QUEUED }) pump()
     }
 
@@ -152,25 +171,50 @@ object DownloadManager {
         }
     }
 
+    /** Under [saveLock]: something changed since the file was last written. */
+    private var unsaved = false
     private var saveJob: Job? = null
-    private fun save() {
+    private val saveLock = Any()
+    /** Held while the file is written, so an older version never lands on top of a newer one. */
+    private val writeLock = Any()
+
+    private fun save(): Unit = synchronized(saveLock) {
+        unsaved = true
         saveJob?.cancel()
         saveJob = scope.launch {
             delay(400)
-            val o = JSONObject()
-            // Keep the queue plus the last 300 finished downloads as history.
-            val keep = _tasks.value.let { l -> l.filter { !it.state.finished } + l.filter { it.state.finished }.take(300) }
-            o.put("tasks", JSONArray().apply { keep.forEach { put(it.toJson()) } })
-            o.put("index", JSONObject(_downloaded.value as Map<*, *>))
-            o.put("meta", JSONObject().apply { metaIndex.forEach { (k, v) -> put(k, v.toJson()) } })
-            if (deletedSeeded) o.put("deleted", JSONArray().apply { _deleted.value.take(MAX_DELETED).forEach { put(it.toJson()) } })
-            o.put("synced", JSONArray().apply { _synced.value.forEach { put(it.toJson()) } })
-            o.put("settings", JSONObject().put("conc", _settings.value.concurrency).put("ten", true).put("official", _settings.value.preferOfficialAudio))
-            val f = File(root, "downloads.json")
-            val tmp = File(root, "downloads.json.tmp")
-            tmp.writeText(o.toString())
-            tmp.renameTo(f)
+            writeUnsaved()
         }
+    }
+
+    /** Writes changes still waiting to be saved, right now. */
+    fun flush() {
+        if (!initialized) return
+        synchronized(saveLock) { saveJob?.cancel(); saveJob = null }
+        runCatching { writeUnsaved() }.onFailure { com.ltots.app.CrashReport.handled("DownloadManager.flush", it) }
+    }
+
+    private fun writeUnsaved(): Unit = synchronized(writeLock) {
+        synchronized(saveLock) { if (!unsaved) return; unsaved = false }
+        try {
+            Store.writeFileNow(File(root, "downloads.json"), serialize())
+        } catch (e: Throwable) {
+            synchronized(saveLock) { unsaved = true } // still to be saved: the next change or flush tries again
+            throw e
+        }
+    }
+
+    private fun serialize(): String {
+        val o = JSONObject()
+        // Keep the queue plus the last 300 finished downloads as history.
+        val keep = _tasks.value.let { l -> l.filter { !it.state.finished } + l.filter { it.state.finished }.take(300) }
+        o.put("tasks", JSONArray().apply { keep.forEach { put(it.toJson()) } })
+        o.put("index", JSONObject(_downloaded.value as Map<*, *>))
+        o.put("meta", JSONObject().apply { metaIndex.forEach { (k, v) -> put(k, v.toJson()) } })
+        if (deletedSeeded) o.put("deleted", JSONArray().apply { _deleted.value.take(MAX_DELETED).forEach { put(it.toJson()) } })
+        o.put("synced", JSONArray().apply { _synced.value.forEach { put(it.toJson()) } })
+        o.put("settings", JSONObject().put("conc", _settings.value.concurrency).put("ten", true).put("official", _settings.value.preferOfficialAudio))
+        return o.toString()
     }
 
     private val lock = Any()
@@ -537,8 +581,14 @@ object DownloadManager {
 
     // ---- foreground service ----------------------------------------------------------------
 
+    /**
+     * Android refuses this from the background (Android 12+), or once the day's allowance for
+     * download services is used up (15+). The downloads then run without it for as long as
+     * LToTS does; whatever is left carries on the next time LToTS opens.
+     */
     private fun startService() {
         runCatching { ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java)) }
+            .onFailure { com.ltots.app.CrashReport.handled("DownloadManager.startService", it) }
     }
 
     /** Snapshot for the notification. */

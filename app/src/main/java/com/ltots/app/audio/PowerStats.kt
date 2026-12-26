@@ -65,7 +65,9 @@ object PowerStats {
     private var renderBase = 0
     private var renderMsBase = 0L
 
-    fun init(context: Context) {
+    /** Reads the last session (once: the player and the screen both call this, whichever comes first). */
+    @Synchronized fun init(context: Context) {
+        if (::battery.isInitialized) return
         battery = context.applicationContext.getSystemService(BatteryManager::class.java)
         _session.value = runCatching { parse(JSONObject(file().readText())) }.getOrNull()
     }

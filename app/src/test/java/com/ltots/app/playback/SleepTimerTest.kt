@@ -66,6 +66,68 @@ class SleepTimerTest {
         assertNull(SleepTimer.state.value)
     }
 
+    // ---- LToTS ended by Android while the timer runs ----
+
+    @Test fun carriesOnInANewProcess() {
+        AudioEngine.updateSettings { it.copy(sleepFade = true, sleepFadeSeconds = 30) }
+        SleepTimer.start(ctx, 20)
+        val ends = SleepTimer.state.value!!.endsAt
+        SleepTimer.forgetForTest() // the process is gone; what's on disk stays
+        assertNull(SleepTimer.state.value)
+        ShadowLooper.idleMainLooper(5, java.util.concurrent.TimeUnit.MINUTES)
+
+        SleepTimer.init(ctx) // the new process's player starts
+        val s = SleepTimer.state.value
+        assertNotNull(s)
+        // The simulated clock on the wall and the one since start-up don't advance alike: what's
+        // left is what the wall clock says.
+        val left = ctx.getSharedPreferences("sleep_timer", Context.MODE_PRIVATE).getLong("endsAtWallMs", 0) - System.currentTimeMillis()
+        assertEquals((SystemClock.elapsedRealtime() + left).toDouble(), s!!.endsAt.toDouble(), 500.0)
+        assertTrue(s.endsAt >= ends)
+        assertEquals("one alarm again", 1, alarms().size)
+        assertEquals((s.endsAt - 30_000L).toDouble(), alarms().first().triggerAtTime.toDouble(), 50.0)
+    }
+
+    @Test fun keepsWhetherItWasFinishingTheSong() {
+        ctx.getSharedPreferences("sleep_timer", Context.MODE_PRIVATE).edit()
+            .putLong("endsAtWallMs", System.currentTimeMillis() + 90_000).putBoolean("finishing", true).putBoolean("fading", true).commit()
+        SleepTimer.init(ctx)
+        val s = SleepTimer.state.value!!
+        assertTrue(s.finishing && s.fading)
+    }
+
+    /** The alarm starts a new process: it finds its timer, stops what plays, and clears up. */
+    @Test fun theAlarmStillStopsTheMusic() {
+        AudioEngine.updateSettings { it.copy(sleepFade = false) }
+        SleepTimer.start(ctx, 1)
+        val pending = shadowOf(alarms().first().operation).savedIntent
+        SleepTimer.forgetForTest()
+        ctx.getSharedPreferences("sleep_timer", Context.MODE_PRIVATE).edit().putLong("endsAtWallMs", System.currentTimeMillis() - 200).commit()
+        AudioEngine.player.value!!.playWhenReady = true
+
+        SleepTimer.Receiver().onReceive(ctx, pending)
+        assertEquals(false, AudioEngine.player.value!!.playWhenReady)
+        assertNull(SleepTimer.state.value)
+        assertTrue(alarms().isEmpty())
+        assertTrue("nothing left on disk", ctx.getSharedPreferences("sleep_timer", Context.MODE_PRIVATE).all.isEmpty())
+    }
+
+    @Test fun oneThatRanOutLongAgoIsForgotten() {
+        val prefs = ctx.getSharedPreferences("sleep_timer", Context.MODE_PRIVATE)
+        prefs.edit().putLong("endsAtWallMs", System.currentTimeMillis() - 3_600_000).commit()
+        SleepTimer.init(ctx)
+        assertNull(SleepTimer.state.value)
+        assertTrue(prefs.all.isEmpty())
+    }
+
+    @Test fun cancelledStaysCancelled() {
+        SleepTimer.start(ctx, 30)
+        SleepTimer.cancel()
+        SleepTimer.forgetForTest()
+        SleepTimer.init(ctx)
+        assertNull(SleepTimer.state.value)
+    }
+
     @Test fun notificationMoonUsesTheUsualLength() {
         AudioEngine.updateSettings { it.copy(sleepMinutes = 45) }
         val t0 = SystemClock.elapsedRealtime()

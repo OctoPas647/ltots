@@ -163,6 +163,7 @@ object AudioEngine : SoundSource {
             loadGlobalPitchSpeed()
             applySpeedToPlayer()
         }
+        _player.value?.let { preloadAround(it) }
         edited()
         updateDirect()
         syncPhoneEq()
@@ -181,8 +182,7 @@ object AudioEngine : SoundSource {
         if (phoneEqHandles && !com.ltots.app.rooms.RoomStream.active) return EqState(enabled = false)
         // Screen off with the EQ set to Off.
         if (leanEq == ScreenOffEq.OFF) return EqState(enabled = false)
-        val prof = mediaId?.let { Store.loadProfile(it) }
-        return prof?.eq ?: defaultEq.value
+        return mediaId?.let { profileNow(it) }?.eq ?: defaultEq.value
     }
 
     override fun pitchScaleFor(mediaId: String?): Double {
@@ -191,8 +191,27 @@ object AudioEngine : SoundSource {
         if (leanPitch == ScreenOffPitch.OFF) return 1.0
         val s = settings.value
         if (!s.perSongPitchSpeed || mediaId == null) return scaleOf(_pitchCents.value, _speed.value, _tape.value)
-        val p = Store.loadProfile(mediaId)
+        val p = profileNow(mediaId)
         return scaleOf(p?.pitchCents ?: 0, p?.speed ?: 1f, p?.tape ?: false)
+    }
+
+    /**
+     * A song's own sound for the audio thread, which must never wait for the disk: from memory
+     * only. Songs are read ahead ([preloadAround]); one that somehow wasn't plays with the
+     * default sound for the moment it takes to read it in the background.
+     */
+    private fun profileNow(mediaId: String): SongProfile? {
+        if (!Store.isProfileLoaded(mediaId)) preloadProfiles(listOf(mediaId))
+        return Store.peekProfile(mediaId)
+    }
+
+    /** Reads these songs' own EQ, pitch and speed in the background; the sound follows once they're in. */
+    fun preloadProfiles(mediaIds: Collection<String>) = Store.preloadProfiles(mediaIds) { changed() }
+
+    /** The playing song and the ones either side of it: whichever plays next is ready. Player's thread. */
+    private fun preloadAround(p: Player) {
+        val around = intArrayOf(p.currentMediaItemIndex, p.nextMediaItemIndex, p.previousMediaItemIndex)
+        preloadProfiles(around.filter { it in 0 until p.mediaItemCount }.map { p.getMediaItemAt(it).mediaId }.filter { it.isNotBlank() }.distinct())
     }
 
     override val preserveFormants: Boolean get() = initialized && settings.value.preserveFormants
@@ -346,10 +365,11 @@ object AudioEngine : SoundSource {
 
     private fun onPlayerThread(p: Player) = android.os.Looper.myLooper() == p.applicationLooper
 
-    /** Refreshes [upcomingSnapshot] (main thread, whenever the queue or the song changes). */
+    /** Refreshes [upcomingSnapshot] and reads those songs' profiles ahead (main thread, whenever the queue or the song changes). */
     private fun snapshotUpcoming() {
         val p = _player.value ?: return
         upcomingSnapshot = runCatching { readUpcoming(p, SNAPSHOT_COUNT) }.getOrDefault(emptyList())
+        preloadAround(p)
     }
 
     private const val SNAPSHOT_COUNT = 3

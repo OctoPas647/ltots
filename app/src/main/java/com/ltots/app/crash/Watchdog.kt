@@ -12,6 +12,10 @@ import java.io.File
  * the app "isn't responding" and closes it. If it comes back, the report says for how long it
  * froze; if Android closes it instead, the next start finds Android's own record too.
  *
+ * It only watches while someone could notice a freeze: LToTS in front, or the screen on. With the
+ * screen off (music in the background) it waits, with no time limit, for [onActivityChanged]:
+ * asking every second would wake the processor all through the night's listening.
+ *
  * Uses uptime, which stops while the phone sleeps, so deep sleep never counts as a freeze (and
  * a frozen-in-the-background app has this thread frozen too).
  */
@@ -21,6 +25,17 @@ object Watchdog {
 
     @Volatile private var lastAnswer = SystemClock.uptimeMillis()
     @Volatile private var started = false
+
+    private val gate = Object()
+    /** How many times it has asked the main thread (tests). */
+    @Volatile internal var asked = 0
+        private set
+    internal const val THREAD = "LToTS-watchdog"
+
+    private fun watching() = com.ltots.app.CrashReport.inFront || com.ltots.app.playback.ScreenState.screenOn.value
+
+    /** LToTS came to the front or the screen turned on: watch again (if it was waiting). */
+    fun onActivityChanged() = synchronized(gate) { gate.notifyAll() }
 
     fun start(context: Context) {
         if (started) return
@@ -33,10 +48,18 @@ object Watchdog {
             var stuckSince = 0L
             while (true) {
                 try {
+                    // A freeze already written down is followed to its end first.
+                    if (reported == null && !watching()) {
+                        synchronized(gate) { while (!watching()) gate.wait() }
+                        // Not asked meanwhile, so no answer is no sign of a freeze: start afresh.
+                        lastAnswer = SystemClock.uptimeMillis()
+                        main.post(answer)
+                    }
                     Thread.sleep(TICK_MS)
                 } catch (_: InterruptedException) {
                     return@Thread
                 }
+                asked++
                 val now = SystemClock.uptimeMillis()
                 val silent = now - lastAnswer
                 if (silent < TICK_MS + 500) {
@@ -63,7 +86,7 @@ object Watchdog {
                 // Keep asking: the answer arrives as soon as the main thread is free again.
                 if (silent % 3_000L < TICK_MS) main.post(answer)
             }
-        }, "LToTS-watchdog").apply { isDaemon = true; priority = Thread.MAX_PRIORITY; start() }
+        }, THREAD).apply { isDaemon = true; priority = Thread.MAX_PRIORITY; start() }
         main.post(answer)
     }
 

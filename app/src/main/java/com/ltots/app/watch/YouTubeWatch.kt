@@ -229,6 +229,8 @@ object YouTubeWatch {
             // Exactly this recording (no swap for the "official audio"): its timing is what YouTube plays.
             val meta = TrackMeta.from(song).copy(isVideo = false)
             note(context, song.title, "Downloading…", ask = false, progress = true)
+            // LToTS may be running without its screen.
+            DownloadManager.ensureInit(context)
             if (!DownloadManager.isDownloaded(song.videoId)) DownloadManager.enqueue(listOf(meta), anyway = true)
             val done = withTimeoutOrNull(6 * 60_000L) { DownloadManager.downloaded.first { it.containsKey(song.videoId) } }
                 ?.get(song.videoId)

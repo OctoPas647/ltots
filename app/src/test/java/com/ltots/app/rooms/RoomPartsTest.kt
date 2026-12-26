@@ -129,7 +129,13 @@ class RoomPartsTest {
         val pool = Executors.newSingleThreadExecutor()
         val server = ServerSocket(0)
         val fb = pool.submit<Hello?> { server.accept().use { s -> RoomLink.handshake(s, idb, "node", 1, { _, _ -> false }) } }
-        val ha = Socket("127.0.0.1", server.localPort).use { s -> RoomLink.handshake(s, ida, "main", 2, { _, _ -> true }) }
+        // The refusing phone hangs up without reading the rest: depending on the system (Windows) and
+        // the moment, that's a "no" or a broken connection here. No link either way.
+        val ha = try {
+            Socket("127.0.0.1", server.localPort).use { s -> RoomLink.handshake(s, ida, "main", 2, { _, _ -> true }) }
+        } catch (_: java.net.SocketException) {
+            null
+        }
         assertNull(ha)
         assertNull(fb.get(10, TimeUnit.SECONDS))
         assertTrue(!ida.isTrusted(idb.id, idb.publicKey))

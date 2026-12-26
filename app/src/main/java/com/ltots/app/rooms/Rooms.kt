@@ -245,9 +245,15 @@ object Rooms {
         scope.launch { leaveNow() }
     }
 
-    private fun leaveNow() {
+    /** Android stopped the room's service: the room is left, but a phone left available stays so next time. */
+    internal fun onServiceTimeout() {
+        if (!initialized) return
+        scope.launch { leaveNow(stayAvailable = true) }
+    }
+
+    private fun leaveNow(stayAvailable: Boolean = false) {
         val wasMain = role == Role.MAIN
-        prefs.edit().putBoolean("available", false).apply()
+        if (!stayAvailable) prefs.edit().putBoolean("available", false).apply()
         for (l in links.values) runCatching { l.sendJson(RoomWire.BYE, JSONObject()) }
         Thread.sleep(50)
         links.values.forEach { it.close() }
@@ -262,6 +268,7 @@ object Rooms {
         releaseEarbudSession()
         RoomMediaServer.stop()
         role = Role.OFF
+        lastAudioMs = 0L
         mainId = null
         nextMain = null
         activeEarbuds = null
@@ -314,11 +321,42 @@ object Rooms {
                 } catch (e: Throwable) {
                     CrashReport.handled("Rooms.tick", e)
                 }
+                updateLocks()
                 tick++
                 delay(250)
             }
         }
     }
+
+    // ------------------------------------------------------------------------------------------
+    // Staying awake: only while music goes through this phone
+
+    /** When a piece of music last reached this phone from the main (uptime, ms). */
+    @Volatile private var lastAudioMs = 0L
+
+    /** Tells the service whether to keep the phone awake (every tick, and the moment music arrives). */
+    private fun updateLocks() {
+        val r = role
+        val busy = needsAwake(
+            role = r,
+            sending = r == Role.MAIN && RoomStream.active && RoomPlayer.wantsSoundAnyThread(),
+            receiving = lastAudioMs != 0L && android.os.SystemClock.uptimeMillis() - lastAudioMs < AUDIO_RECENT_MS,
+            rendering = renderer.rendering,
+            calibrating = GroupClock.ready && renderer.keepAliveUntilNs > GroupClock.now(),
+        )
+        RoomService.setActivePlayback(app, busy)
+    }
+
+    /** Music counts as arriving until this long after its last piece (they come about ten a second). */
+    private const val AUDIO_RECENT_MS = 3_000L
+
+    /**
+     * Whether this phone has to stay awake for the room: it sends the music, gets it (to play
+     * it, or to have it ready because the earbuds are in reach and may switch to it), still plays
+     * what it got, or is about to whistle. Never just for being in a room or waiting for one.
+     */
+    internal fun needsAwake(role: Role, sending: Boolean, receiving: Boolean, rendering: Boolean, calibrating: Boolean): Boolean =
+        role != Role.OFF && (sending || receiving || rendering || calibrating)
 
     // ------------------------------------------------------------------------------------------
     // Connections
@@ -514,6 +552,10 @@ object Rooms {
                 // Only the main (or the one taking over) sends music.
                 if (link.id == mainId || link.id == nextMain?.first || link.id == handoffTo) {
                     renderer.offer(AudioPacket.decode(f.payload))
+                    val resting = lastAudioMs == 0L || android.os.SystemClock.uptimeMillis() - lastAudioMs >= AUDIO_RECENT_MS
+                    lastAudioMs = android.os.SystemClock.uptimeMillis()
+                    // The first music after a rest: awake from here on, not from the next tick.
+                    if (resting) updateLocks()
                 }
             }
             RoomWire.CUT -> {

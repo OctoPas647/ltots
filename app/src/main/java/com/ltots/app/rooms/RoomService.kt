@@ -18,16 +18,14 @@ import com.ltots.app.MainActivity
 import com.ltots.app.R
 
 /**
- * Keeps this phone in the room with the screen off: a notification, the processor awake (the
- * music has to be written on time) and the Wi-Fi in its fast mode (power saving would hold the
- * clock pings and the music back by up to a tenth of a second).
+ * Keeps this phone in the room with the screen off: a notification and, only while music really
+ * goes through this phone ([setActivePlayback]), the processor awake (the music has to be
+ * written on time) and the Wi-Fi in its fast mode (power saving would hold the clock pings and
+ * the music back by up to a tenth of a second). Waiting for a room, or in one that's paused, the
+ * phone sleeps as usual.
  */
 @UnstableApi
 class RoomService : Service() {
-    private var wake: PowerManager.WakeLock? = null
-    private var wifi: WifiManager.WifiLock? = null
-    private var wifiFast: WifiManager.WifiLock? = null
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -69,25 +67,27 @@ class RoomService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (wake == null) {
-            wake = getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LToTS:room").apply { setReferenceCounted(false); acquire() }
-        }
-        if (wifi == null) {
-            val wm = applicationContext.getSystemService(WifiManager::class.java)
-            @Suppress("DEPRECATION")
-            wifi = runCatching { wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "LToTS:room").apply { setReferenceCounted(false); acquire() } }.getOrNull()
-            wifiFast = runCatching { wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "LToTS:room-fast").apply { setReferenceCounted(false); acquire() } }.getOrNull()
-        }
         return START_NOT_STICKY
+    }
+
+    /**
+     * Android 15+: the time this kind of service may run is up. It has to stop within seconds, or
+     * Android ends the whole app, music included. The room is left; a phone that waits for rooms
+     * does so again the next time LToTS opens.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        com.ltots.app.CrashReport.step("rooms: Android's time limit for the service reached")
+        releaseLocks()
+        foreground = false
+        running = false
+        Rooms.onServiceTimeout()
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        stopSelf()
     }
 
     override fun onDestroy() {
         foreground = false
-        runCatching { wake?.release() }
-        runCatching { wifi?.release() }
-        runCatching { wifiFast?.release() }
-        wake = null; wifi = null; wifiFast = null
+        releaseLocks()
         super.onDestroy()
     }
 
@@ -106,6 +106,46 @@ class RoomService : Service() {
         @Volatile private var starting = false
         @Volatile private var lastText = ""
 
+        private var wake: PowerManager.WakeLock? = null
+        private var wifi: WifiManager.WifiLock? = null
+        private var wifiFast: WifiManager.WifiLock? = null
+        private var active = false
+
+        /** Music goes through this phone right now, so it's kept awake with fast Wi-Fi. */
+        internal val holdsLocks: Boolean @Synchronized get() = active
+
+        /**
+         * Rooms says whether music is going through this phone (sent to the room, or played from
+         * it): the processor and Wi-Fi locks are held exactly that long. Cheap to call often.
+         */
+        @Synchronized
+        fun setActivePlayback(context: Context, active: Boolean) {
+            if (!active) { releaseLocks(); return }
+            if (this.active || !running) return
+            this.active = true
+            val app = context.applicationContext
+            // Each on its own: a phone that refuses one still gets the others.
+            wake = runCatching {
+                app.getSystemService(PowerManager::class.java)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LToTS:room").apply { setReferenceCounted(false); acquire() }
+            }.onFailure { com.ltots.app.CrashReport.handled("RoomService.wake", it) }.getOrNull()
+            fun wifiLock(mode: Int, tag: String) = runCatching {
+                app.getSystemService(WifiManager::class.java).createWifiLock(mode, tag).apply { setReferenceCounted(false); acquire() }
+            }.onFailure { com.ltots.app.CrashReport.handled("RoomService.wifi", it) }.getOrNull()
+            @Suppress("DEPRECATION")
+            wifi = wifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "LToTS:room")
+            wifiFast = wifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "LToTS:room-fast")
+        }
+
+        @Synchronized
+        private fun releaseLocks() {
+            active = false
+            runCatching { wake?.release() }
+            runCatching { wifi?.release() }
+            runCatching { wifiFast?.release() }
+            wake = null; wifi = null; wifiFast = null
+        }
+
         private fun channel(context: Context) {
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL, "Rooms", NotificationManager.IMPORTANCE_LOW).apply {
@@ -117,13 +157,19 @@ class RoomService : Service() {
 
         fun start(context: Context) {
             running = true
+            starting = true
+            // Android 12+ refuses this from the background. The room then runs without the
+            // service for as long as LToTS itself does.
             runCatching { context.startForegroundService(Intent(context, RoomService::class.java)) }
-                .onSuccess { starting = true }
-                .onFailure { com.ltots.app.CrashReport.handled("RoomService.start", it) }
+                .onFailure {
+                    starting = false
+                    com.ltots.app.CrashReport.handled("RoomService.start", it)
+                }
         }
 
         fun stop(context: Context) {
             running = false
+            releaseLocks()
             lastText = ""
             // Still starting: stopping now would crash the app (see onStartCommand); the service
             // sees running = false right after its startForeground and stops itself.

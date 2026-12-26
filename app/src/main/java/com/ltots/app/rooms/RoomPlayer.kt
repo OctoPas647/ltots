@@ -52,6 +52,17 @@ object RoomPlayer {
         return cachedNow
     }
 
+    @Volatile private var cachedWants = false
+
+    /**
+     * Whether this phone's player plays or is about to (loading the next song counts: the room
+     * is still going). Safe from any thread, refreshed on the main thread.
+     */
+    fun wantsSoundAnyThread(): Boolean {
+        onMain { cachedWants = player?.let { com.ltots.app.playback.PlaybackService.activelyPlaying(it) } == true }
+        return cachedWants
+    }
+
     fun control(cmd: String) = onMain {
         val p = player ?: return@onMain
         when (cmd) {
@@ -61,7 +72,11 @@ object RoomPlayer {
                 p.play()
             }
             "pause" -> p.pause()
-            "play" -> p.play()
+            "play" -> {
+                // Paused for a while the player lets go of the song (PlaybackService): load it again.
+                if (p.playbackState == Player.STATE_IDLE) p.prepare()
+                p.play()
+            }
             "next" -> p.seekToNextMediaItem()
             "prev" -> p.seekToPrevious()
         }
@@ -77,7 +92,10 @@ object RoomPlayer {
     }
 
     fun resumeAfterCalibration() = onMain {
-        if (pausedForCalibration) player?.play()
+        if (pausedForCalibration) player?.let {
+            if (it.playbackState == Player.STATE_IDLE) it.prepare()
+            it.play()
+        }
         pausedForCalibration = false
     }
 

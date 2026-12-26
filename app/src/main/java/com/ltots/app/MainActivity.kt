@@ -28,6 +28,9 @@ class MainActivity : ComponentActivity() {
     private var showStatusForPage = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The process may have been running without a screen until now (playing, a background job).
+        LToTSApp.ensureUiInitialized(this)
+        bars = ThemeState.config.value
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         PlayerConnection.connect(this)
@@ -88,6 +91,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         CrashReport.inFront = true
+        com.ltots.app.crash.Watchdog.onActivityChanged()
+        PlayerConnection.connect(this)
         com.ltots.app.ui.IconColor.onForeground(true)
         // Screen-off sound modes give way to full quality while LToTS is open.
         runCatching { com.ltots.app.audio.AudioEngine.setAppInFront(true) }
@@ -96,6 +101,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         CrashReport.inFront = false
+        // Out of sight Android may end LToTS at any moment: nothing stays waiting to be saved.
+        com.ltots.app.data.SaveAll.soon()
         if (!isChangingConfigurations) {
             com.ltots.app.ui.IconColor.onForeground(false)
             runCatching { com.ltots.app.audio.AudioEngine.setAppInFront(false) }

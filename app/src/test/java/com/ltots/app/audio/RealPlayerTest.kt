@@ -78,6 +78,9 @@ class RealPlayerTest {
         player.setMediaItem(MediaItem.Builder().setMediaId("song:test").setUri(song(seconds)).build())
         player.prepare()
         player.play()
+        // The file is read in real time while the simulated clock races ahead: count from when
+        // it's loaded, however long this computer's disk takes.
+        TestPlayerRunHelper.advance(player).untilState(Player.STATE_READY)
     }
 
     private val trace = mutableListOf<Triple<Long, Long, Float>>() // clock ms, position ms, speed

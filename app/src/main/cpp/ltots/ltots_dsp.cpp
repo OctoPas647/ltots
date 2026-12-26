@@ -11,6 +11,9 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#if defined(_WIN32) && !defined(_USE_MATH_DEFINES)
+#define _USE_MATH_DEFINES // M_PI (the desktop build for the tests, on Windows)
+#endif
 #include <jni.h>
 #include <atomic>
 #include <cerrno>
@@ -20,8 +23,10 @@
 #include <cstring>
 #include <vector>
 #include <algorithm>
+#ifdef __linux__ // Android too
 #include <sched.h>
 #include <unistd.h>
+#endif
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
@@ -49,6 +54,7 @@ std::atomic<int> g_blockFrames{1024};
 std::atomic<int64_t> g_skipped{0};
 thread_local int t_flags = 0;
 
+#ifdef __linux__
 struct CoreTopology {
     cpu_set_t little;  // the lowest-capacity cluster
     cpu_set_t all;     // every core the phone has
@@ -115,6 +121,17 @@ int setThreadEfficiency(bool efficient) {
     if (sched_setaffinity(0, sizeof(cpu_set_t), m) != 0) return -errno;
     return efficient ? t.littleCount : t.allCount;
 }
+
+int efficiencyCores() {
+    const CoreTopology& t = cores();
+    return t.hetero ? t.littleCount : 0;
+}
+#else
+// Not Linux (the desktop build for the tests, on Windows): as on a phone with one kind of core,
+// there's nothing to pin to.
+int setThreadEfficiency(bool) { return 0; }
+int efficiencyCores() { return 0; }
+#endif
 
 bool beatsSuspendedHere() {
     return (t_flags & THREAD_NON_ESSENTIAL) && (g_suspend.load(std::memory_order_relaxed) & SUSPEND_BEATS);
@@ -558,8 +575,7 @@ JNIEXPORT jint JNICALL Java_com_ltots_app_audio_NativeDsp_setThreadEfficiency(JN
 
 // How many efficiency cores the phone has (0: all its cores are the same kind).
 JNIEXPORT jint JNICALL Java_com_ltots_app_audio_NativeDsp_efficiencyCoreCount(JNIEnv*, jclass) {
-    const CoreTopology& t = cores();
-    return t.hetero ? t.littleCount : 0;
+    return efficiencyCores();
 }
 
 } // extern "C"

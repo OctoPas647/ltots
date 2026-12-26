@@ -81,6 +81,7 @@ object ScreenState {
         if (_screenOn.value == on) return
         if (on) com.ltots.app.data.Awake.mark()
         _screenOn.value = on
+        if (on) com.ltots.app.crash.Watchdog.onActivityChanged()
         com.ltots.app.CrashReport.note("screen", if (on) "on" else "off")
         com.ltots.app.CrashReport.step("screen ${if (on) "on" else "off"}")
         notifyListeners()

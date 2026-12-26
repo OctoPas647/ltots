@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Sleep timer: stop on time even while the processor sleeps (the user allows it in Settings). -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Profile > Background playback reliability: asking Android not to stop the music to save battery. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Battery EQ: the phone's own built-in EQ on LToTS's audio. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Song finder: "Listen" mode. Asked for only when you tap Listen. -->
@@ -340,6 +342,14 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+        <!-- Play on the headphones after Android has ended LToTS: the last queue carries on. -->
+        <receiver
+            android:name=".playback.ResumeButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
         <!-- Rooms: this phone playing with your other phones. -->
         <service
             android:name=".rooms.RoomService"

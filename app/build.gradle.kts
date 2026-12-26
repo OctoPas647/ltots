@@ -21,22 +21,31 @@ val hasReleaseKey = releaseStoreFile != null && file(releaseStoreFile).exists()
 val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
 // A desktop build of the Rubber Band JNI library, so unit tests run the real pitch engine.
+// Linux (CI) and Windows; g++ has to be on the PATH (on Windows a MinGW-w64 one, e.g. WinLibs).
 val hostLibDir = layout.buildDirectory.dir("hostlib")
 val buildHostRubberBand by tasks.registering(Exec::class) {
     val rb = file("src/main/cpp/rubberband")
     val dsp = file("src/main/cpp/ltots/ltots_dsp.cpp")
-    val out = hostLibDir.map { it.file("librubberband-jni.so") }
+    val windows = System.getProperty("os.name").startsWith("Windows")
+    // What System.loadLibrary("rubberband-jni") looks for on each.
+    val out = hostLibDir.map { it.file(if (windows) "rubberband-jni.dll" else "librubberband-jni.so") }
     val javaHome = File(System.getProperty("java.home"))
     inputs.dir(rb)
     inputs.file(dsp)
     outputs.file(out)
     doFirst { hostLibDir.get().asFile.mkdirs() }
+    // Windows code is always position-independent, and the C++ runtime goes into the DLL (-static
+    // for its threads library too): the tests' JVM wouldn't find MinGW's own DLLs.
+    val platformFlags = if (windows) listOf("-static", "-static-libgcc", "-static-libstdc++") else listOf("-fPIC")
+    val jniMd = if (windows) "win32" else "linux"
     commandLine(
-        "g++", "-O3", "-ffast-math", "-fPIC", "-shared", "-std=c++17",
-        "-I$rb", "-I$rb/src",
-        "-I${javaHome}/include", "-I${javaHome}/include/linux",
-        "$rb/single/RubberBandSingle.cpp", "$rb/src/jni/RubberBandStretcherJNI.cpp", dsp.absolutePath,
-        "-o", out.get().asFile.absolutePath,
+        listOf("g++", "-O3", "-ffast-math") + platformFlags + listOf(
+            "-shared", "-std=c++17",
+            "-I$rb", "-I$rb/src",
+            "-I${javaHome}/include", "-I${javaHome}/include/$jniMd",
+            "$rb/single/RubberBandSingle.cpp", "$rb/src/jni/RubberBandStretcherJNI.cpp", dsp.absolutePath,
+            "-o", out.get().asFile.absolutePath,
+        )
     )
 }
 

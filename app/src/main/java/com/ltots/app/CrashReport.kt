@@ -55,7 +55,10 @@ object CrashReport {
     private const val TRAIL_SIZE = 30
     private val trail = ArrayDeque<String>(TRAIL_SIZE)
     private val clock = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.ROOT)
-    @Volatile private var dirty = false
+
+    /** Guards [dirty] and [summaryDirty], and wakes the thread that saves them ([startPersister]). */
+    private val saver = Object()
+    private var dirty = false
 
     /** True while LToTS is on screen (MainActivity started): only then can a crash open its screen. */
     @Volatile var inFront = false
@@ -66,10 +69,13 @@ object CrashReport {
      * the value changes, never every frame.
      */
     fun note(key: String, value: String) {
-        if (state.put(key, value) != value) {
-            dirty = true
-            if (key in SUMMARY_KEYS) summaryDirty = true
-        }
+        if (state.put(key, value) != value) changed(summary = key in SUMMARY_KEYS)
+    }
+
+    private fun changed(summary: Boolean) = synchronized(saver) {
+        dirty = true
+        if (summary) summaryDirty = true
+        saver.notifyAll()
     }
 
     /** One step the person took or the UI went through ("tab HOME → LIBRARY (swipe)"); the last 30 are kept. */
@@ -80,7 +86,7 @@ object CrashReport {
             if (trail.size == TRAIL_SIZE) trail.removeFirst()
             trail.addLast(line)
         }
-        dirty = true
+        changed(summary = false)
     }
 
     /**
@@ -123,7 +129,7 @@ object CrashReport {
     // few words, so even a native crash or a kill says "playing, screen off, in a room".
 
     private val SUMMARY_KEYS = setOf("tab", "overlay", "playing", "screen", "room", "song")
-    @Volatile private var summaryDirty = true
+    private var summaryDirty = true
 
     private fun summary(): String {
         val parts = listOf("playing", "screen", "room", "tab", "overlay", "song").mapNotNull { k -> state[k]?.let { "$k=$it" } }
@@ -137,21 +143,39 @@ object CrashReport {
 
     private fun trailFile(context: Context) = File(CrashLog.dir(context), "trail.log")
 
+    /** A burst of changes (a song change, a swipe) is saved once, this long after its first. */
+    private const val SAVE_AFTER_MS = 1_000L
+
+    /** How often the thread below has woken up to save (tests). */
+    @Volatile internal var saves = 0
+        private set
+    internal const val SAVER_THREAD = "LToTS-crash-trail"
+
+    /**
+     * Saves the trail after it changed. Between changes the thread sleeps with no time limit: with
+     * the screen off and a song playing, it doesn't wake the processor at all.
+     */
     private fun startPersister(app: Application) {
         Thread({
             val am = app.getSystemService(ActivityManager::class.java)
-            while (true) {
-                try { Thread.sleep(2_000) } catch (_: InterruptedException) { return@Thread }
-                if (dirty) {
-                    dirty = false
-                    runCatching { trailFile(app).writeText(uiSection()) }
+            try {
+                while (true) {
+                    synchronized(saver) { while (!dirty && !summaryDirty) saver.wait() }
+                    Thread.sleep(SAVE_AFTER_MS)
+                    val trailToo: Boolean
+                    val summaryToo: Boolean
+                    synchronized(saver) {
+                        trailToo = dirty; dirty = false
+                        summaryToo = summaryDirty; summaryDirty = false
+                    }
+                    if (trailToo) runCatching { trailFile(app).writeText(uiSection()) }
+                    if (summaryToo) runCatching { am.setProcessStateSummary(summary().toByteArray()) }
+                    saves++
                 }
-                if (summaryDirty) {
-                    summaryDirty = false
-                    runCatching { am.setProcessStateSummary(summary().toByteArray()) }
-                }
+            } catch (_: InterruptedException) {
+                // Asked to end.
             }
-        }, "LToTS-crash-trail").apply { isDaemon = true; priority = Thread.MIN_PRIORITY; start() }
+        }, SAVER_THREAD).apply { isDaemon = true; priority = Thread.MIN_PRIORITY; start() }
     }
 
     // ---- install ---------------------------------------------------------------------------------------

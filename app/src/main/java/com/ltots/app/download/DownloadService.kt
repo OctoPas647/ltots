@@ -28,6 +28,8 @@ class DownloadService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // Its notification reads the queue.
+        DownloadManager.ensureInit(this)
         nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW).apply {
@@ -70,6 +72,7 @@ class DownloadService : Service() {
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         com.ltots.app.CrashReport.step("downloads: Android's time limit for background downloads reached")
+        DownloadManager.flush()
         runCatching { finish() }.onFailure { stopSelf() }
     }
 

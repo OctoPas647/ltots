@@ -120,6 +120,7 @@ fun CrashReportsCard() {
                     Pill("Delete all", false, { confirmClear = true })
                 }
             }
+            ReliabilityRow()
         }
     }
     if (confirmClear) {

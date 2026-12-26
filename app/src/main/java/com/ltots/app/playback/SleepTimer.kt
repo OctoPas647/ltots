@@ -24,6 +24,10 @@ import kotlinx.coroutines.flow.StateFlow
  * when Android allows it (Profile > Sleep timer > Precise timing); while the audio chip plays
  * by itself the processor sleeps for long stretches, and only an alarm reliably wakes it on time.
  * A plain timer runs alongside as a backup for when the phone is awake anyway.
+ *
+ * The timer is also kept on disk (by the clock on the wall, which carries on across processes):
+ * Android may end LToTS during a pause and start it again for the headphones' play button, and
+ * the music then still stops when it was meant to.
  */
 @UnstableApi
 object SleepTimer {
@@ -38,6 +42,10 @@ object SleepTimer {
 
     private const val ACTION = "com.ltots.app.SLEEP_TIMER"
     private const val STEP_MS = 100L
+    private const val KEY_ENDS = "endsAtWallMs"
+    private const val KEY_FINISHING = "finishing"
+    private const val KEY_FADING = "fading"
+    private const val MAX_LEFT_MS = 24 * 3600_000L
 
     private val _state = MutableStateFlow<State?>(null)
     /** The running timer, or null. */
@@ -53,15 +61,54 @@ object SleepTimer {
     /** Called whenever the timer starts, stops or changes (the notification's button follows it). */
     var onChanged: (() -> Unit)? = null
 
+    /** Gets ready, picking up a timer that was running when LToTS's last process ended. */
     fun init(context: Context) {
         app = context.applicationContext
+        restore(evenIfOver = false)
+    }
+
+    // ---- kept on disk --------------------------------------------------------------------------
+
+    private fun prefs() = app.getSharedPreferences("sleep_timer", Context.MODE_PRIVATE)
+
+    /** Changes the running timer (null: none), here and on disk. */
+    private fun set(s: State?) {
+        _state.value = s
+        if (!::app.isInitialized) return
+        val e = prefs().edit()
+        if (s == null) e.clear() else {
+            e.putLong(KEY_ENDS, System.currentTimeMillis() + (s.endsAt - SystemClock.elapsedRealtime()))
+                .putBoolean(KEY_FINISHING, s.finishing)
+                .putBoolean(KEY_FADING, s.fading)
+        }
+        e.apply()
+    }
+
+    /**
+     * Takes the saved timer over if none runs here. One that ran out while LToTS was gone is
+     * dropped, unless [evenIfOver] (its own alarm is what started LToTS: [onDue] ends it).
+     */
+    private fun restore(evenIfOver: Boolean) {
+        if (_state.value != null) return
+        val p = prefs()
+        val endsAtWall = p.getLong(KEY_ENDS, 0L)
+        if (endsAtWall == 0L) return
+        val left = endsAtWall - System.currentTimeMillis()
+        // Longer than any timer can be: the phone's clock was set back meanwhile.
+        if ((left <= 0 && !evenIfOver) || left > MAX_LEFT_MS) {
+            set(null)
+            return
+        }
+        _state.value = State(SystemClock.elapsedRealtime() + left, p.getBoolean(KEY_FINISHING, false), p.getBoolean(KEY_FADING, false))
+        schedule()
+        onChanged?.invoke()
     }
 
     /** Starts (or restarts) the timer for [minutes]. */
     fun start(context: Context, minutes: Int) {
-        init(context)
+        app = context.applicationContext
         stopFade(restore = true)
-        _state.value = State(SystemClock.elapsedRealtime() + minutes * 60_000L)
+        set(State(SystemClock.elapsedRealtime() + minutes * 60_000L))
         schedule()
         onChanged?.invoke()
     }
@@ -69,7 +116,7 @@ object SleepTimer {
     /** Stops the timer; the music carries on as it is (at full volume). */
     fun cancel() {
         if (_state.value == null) return
-        _state.value = null
+        set(null)
         unschedule()
         stopFade(restore = true)
         AudioEngine.player.value?.pauseAtEndOfMediaItems = false
@@ -128,7 +175,7 @@ object SleepTimer {
             val left = songLeftMs(p)
             if (left > 1500) {
                 p.pauseAtEndOfMediaItems = true
-                _state.value = State(now + left, finishing = true)
+                set(State(now + left, finishing = true))
                 schedule()
                 onChanged?.invoke()
                 return
@@ -136,7 +183,7 @@ object SleepTimer {
         }
         val fade = fadeMs()
         if (!s.fading && fade > 0) {
-            _state.value = s.copy(fading = true)
+            set(s.copy(fading = true))
             startFade(p, (s.endsAt - now).coerceIn(1000L, fade))
             schedule()
             return
@@ -189,8 +236,24 @@ object SleepTimer {
         p?.pauseAtEndOfMediaItems = false
         stopFade(restore = true)
         unschedule()
-        _state.value = null
+        set(null)
         onChanged?.invoke()
+    }
+
+    /**
+     * The player is closing. Mid-fade or waiting for the song's end there's nothing left to stop,
+     * so the timer is done; one still counting carries on for whatever plays next.
+     */
+    fun onPlayerClosed() {
+        val s = _state.value ?: return
+        if (s.fading || s.finishing) cancel()
+    }
+
+    /** For tests: what a new process starts with (only what's on disk). */
+    internal fun forgetForTest() {
+        handler.removeCallbacks(tick)
+        handler.removeCallbacks(fadeStep)
+        _state.value = null
     }
 
     /** The song ended and the player paused there (finish the song): the timer is done. */
@@ -202,7 +265,9 @@ object SleepTimer {
     class Receiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != ACTION) return
-            init(context)
+            app = context.applicationContext
+            // The alarm may have started LToTS: the timer it belongs to is on disk.
+            restore(evenIfOver = true)
             onDue()
         }
     }
