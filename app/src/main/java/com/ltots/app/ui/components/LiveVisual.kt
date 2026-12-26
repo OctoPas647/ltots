@@ -2,7 +2,7 @@ package com.ltots.app.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -121,10 +121,10 @@ internal object FrozenFrame {
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun rememberLiveVisual(wave: Boolean = true): LiveVisual {
-    val settings by AudioEngine.settings.collectAsState()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     val cfg = LocalThemeConfig.current
     val saver by rememberBatterySaver()
-    val resting by com.ltots.app.ui.ScreenRest.resting.collectAsState()
+    val resting by com.ltots.app.ui.ScreenRest.resting.collectAsStateWithLifecycle()
     val fps = visualizerFps(cfg.visualizerFps, saver, com.ltots.app.ui.LocalEffects.current, if (resting) settings.restVisualizerFps else 0)
     val freeze = cfg.freezeVisualizer
     val lv = remember(cfg.analyzerBands) {
@@ -143,9 +143,12 @@ fun rememberLiveVisual(wave: Boolean = true): LiveVisual {
     // The wave comes from a waveform made once per song (like indexing): ask for the playing
     // song's and the next one's while this screen is open; they're ready in a moment.
     val context = androidx.compose.ui.platform.LocalContext.current
-    val songUri by AudioEngine.songUri.collectAsState()
+    val songUri by AudioEngine.songUri.collectAsStateWithLifecycle()
     WhileOnScreen(wave, songUri) {
-        if (wave && songUri != null) com.ltots.app.audio.WaveIndex.request(context, AudioEngine.upcomingUris())
+        // (Asked for again when the screen comes back: turning it off drops the ones not done yet.)
+        if (wave && songUri != null) com.ltots.app.data.AppVisibility.foreground.collect { seen ->
+            if (seen) com.ltots.app.audio.WaveIndex.request(context, AudioEngine.upcomingUris())
+        }
     }
     WhileOnScreen(lv, fps, ghost, wave, freeze) {
         if (fps <= 0) {

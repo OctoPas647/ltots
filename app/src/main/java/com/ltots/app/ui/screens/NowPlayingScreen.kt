@@ -42,7 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,7 +109,7 @@ fun NowPlayingScreen(
         return
     }
     val pal = LocalPalette.current
-    val device by AudioEngine.output.device.collectAsState()
+    val device by AudioEngine.output.device.collectAsStateWithLifecycle()
     val visual = rememberLiveVisual(wave = false) // no waveform on this screen
 
     Column(
@@ -135,7 +135,7 @@ fun NowPlayingScreen(
                 shape = RoundedCornerShape(50), strength = 0.7f,
             ) {
                 // In a room the chip says so, and opens the room.
-                val room by com.ltots.app.rooms.Rooms.ui.collectAsState()
+                val room by com.ltots.app.rooms.Rooms.ui.collectAsStateWithLifecycle()
                 val inRoom = room.role == com.ltots.app.rooms.Rooms.Role.MAIN
                 Row(
                     Modifier.clip(RoundedCornerShape(50)).clickable(onClick = if (inRoom) onOpenRooms else onOpenSound).padding(horizontal = 14.dp, vertical = 8.dp),
@@ -379,10 +379,10 @@ fun deviceIcon(kind: OutputDevice.Kind) = when (kind) {
 @Composable
 private fun PitchSpeedCard() {
     val pal = LocalPalette.current
-    val cents by AudioEngine.pitchCents.collectAsState()
-    val speed by AudioEngine.speed.collectAsState()
-    val tape by AudioEngine.tape.collectAsState()
-    val settings by AudioEngine.settings.collectAsState()
+    val cents by AudioEngine.pitchCents.collectAsStateWithLifecycle()
+    val speed by AudioEngine.speed.collectAsStateWithLifecycle()
+    val tape by AudioEngine.tape.collectAsStateWithLifecycle()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     val sliderColors = SliderDefaults.colors(
         thumbColor = pal.accent, activeTrackColor = pal.accent, inactiveTrackColor = pal.text.copy(alpha = 0.15f),
         activeTickColor = androidx.compose.ui.graphics.Color.Transparent, inactiveTickColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -603,8 +603,8 @@ private fun pitchLabel(cents: Int): String {
 @Composable
 private fun EqShortcut(onOpenEq: () -> Unit) {
     val pal = LocalPalette.current
-    val eq by AudioEngine.effectiveEq.collectAsState()
-    val profile by AudioEngine.songProfile.collectAsState()
+    val eq by AudioEngine.effectiveEq.collectAsStateWithLifecycle()
+    val profile by AudioEngine.songProfile.collectAsStateWithLifecycle()
     GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onOpenEq).padding(18.dp),
@@ -634,36 +634,87 @@ private const val COVER_WRAPPED = 0.62f
 /** The seek bar with the time played and the song's length under it. */
 @Composable
 private fun SeekBar(player: PlayerUi) {
+    val resting by com.ltots.app.ui.ScreenRest.resting.collectAsStateWithLifecycle()
+    GlidingSeekBar(
+        gliding = player.isPlaying && !resting,
+        durationMs = player.durationMs,
+        polledMs = { player.positionMs },
+        liveMs = { player.controller?.currentPosition },
+        onSeek = { ms -> player.controller?.let { player.positionMs = ms; it.seekTo(ms) } },
+    )
+}
+
+/**
+ * The bar glides while the song plays, without rebuilding anything as it does: where it is now
+ * ([liveMs]) is only read while the bar is laid out and drawn. This composable itself runs again
+ * when the *second* shown under it changes (or a finger moves it), not with every step.
+ *
+ * It takes a step each time the bar has moved about half a pixel, a few times a second for a
+ * usual song, instead of asking for every frame the screen can show: more often than that there's
+ * nothing new to see. The steps stop altogether when [gliding] is false (paused, or LToTS rests
+ * untouched), when the screen turns off, and when LToTS or this tab leaves the screen; the bar
+ * then shows [polledMs].
+ */
+@Composable
+internal fun GlidingSeekBar(
+    gliding: Boolean,
+    durationMs: Long,
+    polledMs: () -> Long,
+    liveMs: () -> Long?,
+    onSeek: (Long) -> Unit,
+    /** For tests: told each time this is composed. */
+    onComposed: (() -> Unit)? = null,
+) {
+    if (onComposed != null) androidx.compose.runtime.SideEffect(onComposed)
     val pal = LocalPalette.current
     var dragging by remember { mutableStateOf<Float?>(null) }
-    val dur = player.durationMs.coerceAtLeast(1)
-    // The bar glides with every frame while the song plays and this tab is on screen, instead of
-    // jumping 4 times a second. The player works out its position itself between updates, so
-    // asking each frame costs nothing. It stops when the screen turns off or LToTS leaves the
-    // screen (no frames then), while paused, and while the app rests untouched.
-    val glide = remember { androidx.compose.runtime.mutableLongStateOf(-1L) }
-    val resting by com.ltots.app.ui.ScreenRest.resting.collectAsState()
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    androidx.compose.runtime.LaunchedEffect(player.isPlaying, resting, player.controller) {
-        glide.longValue = -1L
-        if (!player.isPlaying || resting) return@LaunchedEffect
-        while (true) {
-            com.ltots.app.ui.awaitOnScreen(lifecycle)
-            androidx.compose.runtime.withFrameNanos { }
-            glide.longValue = player.controller?.currentPosition ?: -1L
+    val dur = durationMs.coerceAtLeast(1)
+    /** How far along the gliding bar is (0..1), or -1 while it doesn't glide. Never read in composition. */
+    val glide = remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
+    val barPx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val live by androidx.compose.runtime.rememberUpdatedState(liveMs)
+    val polled by androidx.compose.runtime.rememberUpdatedState(polledMs)
+    com.ltots.app.ui.WhileOnScreen(gliding, dur) {
+        if (!gliding) return@WhileOnScreen
+        try {
+            while (true) {
+                val halfPixels = (barPx.intValue * 2).coerceAtLeast(1)
+                live()?.let { glide.floatValue = glideFraction(it, dur, halfPixels) }
+                kotlinx.coroutines.delay(glideStepMs(dur, halfPixels))
+            }
+        } finally {
+            glide.floatValue = -1f
         }
     }
-    val shownMs = glide.longValue.takeIf { it >= 0 } ?: player.positionMs
+    // Only a new second gets through to here.
+    val second by remember { androidx.compose.runtime.derivedStateOf { polled() / 1000 } }
     com.ltots.app.ui.components.LSlider(
-        value = dragging ?: (shownMs.toFloat() / dur).coerceIn(0f, 1f),
+        value = dragging ?: (second * 1000f / dur).coerceIn(0f, 1f),
         onValueChange = { dragging = it },
-        onValueChangeFinished = { dragging?.let { player.controller?.seekTo((it * dur).toLong()) }; dragging = null },
+        onValueChangeFinished = {
+            dragging?.let {
+                if (glide.floatValue >= 0f) glide.floatValue = it
+                onSeek((it * dur).toLong())
+            }
+            dragging = null
+        },
         colors = SliderDefaults.colors(thumbColor = pal.text, activeTrackColor = pal.accent, inactiveTrackColor = pal.text.copy(alpha = 0.15f)),
-        modifier = Modifier.padding(top = 10.dp),
+        modifier = Modifier.padding(top = 10.dp).onSizeChanged { barPx.intValue = it.width },
+        shown = {
+            if (dragging != null) null
+            else glide.floatValue.takeIf { it >= 0f } ?: (polled().toFloat() / dur).coerceIn(0f, 1f)
+        },
     )
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-        Text(formatTime(dragging?.let { (it * dur).toLong() } ?: player.positionMs), color = pal.textDim, style = MaterialTheme.typography.bodySmall)
+        Text(formatTime(dragging?.let { (it * dur).toLong() } ?: (second * 1000)), color = pal.textDim, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.weight(1f))
-        Text(formatTime(player.durationMs), color = pal.textDim, style = MaterialTheme.typography.bodySmall)
+        Text(formatTime(durationMs), color = pal.textDim, style = MaterialTheme.typography.bodySmall)
     }
 }
+
+/** How long the bar takes to move one of its [steps] through a song of [durationMs]. */
+internal fun glideStepMs(durationMs: Long, steps: Int): Long = (durationMs / steps.coerceAtLeast(1)).coerceIn(16L, 250L)
+
+/** [positionMs] as a fraction of the song, on a whole step: a position with nothing new to draw changes nothing. */
+internal fun glideFraction(positionMs: Long, durationMs: Long, steps: Int): Float =
+    ((positionMs.toDouble() / durationMs * steps).toLong().toFloat() / steps).coerceIn(0f, 1f)

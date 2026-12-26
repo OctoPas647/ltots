@@ -46,7 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,11 +96,11 @@ import kotlin.math.pow
 @Composable
 fun EqScreen(player: PlayerUi, onBack: (() -> Unit)? = null) {
     val pal = LocalPalette.current
-    val eq by AudioEngine.effectiveEq.collectAsState()
-    val profile by AudioEngine.songProfile.collectAsState()
-    val songKey by AudioEngine.songKey.collectAsState()
-    val batteryEq by AudioEngine.batteryEqActive.collectAsState()
-    val phoneEq by AudioEngine.phoneEq.status.collectAsState()
+    val eq by AudioEngine.effectiveEq.collectAsStateWithLifecycle()
+    val profile by AudioEngine.songProfile.collectAsStateWithLifecycle()
+    val songKey by AudioEngine.songKey.collectAsStateWithLifecycle()
+    val batteryEq by AudioEngine.batteryEqActive.collectAsStateWithLifecycle()
+    val phoneEq by AudioEngine.phoneEq.status.collectAsStateWithLifecycle()
     // Battery EQ: the simplified curve the phone's own EQ plays, drawn dashed over the real one.
     val phoneReady = phoneEq as? com.ltots.app.audio.PhoneEq.Status.Ready
     val phoneCurve = remember(eq, phoneReady, batteryEq) {
@@ -502,7 +502,7 @@ private fun NumberRow(label: String, value: Float, unit: String, fmt: (Float) ->
 @Composable
 private fun LevelCard(eq: EqState, onResetPreamp: () -> Unit, edit: ((EqState) -> EqState) -> Unit) {
     val pal = LocalPalette.current
-    val settings by AudioEngine.settings.collectAsState()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     val boost = remember(eq) { EqMath.peakBoostDb(eq).toFloat() }
     val total = remember(eq) { EqMath.inputGainDb(eq).toFloat() }
     GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
@@ -530,7 +530,7 @@ private fun LevelCard(eq: EqState, onResetPreamp: () -> Unit, edit: ((EqState) -
 private fun PresetsCard(eq: EqState, onApply: (EqPreset) -> Unit) {
     val pal = LocalPalette.current
     // Your own presets belong to the user in use.
-    val user by com.ltots.app.data.Users.active.collectAsState()
+    val user by com.ltots.app.data.Users.active.collectAsStateWithLifecycle()
     var userPresets by remember(user) { mutableStateOf(Store.loadUserPresets()) }
     var showSave by rememberSaveable { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<EqPreset?>(null) }
@@ -633,10 +633,10 @@ private fun PresetsCard(eq: EqState, onApply: (EqPreset) -> Unit) {
 @Composable
 private fun EqProfiles(eq: EqState, onLoad: (EqState) -> Unit) {
     val pal = LocalPalette.current
-    val slots by com.ltots.app.data.EqProfiles.items.collectAsState()
+    val slots by com.ltots.app.data.EqProfiles.items.collectAsStateWithLifecycle()
     // The one profile picked last. Only it can be "In use", even when two profiles hold the
     // same EQ (both used to light up then).
-    val active by com.ltots.app.data.EqProfiles.active.collectAsState()
+    val active by com.ltots.app.data.EqProfiles.active.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Int?>(null) }
     var deleting by remember { mutableStateOf<Int?>(null) }

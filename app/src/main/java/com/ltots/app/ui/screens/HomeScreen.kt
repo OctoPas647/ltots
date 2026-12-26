@@ -46,7 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -114,12 +114,12 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
     val context = LocalContext.current
     val pal = LocalPalette.current
     val scope = rememberCoroutineScope()
-    val feed by Recommender.feed.collectAsState()
-    val loading by Recommender.loading.collectAsState()
-    val error by Recommender.error.collectAsState()
-    val account by YtmAccount.account.collectAsState()
-    val preview by SongPreview.state.collectAsState()
-    val history by ListenHistory.items.collectAsState()
+    val feed by Recommender.feed.collectAsStateWithLifecycle()
+    val loading by Recommender.loading.collectAsStateWithLifecycle()
+    val error by Recommender.error.collectAsStateWithLifecycle()
+    val account by YtmAccount.account.collectAsStateWithLifecycle()
+    val preview by SongPreview.state.collectAsStateWithLifecycle()
+    val history by ListenHistory.items.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         YtmAccount.load()
         // The history file can be big: read off the main thread (it froze the first screen).
@@ -132,14 +132,14 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
     }
     LaunchedEffect(account) { Recommender.load(context) }
     // Popular music (charts, new albums, radios) for the chosen country.
-    val settings by com.ltots.app.audio.AudioEngine.settings.collectAsState()
-    val discover by com.ltots.app.recs.Discover.feed.collectAsState()
+    val settings by com.ltots.app.audio.AudioEngine.settings.collectAsStateWithLifecycle()
+    val discover by com.ltots.app.recs.Discover.feed.collectAsStateWithLifecycle()
     LaunchedEffect(settings.chartsRegion, account) { com.ltots.app.recs.Discover.load(context) }
     // The all-time numbers start with what's already in the history (once).
     LaunchedEffect(history.isNotEmpty()) {
         if (history.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.ltots.app.data.ListenStats.backfill(history); com.ltots.app.data.ListenStats.backfillExtras(history) }
     }
-    val statsVersion by com.ltots.app.data.ListenStats.version.collectAsState()
+    val statsVersion by com.ltots.app.data.ListenStats.version.collectAsStateWithLifecycle()
     var showStats by rememberSaveable { mutableStateOf(false) }
     var wrappedYear by rememberSaveable { mutableStateOf<Int?>(null) }
     var pickRegion by remember { mutableStateOf(false) }
@@ -159,7 +159,7 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { LocalLibrary.cachedSongs() }?.let { value = it }
         if (com.ltots.app.prep.LibraryPrep.hasAudioPermission(context)) value = LocalLibrary.loadSongs(context)
     }
-    val moods by com.ltots.app.moods.MoodIndex.embeddings.collectAsState()
+    val moods by com.ltots.app.moods.MoodIndex.embeddings.collectAsStateWithLifecycle()
     val mixes by produceState(Mixes.peek(library, moods)?.take(10) ?: emptyList(), library, moods) {
         value = Mixes.buildAsync(context, library, moods).take(10)
     }
@@ -190,8 +190,8 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
         playLocal(m.tracks + com.ltots.app.recs.LibraryRadio.similarTo(m.tracks.first(), playable, moods).filter { it.id !in ids })
     }
     // Rolls: mixes dealt from the library, spread over its genres; the same until re-rolled.
-    val genreTags by com.ltots.app.data.GenreFinder.genres.collectAsState()
-    val playCounts by com.ltots.app.data.PlayStats.plays.collectAsState()
+    val genreTags by com.ltots.app.data.GenreFinder.genres.collectAsStateWithLifecycle()
+    val playCounts by com.ltots.app.data.PlayStats.plays.collectAsStateWithLifecycle()
     val rolls by produceState(emptyList<com.ltots.app.data.Roll>(), playable, genreTags, settings.rollSeed) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             com.ltots.app.data.Rolls.deal(com.ltots.app.data.GenreFinder.apply(playable, genreTags), settings.rollSeed, playCounts)
@@ -559,7 +559,7 @@ private fun QuickPicks(songs: List<RecSong>, preview: SongPreview.State, actions
 @Composable
 private fun QuickPickRow(r: RecSong, preview: SongPreview.State, actions: SongActions, modifier: Modifier) {
     val pal = LocalPalette.current
-    val downloaded by DownloadManager.downloaded.collectAsState()
+    val downloaded by DownloadManager.downloaded.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
     val s = r.song
     Box(modifier) {
@@ -629,7 +629,7 @@ private fun SongCarousel(songs: List<RecSong>, preview: SongPreview.State, actio
 @Composable
 private fun SongCard(r: RecSong, preview: SongPreview.State, actions: SongActions) {
     val pal = LocalPalette.current
-    val downloaded by DownloadManager.downloaded.collectAsState()
+    val downloaded by DownloadManager.downloaded.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
     val s = r.song
     val have = s.videoId in downloaded || DownloadManager.isQueued(s.videoId)

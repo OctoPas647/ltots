@@ -6,7 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -47,10 +47,10 @@ class MainActivity : ComponentActivity() {
         com.ltots.app.ui.Smoothness.init()
         com.ltots.app.ui.PerfLog.init(this)
         setContent {
-            val cfg by ThemeState.config.collectAsState()
+            val cfg by ThemeState.config.collectAsStateWithLifecycle()
             // A page can hide the status bar while it's open (the Library, by default).
-            val pageHidesStatus by com.ltots.app.ui.PageBars.hideStatus.collectAsState()
-            val pageShowsStatus by com.ltots.app.ui.PageBars.showStatus.collectAsState()
+            val pageHidesStatus by com.ltots.app.ui.PageBars.hideStatus.collectAsStateWithLifecycle()
+            val pageShowsStatus by com.ltots.app.ui.PageBars.showStatus.collectAsStateWithLifecycle()
             LaunchedEffect(cfg.hideNavBar, cfg.hideStatusBar, cfg.darkMode, pageHidesStatus, pageShowsStatus) {
                 bars = cfg
                 hideStatusForPage = pageHidesStatus
@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
                 com.ltots.app.ui.ScreenRest.wake()
                 com.ltots.app.ui.ScreenRest.run { runCatching { com.ltots.app.audio.AudioEngine.settings.value.restAfterSeconds }.getOrDefault(0) }
             }
-            val app by com.ltots.app.audio.AudioEngine.settings.collectAsState()
+            val app by com.ltots.app.audio.AudioEngine.settings.collectAsStateWithLifecycle()
             androidx.compose.runtime.SideEffect { com.ltots.app.ui.Springs.firmness = app.motion.firmness }
             LToTSTheme { AppRoot() }
         }
@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         CrashReport.inFront = true
+        com.ltots.app.data.AppVisibility.set(true)
         com.ltots.app.crash.Watchdog.onActivityChanged()
         PlayerConnection.setOnScreen(this, true)
         com.ltots.app.ui.IconColor.onForeground(true)
@@ -103,6 +104,7 @@ class MainActivity : ComponentActivity() {
         // Out of sight Android may end LToTS at any moment: nothing stays waiting to be saved.
         com.ltots.app.data.SaveAll.soon()
         if (!isChangingConfigurations) {
+            com.ltots.app.data.AppVisibility.set(false)
             com.ltots.app.ui.IconColor.onForeground(false)
             runCatching { com.ltots.app.audio.AudioEngine.setAppInFront(false) }
             PlayerConnection.setOnScreen(this, false)

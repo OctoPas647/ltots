@@ -253,8 +253,19 @@ class TimePitchProcessor(@Volatile var source: SoundSource = StaticSoundSource()
         if (needsEngine()) engage() else { releaseLight(); mode = Mode.PASS }
     }
 
+    /** True for the player's own (set by AudioEngine): its work counts for [EfficiencyCores] too. */
+    var drivesCores = false
+
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
+        // Passing the sound through untouched is next to no work: only a running engine is timed.
+        if (!drivesCores || !engaged || !EfficiencyCores.measuring) { process(inputBuffer); return }
+        val started = System.nanoTime()
+        process(inputBuffer)
+        EfficiencyCores.addWork(System.nanoTime() - started)
+    }
+
+    private fun process(inputBuffer: ByteBuffer) {
         applyLiveChanges()
         val ch = channels
         val frames = inputBuffer.remaining() / (4 * ch)

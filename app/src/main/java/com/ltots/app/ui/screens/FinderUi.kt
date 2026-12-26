@@ -51,7 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -151,7 +151,7 @@ fun FinderList(
     val stepsShown = remember { mutableStateMapOf<Long, Boolean>() }
     // "Download & play": play it as soon as the download lands.
     var playWhenReady by remember { mutableStateOf<Suggestion?>(null) }
-    val done by DownloadManager.downloaded.collectAsState()
+    val done by DownloadManager.downloaded.collectAsStateWithLifecycle()
     LaunchedEffect(done, playWhenReady) {
         val want = playWhenReady ?: return@LaunchedEffect
         val id = want.song?.videoId ?: return@LaunchedEffect
@@ -311,8 +311,8 @@ private fun SuggestionRow(
 ) {
     val pal = LocalPalette.current
     val scope = rememberCoroutineScope()
-    val preview by Preview.state.collectAsState()
-    val done by DownloadManager.downloaded.collectAsState()
+    val preview by Preview.state.collectAsStateWithLifecycle()
+    val done by DownloadManager.downloaded.collectAsStateWithLifecycle()
     val key = keyOf(s)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).clip(RoundedCornerShape(16.dp))
@@ -398,7 +398,7 @@ private fun SuggestionRow(
 @Composable
 fun FinderModelsCard(onlyMissing: Boolean = false) {
     val pal = LocalPalette.current
-    val st by AiModels.status.collectAsState()
+    val st by AiModels.status.collectAsStateWithLifecycle()
     val models = AiModels.Model.entries.filter { it.forFinder && (!onlyMissing || it !in st.installed) }
     if (models.isEmpty()) return
     Column(Modifier.padding(16.dp)) {

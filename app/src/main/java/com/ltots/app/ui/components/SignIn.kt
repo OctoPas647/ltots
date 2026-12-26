@@ -35,7 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,7 +83,7 @@ object SignInHost {
 /** Shown by the app's root over everything while a sign-in is open. */
 @Composable
 fun SignInOverlay() {
-    val req by SignInHost.request.collectAsState()
+    val req by SignInHost.request.collectAsStateWithLifecycle()
     val r = req ?: return
     SignInPage(r.target, onClose = { SignInHost.close() }, onSignedIn = { SignInHost.close(); r.onSignedIn() })
 }
@@ -210,7 +210,7 @@ fun FinderAccounts() {
     val pal = LocalPalette.current
     var version by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { YtmAccount.load() }
-    val ytm by YtmAccount.account.collectAsState()
+    val ytm by YtmAccount.account.collectAsStateWithLifecycle()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

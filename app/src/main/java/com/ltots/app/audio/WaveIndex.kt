@@ -10,6 +10,7 @@ import android.os.Process
 import android.util.LruCache
 import com.ltots.app.data.AppVisibility
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -25,7 +26,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.nio.ByteOrder
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.coroutineContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -104,11 +105,16 @@ object WaveIndex {
     private val decodeThread = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread({
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+            // Nobody waits for a waveform: the efficiency cores, always.
+            NativeDsp.markCurrentThread(NativeDsp.THREAD_BACKGROUND)
             r.run()
         }, "ltots-wave-index").apply { isDaemon = true }
     }.asCoroutineDispatcher()
-    private val pending = HashSet<String>()
-    private val jobs = ConcurrentHashMap<String, Job>()
+    /** The waveforms the screen asked for that aren't done yet. (Background jobs aren't in here.) */
+    private val jobs = HashMap<String, Job>()
+
+    /** For tests: stands in for decoding a song. It's handed what tells it whether to carry on. */
+    @Volatile internal var decodeForTest: ((Uri, () -> Boolean) -> Wave?)? = null
 
     private val _ready = MutableStateFlow(0)
     val ready: StateFlow<Int> = _ready
@@ -122,10 +128,10 @@ object WaveIndex {
         }
     }
 
+    /** Drops what the screen asked for. A background job's own [build] carries on. */
     private fun cancelPending() {
-        synchronized(pending) { pending.clear() }
-        jobs.values.forEach { it.cancel() }
-        jobs.clear()
+        val all = synchronized(jobs) { jobs.values.toList().also { jobs.clear() } }
+        all.forEach { it.cancel() }
     }
 
     private fun key(uri: Uri): String =
@@ -167,37 +173,53 @@ object WaveIndex {
         tmp.renameTo(f)
     }
 
+    /** For the screen: makes these songs' waveforms, for as long as LToTS can be seen. */
     fun request(context: Context, uris: List<Uri>) {
-        if (!AppVisibility.foreground.value) return
         val app = context.applicationContext
         for (u in uris) {
-            if (!AppVisibility.foreground.value) return
-            synchronized(pending) { if (!pending.add(u.toString())) continue }
-            val job = scope.launch {
-                try {
-                    if (!AppVisibility.foreground.value) return@launch
-                    if (load(u) == null) build(app, u)
-                    _ready.value++
-                } finally {
-                    synchronized(pending) { pending.remove(u.toString()) }
-                    jobs.remove(u.toString())
-                }
+            val key = u.toString()
+            val job = synchronized(jobs) {
+                if (!AppVisibility.foreground.value) return
+                if (jobs[key]?.isActive == true) return@synchronized null
+                scope.launch(start = CoroutineStart.LAZY) {
+                    val self = coroutineContext[Job]
+                    try {
+                        if (load(u) == null) build(app, u)
+                        _ready.value++
+                    } finally {
+                        // (Only its own entry: the song may have been asked for again since.)
+                        synchronized(jobs) { if (jobs[key] === self) jobs.remove(key) }
+                    }
+                }.also { jobs[key] = it }
             }
-            jobs[u.toString()] = job
+            job?.start()
         }
     }
 
-    suspend fun build(context: Context, uri: Uri): Wave? = buildLock.withLock {
-        if (!AppVisibility.foreground.value) return null
-        load(uri)?.let { return it }
-        val w = withContext(decodeThread) { runCatching { decode(context, uri) }.getOrNull() } ?: return null
-        if (!AppVisibility.foreground.value) return null
-        save(uri, w)
-        memory.put(uri.toString(), w)
-        w
+    /**
+     * Makes [uri]'s waveform, unless it's there already. For the screen it's given up as soon as
+     * LToTS can't be seen. With [forBackgroundWorker] (the charging library pass, "Prepare now")
+     * nobody has to be looking: it only stops with the job that asked for it.
+     */
+    suspend fun build(context: Context, uri: Uri, forBackgroundWorker: Boolean = false): Wave? {
+        val job = coroutineContext[Job]
+        val keepGoing = { job?.isActive != false && (forBackgroundWorker || AppVisibility.foreground.value) }
+        return buildLock.withLock {
+            if (!keepGoing()) return null
+            load(uri)?.let { return it }
+            val w = withContext(decodeThread) {
+                // The thread leaves the efficiency cores before it hands the result over: that may
+                // start a new thread for whoever waits, and a thread begins on its parent's cores.
+                ThreadPins.background { runCatching { (decodeForTest ?: { u, go -> decode(context, u, go) })(uri, keepGoing) }.getOrNull() }
+            } ?: return null
+            if (!keepGoing()) return null
+            save(uri, w)
+            memory.put(uri.toString(), w)
+            w
+        }
     }
 
-    private fun decode(context: Context, uri: Uri): Wave? {
+    private fun decode(context: Context, uri: Uri, keepGoing: () -> Boolean): Wave? {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -223,7 +245,7 @@ object WaveIndex {
             var idle = 0
             var decoded = 0L
             while (!outputDone) {
-                if (!AppVisibility.foreground.value) return null
+                if (!keepGoing()) return null
                 if (!inputDone) {
                     val i = codec.dequeueInputBuffer(10_000)
                     if (i >= 0) {

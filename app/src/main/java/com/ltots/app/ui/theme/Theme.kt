@@ -6,7 +6,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -342,8 +342,8 @@ fun Color.toArgbLong(): Long = (toArgb().toLong() and 0xFFFFFFFFL)
 
 @Composable
 fun LToTSTheme(content: @Composable () -> Unit) {
-    val saved by ThemeState.config.collectAsState()
-    val cover by DynamicColor.colors.collectAsState()
+    val saved by ThemeState.config.collectAsStateWithLifecycle()
+    val cover by DynamicColor.colors.collectAsStateWithLifecycle()
     // With dynamic colours on, the accent (and the background glow) follow the song's cover.
     // They switch at once, in step with the cover: no fade, which lagged behind the song and
     // re-drew the whole app on every frame of the fade.

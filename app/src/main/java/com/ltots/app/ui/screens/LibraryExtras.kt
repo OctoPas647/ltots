@@ -17,7 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -114,9 +114,9 @@ private fun ToggleRow(title: String, sub: String, on: Boolean, onChange: (Boolea
 internal fun MoodsCard(compact: Boolean = false) {
     val context = LocalContext.current
     val pal = LocalPalette.current
-    val models by AiModels.status.collectAsState()
-    val progress by MoodIndex.progress.collectAsState()
-    val moods by MoodIndex.embeddings.collectAsState()
+    val models by AiModels.status.collectAsStateWithLifecycle()
+    val progress by MoodIndex.progress.collectAsStateWithLifecycle()
+    val moods by MoodIndex.embeddings.collectAsStateWithLifecycle()
     val installed = AiModels.Model.MOODS in models.installed
     val downloading = models.downloading == AiModels.Model.MOODS
     val total = remember(moods) { LocalLibrary.cachedSongs()?.size ?: 0 }

@@ -125,7 +125,7 @@ class WaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         var done = 0
         for (t in tracks) {
             if (isStopped) return Result.retry()
-            if (!WaveIndex.has(t.uri)) WaveIndex.build(ctx, t.uri)
+            if (!WaveIndex.has(t.uri)) WaveIndex.build(ctx, t.uri, forBackgroundWorker = true)
             // Beats too (by the beat AI once it's downloaded), so the cover is in sync from the start.
             if (!com.ltots.app.audio.BeatIndex.has(t.uri, byAi = com.ltots.app.audio.BeatIndex.aiInstalled)) {
                 runCatching { com.ltots.app.audio.BeatIndex.build(ctx, t.uri) }

@@ -58,8 +58,9 @@ object Crossfade {
 
     private val settings: AppSettings get() = AudioEngine.settings.value
     private fun lengthMs(): Long =
-        // In a room the second player would play on this phone only: no fades there.
-        if (settings.crossfade && !settings.bitPerfectUsb && !com.ltots.app.rooms.RoomStream.active) settings.crossfadeSeconds * 1000L else 0L
+        // In a room the second player would play on this phone only: no fades there. Nor with the
+        // screen off, where the audio chip playing by itself comes first.
+        if (settings.crossfade && AudioEngine.fadesNow && !settings.bitPerfectUsb && !com.ltots.app.rooms.RoomStream.active) settings.crossfadeSeconds * 1000L else 0L
     private fun ownSeek() = SystemClock.uptimeMillis() - ownSeekAt < OWN_SEEK_MS
 
     private val listener = object : Player.Listener {
@@ -117,6 +118,13 @@ object Crossfade {
         reschedule()
     }
 
+    /** Fades became possible, or stopped being so (the screen). One that's under way finishes. */
+    internal fun possibleChanged() {
+        if (running) return
+        if (lengthMs() == 0L) dropGhost()
+        reschedule()
+    }
+
     /** What's left of the song in real time (speed taken into account), or null if unknown. */
     private fun leftMs(p: Player): Long? {
         val d = p.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: return null
@@ -167,17 +175,22 @@ object Crossfade {
     /** About how long a stopped player takes to make sound after being started. */
     private const val GHOST_START_LATENCY_MS = 120L
 
-    private fun buildGhost(context: Context): ExoPlayer {
+    internal fun buildGhost(context: Context): ExoPlayer {
         // Its own copy of the chain: the sound stays the same, and the main chain isn't touched.
         val chain = LToTSProcessorChain(EqProcessor(AnalyzerTap(), AudioEngine), TimePitchProcessor(AudioEngine), OutputStage())
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
-                DefaultAudioSink.Builder(context).setAudioProcessorChain(chain).build()
+                DefaultAudioSink.Builder(context).setAudioProcessorChain(chain)
+                    .setAudioOutputProvider(ScreenOffBuffer.provider(context, crossfade = true)).build()
         }
         return ExoPlayer.Builder(context, renderers)
             .setAudioAttributes(AudioEngine.attributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(false)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
+            // It waits ready before a fade and only ever sounds alongside the main player, whose
+            // wake lock keeps the phone awake for both.
+            .setWakeMode(C.WAKE_MODE_NONE)
+            // Like the main one: asleep until its output needs more.
+            .experimentalSetDynamicSchedulingEnabled(true)
             .build()
     }
 

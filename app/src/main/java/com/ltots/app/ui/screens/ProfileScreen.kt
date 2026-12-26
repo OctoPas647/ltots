@@ -35,7 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,8 +94,8 @@ fun ProfileScreen(top: @Composable () -> Unit = {}) {
     val pal = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val users by Users.users.collectAsState()
-    val activeId by Users.active.collectAsState()
+    val users by Users.users.collectAsStateWithLifecycle()
+    val activeId by Users.active.collectAsStateWithLifecycle()
     val me = users.firstOrNull { it.id == activeId }
 
     // One "save as" and one "open" for every export and import on this page.
@@ -182,8 +182,8 @@ fun ProfileScreen(top: @Composable () -> Unit = {}) {
 @Composable
 private fun UsersCard(onExport: (id: String, name: String) -> Unit, onImport: () -> Unit) {
     val pal = LocalPalette.current
-    val users by Users.users.collectAsState()
-    val activeId by Users.active.collectAsState()
+    val users by Users.users.collectAsStateWithLifecycle()
+    val activeId by Users.active.collectAsStateWithLifecycle()
     var renaming by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
     GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
@@ -250,9 +250,9 @@ private fun Avatar(name: String, active: Boolean, size: Int) {
 @Composable
 private fun LookProfilesCard(onExport: (String, ThemeConfig) -> Unit, onImport: () -> Unit) {
     val pal = LocalPalette.current
-    val profiles by ThemeState.profiles.collectAsState()
-    val active by ThemeState.activeProfile.collectAsState()
-    val cfg by ThemeState.config.collectAsState()
+    val profiles by ThemeState.profiles.collectAsStateWithLifecycle()
+    val active by ThemeState.activeProfile.collectAsStateWithLifecycle()
+    val cfg by ThemeState.config.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf<Int?>(null) }
     var renaming by remember { mutableStateOf<Int?>(null) }
     var deleting by remember { mutableStateOf<Int?>(null) }
@@ -342,9 +342,9 @@ private fun pct(v: Float) = "%.0f%%".format(Locale.ROOT, v * 100)
 @Composable
 private fun EqProfilesCard(onExport: (String, EqState) -> Unit, onImport: () -> Unit) {
     val pal = LocalPalette.current
-    val items by EqProfiles.items.collectAsState()
-    val active by EqProfiles.active.collectAsState()
-    val eq by AudioEngine.effectiveEq.collectAsState()
+    val items by EqProfiles.items.collectAsStateWithLifecycle()
+    val active by EqProfiles.active.collectAsStateWithLifecycle()
+    val eq by AudioEngine.effectiveEq.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf<Int?>(null) }
     var renaming by remember { mutableStateOf<Int?>(null) }
     var deleting by remember { mutableStateOf<Int?>(null) }
@@ -449,12 +449,12 @@ private fun EqThumb(e: EqState) {
 @Composable
 private fun AppSettingsCard() {
     val pal = LocalPalette.current
-    val cfg by ThemeState.config.collectAsState()
-    val settings by AudioEngine.settings.collectAsState()
-    val direct by AudioEngine.direct.collectAsState()
-    val batteryEq by AudioEngine.batteryEqActive.collectAsState()
-    val phoneEq by AudioEngine.phoneEq.status.collectAsState()
-    val bitPerfect by AudioEngine.output.bitPerfectStatus.collectAsState()
+    val cfg by ThemeState.config.collectAsStateWithLifecycle()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
+    val direct by AudioEngine.direct.collectAsStateWithLifecycle()
+    val batteryEq by AudioEngine.batteryEqActive.collectAsStateWithLifecycle()
+    val phoneEq by AudioEngine.phoneEq.status.collectAsStateWithLifecycle()
+    val bitPerfect by AudioEngine.output.bitPerfectStatus.collectAsStateWithLifecycle()
     fun set(t: (ThemeConfig) -> ThemeConfig) = ThemeState.update(t)
 
     GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
@@ -467,7 +467,7 @@ private fun AppSettingsCard() {
             )
             SmoothnessSetting(cfg.effects) { m -> set { it.copy(effects = m) } }
             YouTubeSwitchSetting()
-            val iconFollows by com.ltots.app.ui.IconColor.enabled.collectAsState()
+            val iconFollows by com.ltots.app.ui.IconColor.enabled.collectAsStateWithLifecycle()
             SwitchRow(
                 "Icon follows the song colour", iconFollows, { on -> com.ltots.app.ui.IconColor.setEnabled(on) },
                 sub = "The home-screen icon takes the same colour as the app (from the song's cover), in 20 shades. " +
@@ -569,9 +569,9 @@ private fun AiLyricsSetting() {
     val pal = LocalPalette.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
-    val settings by AudioEngine.settings.collectAsState()
-    val ready by com.ltots.app.lyrics.AiSync.modelReady.collectAsState()
-    val status by com.ltots.app.lyrics.AiSync.status.collectAsState()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
+    val ready by com.ltots.app.lyrics.AiSync.modelReady.collectAsStateWithLifecycle()
+    val status by com.ltots.app.lyrics.AiSync.status.collectAsStateWithLifecycle()
     SectionTitle("App settings · lyrics AI")
     SwitchRow(
         "Time plain lyrics with AI", settings.aiLyrics, { on -> AudioEngine.updateSettings { it.copy(aiLyrics = on) } },

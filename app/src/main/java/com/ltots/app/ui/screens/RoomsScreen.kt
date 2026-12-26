@@ -33,7 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +71,7 @@ fun RoomsScreen(onBack: () -> Unit) {
     val pal = LocalPalette.current
     val context = LocalContext.current
     LaunchedEffect(Unit) { Rooms.init(context) }
-    val ui by Rooms.ui.collectAsState()
+    val ui by Rooms.ui.collectAsStateWithLifecycle()
 
     // What a room needs from Android, asked for when you start or join one.
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -441,7 +441,7 @@ private fun NearbyCard(ui: Rooms.Ui) {
 @UnstableApi
 @Composable
 fun RoomPairingDialog() {
-    val prompt by Rooms.pairing.collectAsState()
+    val prompt by Rooms.pairing.collectAsStateWithLifecycle()
     val p = prompt ?: return
     val pal = LocalPalette.current
     AlertDialog(

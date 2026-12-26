@@ -14,7 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -244,8 +244,8 @@ fun AppBackground(artwork: Bitmap?, modifier: Modifier = Modifier) {
     val effects = com.ltots.app.ui.LocalEffects.current
     // Screen on: the chosen frame rate for the drift (Profile > App settings · screen on), and
     // it stands still while the app "rests" untouched. A touch starts it again where it stopped.
-    val app by com.ltots.app.audio.AudioEngine.settings.collectAsState()
-    val resting by com.ltots.app.ui.ScreenRest.resting.collectAsState()
+    val app by com.ltots.app.audio.AudioEngine.settings.collectAsStateWithLifecycle()
+    val resting by com.ltots.app.ui.ScreenRest.resting.collectAsStateWithLifecycle()
     if (backgroundMoves(cfg, saver, effects) && !(resting && app.restBackground)) {
         val minFrameNs = com.ltots.app.ui.ScreenRest.minFrameNs(
             when (effects) {
@@ -319,7 +319,7 @@ fun AppBackground(artwork: Bitmap?, modifier: Modifier = Modifier) {
         // Playing tab: the top fades into black (Look > Visualizer > Top fade). Fixed to the
         // screen while the colours and the album art drift under it; it fades in and out with
         // the tab. The glass panels refract this too, so they darken with it.
-        val fadeShown by com.ltots.app.ui.TopFade.active.collectAsState()
+        val fadeShown by com.ltots.app.ui.TopFade.active.collectAsStateWithLifecycle()
         val fade by androidx.compose.animation.core.animateFloatAsState(
             if (fadeShown && com.ltots.app.ui.TopFade.on(cfg)) 1f else 0f, androidx.compose.animation.core.tween(350), label = "topFade",
         )

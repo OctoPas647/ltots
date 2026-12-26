@@ -12,7 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,12 +53,12 @@ fun PerformanceCard() {
     val pal = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val enabled by PerfLog.enabled.collectAsState()
-    val overlay by PerfLog.overlay.collectAsState()
+    val enabled by PerfLog.enabled.collectAsStateWithLifecycle()
+    val overlay by PerfLog.overlay.collectAsStateWithLifecycle()
     // Read again each time the page comes back, and after Delete.
     var reload by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { reload++ }
-    val saved by PerfLog.saved.collectAsState()
+    val saved by PerfLog.saved.collectAsStateWithLifecycle()
     val days by produceState(emptyList<PerfDay>(), reload, saved) {
         value = withContext(Dispatchers.IO) { runCatching { PerfLog.days() }.getOrDefault(emptyList()) }
     }

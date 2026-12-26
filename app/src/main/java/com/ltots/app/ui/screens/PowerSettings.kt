@@ -26,7 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,7 +65,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun ScreenOnSettings() {
     val pal = LocalPalette.current
-    val settings by AudioEngine.settings.collectAsState()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     SectionTitle("App settings · screen on")
     Text(
         "With the screen on, most of the battery goes into redrawing the moving glass. These decide how much of that " +
@@ -120,8 +120,8 @@ internal fun ScreenOnSettings() {
 internal fun ScreenOffSettings() {
     val pal = LocalPalette.current
     val context = LocalContext.current
-    val settings by AudioEngine.settings.collectAsState()
-    val active by AudioEngine.screenOffModes.collectAsState()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
+    val active by AudioEngine.screenOffModes.collectAsStateWithLifecycle()
     SectionTitle("App settings · screen off")
     Text(
         "With the screen off, LToTS can trade a little sound detail for battery. Changes happen between songs, " +
@@ -200,7 +200,7 @@ internal fun ScreenOffSettings() {
 internal fun SleepTimerSettings() {
     val pal = LocalPalette.current
     val context = LocalContext.current
-    val settings by AudioEngine.settings.collectAsState()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     SectionTitle("App settings · sleep timer")
     Text("Timer from the notification", color = pal.text, style = MaterialTheme.typography.bodyMedium)
     Text(
@@ -308,12 +308,12 @@ private fun CustomMinutesDialog(onDismiss: () -> Unit, onSave: (Int) -> Unit) {
 @UnstableApi
 @Composable
 internal fun CrossfadeSettings() {
-    val settings by AudioEngine.settings.collectAsState()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     SectionTitle("App settings · between songs")
     SwitchRow(
         "Fade into the next song", settings.crossfade, { on -> AudioEngine.updateSettings { it.copy(crossfade = on) } },
         sub = "The song fades out while the next one fades in over it. Power-saving playback and Bit-perfect USB can't overlap two songs: " +
-            "Power-saving pauses while this is on, and with Bit-perfect USB songs don't fade.",
+            "Power-saving waits for the screen to turn off (songs don't fade then), and with Bit-perfect USB songs don't fade.",
     )
     if (settings.crossfade) LabeledSlider(
         "Fade length", settings.crossfadeSeconds.toFloat(),
@@ -338,7 +338,7 @@ private fun leftLabel(ms: Long): String {
 @Composable
 internal fun SleepTimerButton(size: Dp, modifier: Modifier = Modifier) {
     val pal = LocalPalette.current
-    val state by SleepTimer.state.collectAsState()
+    val state by SleepTimer.state.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
     com.ltots.app.ui.glass.GlassCircleButton({ open = true }, modifier.size(size), highlighted = state != null) {
         Icon(
@@ -354,8 +354,8 @@ internal fun SleepTimerButton(size: Dp, modifier: Modifier = Modifier) {
 @Composable
 private fun SleepTimerDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val settings by AudioEngine.settings.collectAsState()
-    val state by SleepTimer.state.collectAsState()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
+    val state by SleepTimer.state.collectAsStateWithLifecycle()
     // The time left, counted only while this is open.
     var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
     com.ltots.app.ui.WhileOnScreen(state) {
@@ -408,9 +408,9 @@ private fun SleepTimerDialog(onDismiss: () -> Unit) {
 @Composable
 internal fun BatteryStatsCard() {
     val pal = LocalPalette.current
-    val settings by AudioEngine.settings.collectAsState()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     if (!settings.batteryStats) return
-    val session by PowerStats.session.collectAsState()
+    val session by PowerStats.session.collectAsStateWithLifecycle()
     val s = session ?: return
     if (s.playedMs < 60_000L) return
     GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {

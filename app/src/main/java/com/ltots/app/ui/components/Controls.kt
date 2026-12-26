@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -382,6 +383,12 @@ fun LSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     steps: Int = 0,
     colors: SliderColors = SliderDefaults.colors(),
+    /**
+     * Where the bar and its thumb are shown (0..1) when that moves by itself, like a song's
+     * position; null: at [value]. Only read while laying out and drawing, so moving it never
+     * rebuilds the slider.
+     */
+    shown: (() -> Float?)? = null,
 ) {
     val pal = LocalPalette.current
     val cfg = LocalThemeConfig.current
@@ -397,16 +404,27 @@ fun LSlider(
     val level = if (enabled) colors.activeTrackColor else colors.disabledActiveTrackColor
     val rest = if (enabled) colors.inactiveTrackColor else colors.disabledInactiveTrackColor
     val outline = if (cfg.sliderOutlines) pal.text.copy(alpha = 0.8f) else null
+    val barPx = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     Slider(
         value = value, onValueChange = onValueChange, modifier = modifier, enabled = enabled,
         onValueChangeFinished = onValueChangeFinished, colors = colors,
         interactionSource = source,
         steps = steps,
-        thumb = { GlassThumb(barBackdrop, look, { held.value }, cfg.thumbRim) },
+        thumb = { state ->
+            if (shown == null) GlassThumb(barBackdrop, look, { held.value }, cfg.thumbRim)
+            // The slider puts the thumb at its value; from there it's moved to where it's shown.
+            else Box(
+                Modifier.offset {
+                    val to = shown()
+                    IntOffset(if (to == null) 0 else (barPx.intValue * to).roundToInt() - (barPx.intValue * state.fraction()).roundToInt(), 0)
+                },
+            ) { GlassThumb(barBackdrop, look, { held.value }, cfg.thumbRim) }
+        },
         track = { state ->
             GlowBar(
-                fraction = { state.fraction() }, level = level, rest = rest, outline = outline,
-                modifier = if (barBackdrop != null) Modifier.layerBackdrop(barBackdrop) else Modifier,
+                fraction = { shown?.invoke() ?: state.fraction() }, level = level, rest = rest, outline = outline,
+                modifier = (if (barBackdrop != null) Modifier.layerBackdrop(barBackdrop) else Modifier)
+                    .then(if (shown != null) Modifier.onSizeChanged { barPx.intValue = it.width } else Modifier),
             )
         },
         valueRange = valueRange,

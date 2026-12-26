@@ -60,7 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -155,7 +155,7 @@ private val MINI_COMPACT = 50.dp
 
 @Composable
 fun AppRoot() {
-    val controller by PlayerConnection.controller.collectAsState()
+    val controller by PlayerConnection.controller.collectAsStateWithLifecycle()
     val player = rememberPlayerUi(controller)
     // Opens on Home, like YouTube Music and Spotify. The pager's page is the tab.
     val pager = rememberPagerState(initialPage = Tab.HOME.ordinal) { Tab.entries.size }
@@ -181,7 +181,7 @@ fun AppRoot() {
 
     // Swiping between tabs: a setting (Profile > Look > Pages), and always off with gesture
     // navigation, whose back gesture owns the screen's edges.
-    val cfg by ThemeState.config.collectAsState()
+    val cfg by ThemeState.config.collectAsStateWithLifecycle()
     val gestureNav = rememberGestureNav()
     val swipe = cfg.swipeTabs && !gestureNav
 
@@ -308,10 +308,10 @@ fun AppRoot() {
     LaunchedEffect(lookOpen) { CrashReport.note("profile tab shows", if (lookOpen) "Look" else "Profile") }
 
     // Shared links open the Get tab; notifications can ask for a tab too.
-    val shared by Inbox.sharedText.collectAsState()
-    val wantTab by Inbox.openTab.collectAsState()
+    val shared by Inbox.sharedText.collectAsStateWithLifecycle()
+    val wantTab by Inbox.openTab.collectAsStateWithLifecycle()
     LaunchedEffect(shared) { if (shared != null) { overlay = null; jumpTo(Tab.DOWNLOADS) } }
-    val sharedFile by Inbox.sharedFile.collectAsState()
+    val sharedFile by Inbox.sharedFile.collectAsStateWithLifecycle()
     LaunchedEffect(sharedFile) { if (sharedFile != null) { overlay = null; jumpTo(Tab.DOWNLOADS) } }
     LaunchedEffect(wantTab) {
         wantTab?.let { name ->

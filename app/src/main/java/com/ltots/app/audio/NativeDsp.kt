@@ -54,12 +54,20 @@ object NativeDsp {
     @JvmStatic external fun setBlockFrames(frames: Int)
     @JvmStatic external fun blockFrames(): Int
     /**
-     * Pins the calling thread to the efficiency cores (or lets it use all of them again).
-     * Returns how many cores it may use now, 0 if there was nothing to do, or -errno.
+     * Pins the calling thread to the efficiency cores (at least two of those Android allows it),
+     * or gives it back exactly the cores it had before that. Returns how many cores it may use
+     * now, 0 if there was nothing to do, or -errno.
      */
     @JvmStatic external fun setThreadEfficiency(efficient: Boolean): Int
     /** How many efficiency cores the phone has; 0 when all its cores are the same kind. */
     @JvmStatic external fun efficiencyCoreCount(): Int
+    /** Like `setThreadEfficiency(false)`, for a [THREAD_BACKGROUND] thread too. True if it was pinned. */
+    @JvmStatic external fun liftPin(): Boolean
+    /**
+     * Which cores count as the efficiency ones (bit n: core n) for these [capacities] (one per
+     * core, <= 0: unknown) when only [allowed] may be used; 0: nothing to gain. (For tests.)
+     */
+    @JvmStatic external fun pickEfficiencyCores(capacities: LongArray, allowed: Long): Long
 
     /** The live spectrum (the bars, the cover's spectrum, the icon ring). */
     const val SUSPEND_VISUALS = 1
@@ -100,6 +108,7 @@ object NativeDsp {
 
     /** Marks the calling thread (no-op without the library). */
     fun markCurrentThread(flags: Int) {
+        if (flags and THREAD_BACKGROUND != 0) ThreadPins.used = true
         if (available) runCatching { markThread(flags) }
     }
 
@@ -111,4 +120,36 @@ object NativeDsp {
         if (!available) return null
         return synchronized(plans) { plans.getOrPut(n) { fftCreate(n) to Any() } }
     }
+}
+
+/**
+ * Keeping threads kept on the efficiency cores from passing that on. A new thread begins on the
+ * cores of the thread that started it, for good; coroutines and executors start their shared
+ * threads from whichever thread happens to hand them work.
+ */
+object ThreadPins {
+    /** Whether any thread was ever pinned here (until then [unpinned] doesn't even load the library). */
+    @Volatile internal var used = false
+
+    /** Runs [block], which may start a thread, off the efficiency cores if this thread is kept there. */
+    inline fun <T> unpinned(block: () -> T): T {
+        val lifted = lift()
+        try {
+            return block()
+        } finally {
+            if (lifted) NativeDsp.setThreadEfficiency(true)
+        }
+    }
+
+    /** Runs [block] on the efficiency cores and leaves them afterwards. */
+    inline fun <T> background(block: () -> T): T {
+        NativeDsp.markCurrentThread(NativeDsp.THREAD_BACKGROUND)
+        try {
+            return block()
+        } finally {
+            lift()
+        }
+    }
+
+    @PublishedApi internal fun lift(): Boolean = used && NativeDsp.available && runCatching { NativeDsp.liftPin() }.getOrDefault(false)
 }

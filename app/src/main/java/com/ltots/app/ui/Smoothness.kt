@@ -6,7 +6,7 @@ import android.os.HandlerThread
 import android.view.FrameMetrics
 import android.view.Window
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.ltots.app.data.Effects
@@ -98,7 +98,7 @@ object Smoothness {
 /** The effects level to use: the Smoothness setting of the look, or what Automatic measured. */
 @Composable
 fun rememberEffects(): Effects {
-    val auto by Smoothness.auto.collectAsState()
+    val auto by Smoothness.auto.collectAsStateWithLifecycle()
     return Smoothness.effective(LocalThemeConfig.current.effects, auto)
 }
 

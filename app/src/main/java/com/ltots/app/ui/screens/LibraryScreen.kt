@@ -74,7 +74,7 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.ltots.app.ui.glass.LocalBackdrop
 import com.ltots.app.ui.glass.LocalGlassOverContent
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -141,7 +141,7 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
         }
     }
 
-    val downloadsDone by com.ltots.app.download.DownloadManager.libraryVersion.collectAsState()
+    val downloadsDone by com.ltots.app.download.DownloadManager.libraryVersion.collectAsStateWithLifecycle()
     // Shown straight from memory when the tab opens again; only re-read when something changed.
     val allTracks by produceState(if (hasPerm) LocalLibrary.cached() ?: emptyList() else emptyList(), hasPerm, reload, downloadsDone) {
         value = if (hasPerm) LocalLibrary.load(context, version = reload * 100_003 + downloadsDone) else emptyList()
@@ -150,9 +150,9 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     // Songs or All: what isn't a song (recordings, voice notes, call recordings, ringtones, short
     // sounds…) is told apart by its folder, name and tags, and the rest by the AI listening to it.
     var showAll by rememberSaveable { mutableStateOf(false) }
-    val kindVerdicts by com.ltots.app.data.SongKinds.verdicts.collectAsState()
-    val sorting by com.ltots.app.data.SongKinds.progress.collectAsState()
-    val aiModels by com.ltots.app.identify.AiModels.status.collectAsState()
+    val kindVerdicts by com.ltots.app.data.SongKinds.verdicts.collectAsStateWithLifecycle()
+    val sorting by com.ltots.app.data.SongKinds.progress.collectAsStateWithLifecycle()
+    val aiModels by com.ltots.app.identify.AiModels.status.collectAsStateWithLifecycle()
     val kindsAi = com.ltots.app.identify.AiModels.Model.MOODS in aiModels.installed
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.ltots.app.data.SongKinds.load() } }
     LaunchedEffect(allTracks, kindsAi) { if (allTracks.isNotEmpty()) com.ltots.app.data.SongKinds.classify(context, allTracks) }
@@ -169,20 +169,20 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
 
     // The order of the Songs list (and so what plays next): a button's pick on this page, kept
     // until the app restarts, or else the one in App settings. Neither changes the other.
-    val settings by AudioEngine.settings.collectAsState()
-    val quickSort by SongSorter.quick.collectAsState()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
+    val quickSort by SongSorter.quick.collectAsStateWithLifecycle()
     val sortBy = quickSort ?: settings.songSort
-    val colors by SongSorter.colors.collectAsState()
+    val colors by SongSorter.colors.collectAsStateWithLifecycle()
     if (sortBy == SongSort.COLOR) LaunchedEffect(tracks) { SongSorter.findColors(context, tracks) }
 
     // Each song's real genre and popularity, looked up once per song in music databases.
-    val genres by com.ltots.app.data.GenreFinder.genres.collectAsState()
-    val popularity by com.ltots.app.data.GenreFinder.popularity.collectAsState()
-    val lookingUp by com.ltots.app.data.GenreFinder.busy.collectAsState()
+    val genres by com.ltots.app.data.GenreFinder.genres.collectAsStateWithLifecycle()
+    val popularity by com.ltots.app.data.GenreFinder.popularity.collectAsStateWithLifecycle()
+    val lookingUp by com.ltots.app.data.GenreFinder.busy.collectAsStateWithLifecycle()
     LaunchedEffect(tracks) { if (tracks.isNotEmpty()) com.ltots.app.data.GenreFinder.find(tracks) }
-    val plays by com.ltots.app.data.PlayStats.plays.collectAsState()
+    val plays by com.ltots.app.data.PlayStats.plays.collectAsStateWithLifecycle()
     // What the mood model heard in each song, for themes and AI albums.
-    val moods by com.ltots.app.moods.MoodIndex.embeddings.collectAsState()
+    val moods by com.ltots.app.moods.MoodIndex.embeddings.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.ltots.app.moods.MoodIndex.load() } }
     var showFilter by remember { mutableStateOf(false) }
 

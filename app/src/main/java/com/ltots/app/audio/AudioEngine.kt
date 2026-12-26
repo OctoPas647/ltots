@@ -156,12 +156,14 @@ object AudioEngine : SoundSource {
         runCatching { PreRender.init(appContext) }
         EfficiencyCores.init(appContext)
         eqProcessor.drivesCores = true
+        timePitch.drivesCores = true
         // The power governor, straight from the screen-off broadcast (before any coroutine runs):
         // non-essential DSP stops, the buffers grow, the audio thread moves to the efficiency cores.
         ScreenState.init(appContext)
         ScreenState.addListener(powerListener)
         // Screen on/off: the screen-off sound modes, pre-rendering (these can wait a moment).
         scope.launch { ScreenState.screenOn.collect { on -> runCatching { onScreen(on) } } }
+        scope.launch { ScreenState.charging.collect { runCatching { onCharging() } } }
     }
 
     private fun changed() { versionCounter.incrementAndGet() }
@@ -173,6 +175,7 @@ object AudioEngine : SoundSource {
     private fun edited() {
         changed()
         refreshRendered(includeCurrent = true)
+        recheckOffload()
     }
 
     /**
@@ -284,9 +287,13 @@ object AudioEngine : SoundSource {
             // Let the playback loop sleep until the audio output actually needs more data,
             // instead of waking every 10 ms.
             .experimentalSetDynamicSchedulingEnabled(true)
+            // Direct playback is decided for each song on its own.
+            .setTrackSelector(PerSongOffload(context, ::mayOffload).also { songOffload = it })
             .build()
         p.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                EfficiencyCores.onNewSong()
+                playingItem = mediaItem
                 // Between songs is when the screen-off sound modes switch (no gap mid-song).
                 latchLean()
                 onSongChanged(mediaItem)
@@ -307,6 +314,7 @@ object AudioEngine : SoundSource {
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
+                coresFollow()
                 com.ltots.app.CrashReport.note("playing", isPlaying.toString())
                 com.ltots.app.CrashReport.step(if (isPlaying) "playing" else "paused")
                 // Nothing is heard while paused, so modes can switch right away.
@@ -318,13 +326,15 @@ object AudioEngine : SoundSource {
             }
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 if (p.shuffleModeEnabled) shuffleFromCurrent(p)
+                playingItem = p.currentMediaItem
                 updateDirect(); snapshotUpcoming(); prepareBeats(); keepRenderedFiles(); maybePreRender()
             }
-            override fun onRepeatModeChanged(repeatMode: Int) = snapshotUpcoming()
+            override fun onRepeatModeChanged(repeatMode: Int) { snapshotUpcoming(); maybePreRender() }
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                 shuffledQueue = 0
                 if (shuffleModeEnabled) shuffleFromCurrent(p)
                 snapshotUpcoming()
+                maybePreRender()
             }
             override fun onAudioSessionIdChanged(audioSessionId: Int) = syncPhoneEq()
         })
@@ -382,6 +392,7 @@ object AudioEngine : SoundSource {
             .setExperimentalAudioOffloadListener(object : ExoPlayer.AudioOffloadListener {
                 override fun onOffloadedPlayback(offloaded: Boolean) {
                     _direct.value = offloaded
+                    coresFollow()
                     PowerStats.onDirect(offloaded)
                 }
             })
@@ -395,9 +406,15 @@ object AudioEngine : SoundSource {
         phoneEqHandles = false
         _player.value?.release()
         _player.value = null
+        songOffload = null
+        playingItem = null
         _isPlaying.value = false
         _direct.value = false
+        coresFollow()
     }
+
+    /** The audio thread's power hints are for while LToTS works on sound that's playing, and only then. */
+    private fun coresFollow() = EfficiencyCores.setWorking(_isPlaying.value && !_direct.value)
 
     /** The song's own file (for a pre-rendered queue entry too). */
     private fun uriOf(item: MediaItem?): android.net.Uri? =
@@ -505,6 +522,7 @@ object AudioEngine : SoundSource {
             updateDirect()
             applySpeedToPlayer()
         } else updateDirect()
+        recheckOffload()
     }
 
     // ---- EQ editing ------------------------------------------------------------------------
@@ -681,6 +699,8 @@ object AudioEngine : SoundSource {
         if (old.batteryEq != new.batteryEq) syncPhoneEq()
         // The notification's moon says the length it will start.
         if (old.sleepMinutes != new.sleepMinutes) com.ltots.app.playback.SleepTimer.onChanged?.invoke()
+        // Heard at once, like any setting changed by hand.
+        if (old.crossfade != new.crossfade || old.directPlayback != new.directPlayback) fadesNow = fadesFit()
         if (old.crossfade != new.crossfade || old.crossfadeSeconds != new.crossfadeSeconds) Crossfade.settingsChanged()
         edited()
         updateDirect()
@@ -808,6 +828,7 @@ object AudioEngine : SoundSource {
             // The phone's EQ is set up first, then LToTS's own steps aside (or back in).
             changed()
             updateDirect()
+            recheckOffload()
         }
     }
 
@@ -848,14 +869,15 @@ object AudioEngine : SoundSource {
     val bassBoostBlocked: Boolean get() = initialized && (remoteBassBlocked ?: bassBlocksChip)
 
     /** Whether [eq] needs LToTS's processor (not when it's flat, when the phone's EQ plays it, or with the screen-off EQ Off). */
-    private fun eqNeedsProcessor(eq: EqState): Boolean = !phoneEqHandles && leanEq != ScreenOffEq.OFF && !EqMath.isNeutral(eq)
+    private fun eqNeedsProcessor(eq: EqState, mode: ScreenOffEq = leanEq, onPhone: Boolean = phoneEqHandles): Boolean =
+        !onPhone && mode != ScreenOffEq.OFF && !EqMath.isNeutral(eq)
 
     /**
      * Whether a pitch / speed needs LToTS's processor: not with screen-off pitch & speed Off,
      * and not a speed change at original pitch on a phone whose audio chip changes speed itself.
      */
-    private fun pitchSpeedNeedsProcessor(cents: Int, speed: Float): Boolean {
-        if (leanPitch == ScreenOffPitch.OFF) return false
+    private fun pitchSpeedNeedsProcessor(cents: Int, speed: Float, mode: ScreenOffPitch = leanPitch): Boolean {
+        if (mode == ScreenOffPitch.OFF) return false
         if (cents != 0) return true
         if (abs(speed - 1f) <= 1e-4f) return false
         return !chipSpeed
@@ -903,10 +925,53 @@ object AudioEngine : SoundSource {
         return if (screenOffNow()) s.screenOffEq to s.screenOffPitch else ScreenOffEq.SAME to ScreenOffPitch.SAME
     }
 
-    /** Takes on the modes for now. Called between songs, while paused, and when LToTS opens. */
-    private fun latchLean() {
+    /** On battery with little left (see [PreRender.batteryAllows]); looked up between songs and on screen or charger changes. */
+    @Volatile private var lowBattery = false
+
+    private fun checkBattery() { lowBattery = !PreRender.batteryAllows(appContext) }
+
+    /**
+     * The modes [item] should be played with now: the ones picked for the screen being off or on.
+     * With the battery nearly empty a song isn't pre-rendered any more, and working on it live
+     * for its whole length would cost more still. So one that would have been takes the lean way
+     * instead: the phone's 5-band EQ, and the lighter pitch engine. (A song that has been
+     * rendered already keeps its exact sound; that costs nothing.)
+     */
+    private fun modesFor(item: MediaItem?): Pair<ScreenOffEq, ScreenOffPitch> {
+        val picked = targetModes()
+        val (e, p) = picked
+        val s = settings.value
+        if (!lowBattery || !screenOffNow() || !s.preRender || !s.directPlayback || s.bitPerfectUsb) return picked
+        if (item == null || PreRender.isRendered(item) || renderJobFor(item, e, p) == null) return picked
+        return (if (e == ScreenOffEq.SAME) ScreenOffEq.FIVE_BAND else e) to (if (p == ScreenOffPitch.SAME) ScreenOffPitch.LIGHTER else p)
+    }
+
+    /**
+     * Whether one song fading into the next (when switched on) is possible right now. Two songs
+     * can't overlap on the audio chip, so fading keeps LToTS processing the sound: with the
+     * screen off, saving battery comes first. Switches between songs or while paused, like the
+     * modes above; opening LToTS during a song the chip plays leaves that song alone.
+     */
+    @Volatile internal var fadesNow = true
+        private set
+
+    /** What [fadesNow] should be from the next song on. Without power-saving playback there's nothing to give way to. */
+    private fun fadesFit() = !screenOffNow() || !settings.value.directPlayback
+
+    /**
+     * Takes on the modes for now. Called between songs, while paused, and when LToTS opens
+     * ([opening]: the song may be in the middle).
+     */
+    private fun latchLean(opening: Boolean = false) {
         if (!initialized) return
-        val (e, p) = targetModes()
+        checkBattery()
+        val fades = fadesFit()
+        if (fades != fadesNow && !(opening && _isPlaying.value && _direct.value)) {
+            fadesNow = fades
+            Crossfade.possibleChanged()
+            if (settings.value.crossfade) updateDirect()
+        }
+        val (e, p) = modesFor(_player.value?.currentMediaItem)
         if (e == leanEq && p == leanPitch) return
         leanEq = e
         leanPitch = p
@@ -926,6 +991,12 @@ object AudioEngine : SoundSource {
         // Entries that no longer fit the modes go back; the next song gets what fits now.
         refreshRendered(includeCurrent = false)
         maybePreRender()
+    }
+
+    /** The charger was plugged in or out: with little battery left, that decides about pre-rendering. */
+    internal fun onCharging() {
+        checkBattery()
+        if (lowBattery) PreRender.cancel() else maybePreRender()
     }
 
     // ---- power governor ------------------------------------------------------------------------
@@ -981,7 +1052,7 @@ object AudioEngine : SoundSource {
         applyPowerState()
         if (front) {
             PreRender.cancel()
-            latchLean()
+            latchLean(opening = true)
             refreshRendered(includeCurrent = true)
         } else {
             val p = _player.value
@@ -1025,17 +1096,24 @@ object AudioEngine : SoundSource {
             s.efficientPitch || pitchMode == ScreenOffPitch.LIGHTER || pitchMode == ScreenOffPitch.LIGHTEST)
     }
 
-    /** Screen off: the next song gets its pre-rendered file, ready before it starts. */
+    /**
+     * LToTS out of sight: the next song gets its pre-rendered file, ready before it starts, so
+     * the change is heard from its first sample and nothing ever switches in the middle of one.
+     * With the battery nearly empty only a file that's there already is used ([modesFor] has the
+     * alternative).
+     */
     private fun maybePreRender() {
         if (!initialized) return
         val p = _player.value ?: return
         val s = settings.value
-        if (!s.preRender || !s.directPlayback || s.bitPerfectUsb || s.crossfade || !preRenderNow()) return
+        if (!s.preRender || !s.directPlayback || s.bitPerfectUsb || (s.crossfade && fadesFit()) || !preRenderNow()) return
         val idx = p.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET } ?: return
         val item = p.getMediaItemAt(idx)
         if (PreRender.isRendered(item)) return
         val (e, pm) = targetModes()
         val job = renderJobFor(item, e, pm) ?: return
+        checkBattery()
+        if (lowBattery && PreRender.cached(job) == null) return
         PreRender.request(appContext, job, attributes.platformAudioAttributes) { file ->
             val q = _player.value ?: return@request
             // Still the next song, still screen off, and still the same sound?
@@ -1097,35 +1175,65 @@ object AudioEngine : SoundSource {
 
     private var directJob: Job? = null
 
-    /** Whether [item] plays exactly as recorded: no EQ change, original pitch and speed (or pre-rendered). */
-    private fun untouched(item: MediaItem?): Boolean {
+    private var songOffload: PerSongOffload? = null
+    /** The queue entry that's playing, for the player's own thread. */
+    @Volatile private var playingItem: MediaItem? = null
+
+    /**
+     * Whether [item] plays exactly as recorded with these modes ([onPhone]: the phone's EQ plays
+     * the EQ): no EQ change, original pitch and speed (or pre-rendered).
+     */
+    private fun untouched(item: MediaItem?, eqMode: ScreenOffEq, pitchMode: ScreenOffPitch, onPhone: Boolean): Boolean {
         if (PreRender.isRendered(item)) return true
         val mediaId = item?.mediaId?.takeIf { it.isNotBlank() }
         val s = settings.value
         val prof = mediaId?.let { Store.loadProfile(it) }
         val eq = prof?.eq ?: defaultEq.value
-        if (eqNeedsProcessor(eq)) return false
+        if (eqNeedsProcessor(eq, eqMode, onPhone)) return false
         val (cents, speed) = if (s.perSongPitchSpeed && mediaId != null) {
             (prof?.pitchCents ?: 0) to (prof?.speed ?: 1f)
         } else s.globalPitchCents to s.globalSpeed
-        return !pitchSpeedNeedsProcessor(cents, speed)
+        return !pitchSpeedNeedsProcessor(cents, speed, pitchMode)
     }
 
+    /**
+     * Whether [item] may be played by the audio chip, for [PerSongOffload]. Songs are set up
+     * ahead of time, so for one that isn't playing yet it has to hold both now and with the modes
+     * it's going to start with. For the playing one, [updateDirect] decides. Any thread: usually
+     * the player's, by when the song's profile has long been read ahead ([preloadAround]).
+     */
+    internal fun mayOffload(item: MediaItem): Boolean {
+        if (!initialized) return true
+        val now = playingItem
+        if (now != null && now.mediaId == item.mediaId && now.localConfiguration?.uri == item.localConfiguration?.uri) return true
+        val s = settings.value
+        if (s.crossfade && fadesFit()) return false
+        val (e, p) = modesFor(item)
+        val onPhone = phoneEqHandles && (s.batteryEq || e == ScreenOffEq.FIVE_BAND)
+        return untouched(item, leanEq, leanPitch, phoneEqHandles) && untouched(item, e, p, onPhone)
+    }
+
+    /** The playing song and the next one are set up again if they should be played another way now. */
+    private fun recheckOffload() {
+        val p = _player.value ?: return
+        val next = p.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { p.getMediaItemAt(it) }
+        songOffload?.recheck(listOfNotNull(p.currentMediaItem, next))
+    }
+
+    /**
+     * Whether the playing song should be on the audio chip. The next one has no say in it: when
+     * that needs processing it's set up for it by itself, and takes over when this one is over
+     * ([PerSongOffload]).
+     */
     private fun wantsDirect(p: ExoPlayer): Boolean {
         // In a room the music goes to the other phones, through LToTS.
         if (com.ltots.app.rooms.RoomStream.active) return false
         val s = settings.value
-        if (!s.directPlayback || s.bitPerfectUsb || s.crossfade) return false
+        if (!s.directPlayback || s.bitPerfectUsb || (s.crossfade && fadesNow)) return false
         if (!PreRender.isRendered(p.currentMediaItem)) {
-            // What the UI shows right now (covers a slider that is still being dragged)...
+            // What the UI shows right now (covers a slider that is still being dragged).
             if (pitchSpeedNeedsProcessor(_pitchCents.value, _speed.value)) return false
             if (eqNeedsProcessor(_songProfile.value?.eq ?: defaultEq.value)) return false
-        }
-        // ...and the next song too: with direct playback it's queued on the audio chip ahead
-        // of time, so if it needs processing we switch over before it starts.
-        val next = p.nextMediaItemIndex
-        if (next != C.INDEX_UNSET) {
-            if (!untouched(p.getMediaItemAt(next))) return false
         }
         return true
     }

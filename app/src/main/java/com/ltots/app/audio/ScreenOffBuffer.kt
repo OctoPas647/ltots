@@ -39,15 +39,31 @@ object ScreenOffBuffer {
     /** What it holds with the screen off (or LToTS in the background). */
     const val LONG_MS = 8000
 
-    private var track = WeakReference<AudioTrack>(null)
-    private var sampleRate = 48000
+    /** One player's audio output. */
+    private class Slot {
+        @Volatile var track = WeakReference<AudioTrack>(null)
+        @Volatile var sampleRate = 48000
+
+        fun apply() {
+            val t = track.get() ?: return
+            runCatching {
+                val frames = (sampleRate.toLong() * (if (long) LONG_MS else SHORT_MS) / 1000).toInt()
+                t.setBufferSizeInFrames(frames.coerceAtMost(t.bufferCapacityInFrames))
+            }
+        }
+    }
+
+    /** The player's, and the second one's that plays a song out under the next (Crossfade). */
+    private val main = Slot()
+    private val fading = Slot()
     @Volatile private var long = false
 
     /** Whether the long buffers are in use now. */
     val isLong: Boolean get() = long
 
-    /** Media3's audio output, with room for the long buffer. */
-    fun provider(context: Context): AudioOutputProvider {
+    /** Media3's audio output, with room for the long buffer. [crossfade]: for the second player. */
+    fun provider(context: Context, crossfade: Boolean = false): AudioOutputProvider {
+        val slot = if (crossfade) fading else main
         val sizes = DefaultAudioTrackBufferSizeProvider.Builder()
             .setTargetPcmBufferDurationUs(LONG_MS * 1000)
             .build()
@@ -58,10 +74,10 @@ object ScreenOffBuffer {
             override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
                 val out = super.getAudioOutput(config)
                 if (out is AudioTrackAudioOutput && !out.isOffloadedPlayback) {
-                    track = WeakReference(out.audioTrack)
-                    sampleRate = out.sampleRate.takeIf { it > 0 } ?: 48000
-                    apply()
-                } else track = WeakReference(null)
+                    slot.sampleRate = out.sampleRate.takeIf { it > 0 } ?: 48000
+                    slot.track = WeakReference(out.audioTrack)
+                    slot.apply()
+                } else slot.track = WeakReference(null)
                 return out
             }
         }
@@ -71,20 +87,19 @@ object ScreenOffBuffer {
     fun setLong(on: Boolean) {
         long = on
         NativeDsp.preferBlockFrames(if (on) NativeDsp.LONG_BLOCK_FRAMES else NativeDsp.SHORT_BLOCK_FRAMES)
-        apply()
+        main.apply()
+        fading.apply()
     }
 
     /** About how much audio the phone's buffer holds now, in ms (0 during direct playback). */
     fun queuedMs(): Long {
-        val t = track.get() ?: return 0
-        return runCatching { t.bufferSizeInFrames * 1000L / sampleRate }.getOrDefault(0)
+        val t = main.track.get() ?: return 0
+        return runCatching { t.bufferSizeInFrames * 1000L / main.sampleRate }.getOrDefault(0)
     }
 
-    private fun apply() {
-        val t = track.get() ?: return
-        runCatching {
-            val frames = (sampleRate.toLong() * (if (long) LONG_MS else SHORT_MS) / 1000).toInt()
-            t.setBufferSizeInFrames(frames.coerceAtMost(t.bufferCapacityInFrames))
-        }
+    /** How often the player's audio output has run dry since it was made (Android's own count). */
+    fun underruns(): Int {
+        val t = main.track.get() ?: return 0
+        return runCatching { t.underrunCount }.getOrDefault(0)
     }
 }

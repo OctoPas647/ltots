@@ -25,7 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -79,7 +79,7 @@ fun LyricsCard(player: PlayerUi) {
     val context = LocalContext.current
     val pal = LocalPalette.current
     val key = player.mediaId
-    val current by Lyrics.current.collectAsState()
+    val current by Lyrics.current.collectAsStateWithLifecycle()
     val hasLength = player.durationMs > 0
     fun query() = key?.let { SongQuery(it, player.title, player.artist.ifBlank { null }, player.album.ifBlank { null }, player.durationMs) }
     // Only once the song's length is known: it's how a match is checked.
@@ -135,7 +135,7 @@ fun LyricsCard(player: PlayerUi) {
                     val estimated = remember(doc, player.durationMs) { if (doc.synced == null) Lrc.estimate(doc.plain, player.durationMs) else null }
                     val lines = doc.synced ?: estimated
                     // Once per song, with the speech model there: corrects late, early or drifting lines.
-                    val aiOn by AudioEngine.settings.collectAsState()
+                    val aiOn by AudioEngine.settings.collectAsStateWithLifecycle()
                     LaunchedEffect(key, doc, aiOn.aiLyrics) {
                         if (key != null && aiOn.aiLyrics && doc.synced != null) com.ltots.app.identify.LyricsMatch.tune(context, key, player.trackId, doc, player.durationMs)
                     }
@@ -188,9 +188,9 @@ fun LyricsCard(player: PlayerUi) {
 private fun AiTiming(key: String, trackId: Long, doc: com.ltots.app.lyrics.LyricsDoc, durationMs: Long) {
     val context = LocalContext.current
     val pal = LocalPalette.current
-    val status by AiSync.status.collectAsState()
-    val ready by AiSync.modelReady.collectAsState()
-    val settings by AudioEngine.settings.collectAsState()
+    val status by AiSync.status.collectAsStateWithLifecycle()
+    val ready by AiSync.modelReady.collectAsStateWithLifecycle()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     var asking by remember(key) { mutableStateOf(false) }
     LaunchedEffect(key, ready, settings.aiLyrics) {
         if (ready && settings.aiLyrics) AiSync.request(context, key, trackId, doc, durationMs)

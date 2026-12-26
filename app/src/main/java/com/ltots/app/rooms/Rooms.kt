@@ -650,7 +650,7 @@ object Rooms {
             RoomWire.CAL_RESULT -> if (role == Role.MAIN) onCalResult(f.json())
             RoomWire.ADJUST -> adjust(f.json())
             RoomWire.OUTPUTS -> f.json().optJSONArray("keys")?.let { k -> setOutputs((0 until k.length()).map { k.getString(it) }) }
-            RoomWire.MUSIC_CHECK -> f.json().let { o -> Thread({ musicListen(o) }, "LToTS-room-music").apply { isDaemon = true; start() } }
+            RoomWire.MUSIC_CHECK -> f.json().let { o -> Thread({ RoomMediaServer.helperThread(); musicListen(o) }, "LToTS-room-music").apply { isDaemon = true; start() } }
             RoomWire.MUSIC_RESULT -> if (role == Role.MAIN) onMusicResult(f.json())
             RoomWire.MAIN_REQUEST -> if (role == Role.MAIN) handOver(link.id)
             RoomWire.MAIN_HANDOFF -> takeOver(link, f.json())
@@ -1508,7 +1508,7 @@ object Rooms {
         musicCheckAtMs = nowMs
         val from = GroupClock.now() + 300_000_000L
         val o = JSONObject().put("id", ++musicCheckId).put("from", from).put("to", from + 2_600_000_000L)
-        if (listener == me.id) Thread({ musicListen(o) }, "LToTS-room-music").apply { isDaemon = true; start() }
+        if (listener == me.id) Thread({ RoomMediaServer.helperThread(); musicListen(o) }, "LToTS-room-music").apply { isDaemon = true; start() }
         else links[listener]?.sendJson(RoomWire.MUSIC_CHECK, o)
     }
 

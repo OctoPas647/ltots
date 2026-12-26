@@ -18,7 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,13 +47,13 @@ import java.util.Locale
 fun SoundScreen(onBack: () -> Unit, onOpenRooms: () -> Unit = {}) {
     val pal = LocalPalette.current
     val context = LocalContext.current
-    val device by AudioEngine.output.device.collectAsState()
-    val bitPerfect by AudioEngine.output.bitPerfectStatus.collectAsState()
-    val info by AudioEngine.streamInfo.collectAsState()
-    val settings by AudioEngine.settings.collectAsState()
-    val direct by AudioEngine.direct.collectAsState()
-    val batteryEq by AudioEngine.batteryEqActive.collectAsState()
-    val phoneEq by AudioEngine.phoneEq.status.collectAsState()
+    val device by AudioEngine.output.device.collectAsStateWithLifecycle()
+    val bitPerfect by AudioEngine.output.bitPerfectStatus.collectAsStateWithLifecycle()
+    val info by AudioEngine.streamInfo.collectAsStateWithLifecycle()
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
+    val direct by AudioEngine.direct.collectAsStateWithLifecycle()
+    val batteryEq by AudioEngine.batteryEqActive.collectAsStateWithLifecycle()
+    val phoneEq by AudioEngine.phoneEq.status.collectAsStateWithLifecycle()
     val bands = (phoneEq as? com.ltots.app.audio.PhoneEq.Status.Ready)?.layout?.bandCount ?: 0
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topInset()).padding(horizontal = 14.dp)) {
@@ -102,7 +102,7 @@ fun SoundScreen(onBack: () -> Unit, onOpenRooms: () -> Unit = {}) {
         GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.06f) {
             Column(Modifier.padding(16.dp)) {
                 SectionTitle("Rooms")
-                val room by com.ltots.app.rooms.Rooms.ui.collectAsState()
+                val room by com.ltots.app.rooms.Rooms.ui.collectAsStateWithLifecycle()
                 Text(
                     when (room.role) {
                         com.ltots.app.rooms.Rooms.Role.OFF -> "Play through your other phones too: earbuds that follow you from room to room, or several speakers in sync."
@@ -163,7 +163,7 @@ fun SoundScreen(onBack: () -> Unit, onOpenRooms: () -> Unit = {}) {
 private fun LibraryPrepCard() {
     val pal = LocalPalette.current
     val context = LocalContext.current
-    val running by remember { com.ltots.app.prep.LibraryPrep.running(context) }.collectAsState(false)
+    val running by remember { com.ltots.app.prep.LibraryPrep.running(context) }.collectAsStateWithLifecycle(false)
     var status by remember { androidx.compose.runtime.mutableStateOf<Triple<Int, Int, Int>?>(null) }
     // Counted when the screen opens and every few seconds while a pass is running.
     com.ltots.app.ui.WhileOnScreen(running) {
@@ -227,10 +227,10 @@ internal fun BatteryEqRow(
     modifier: Modifier = Modifier,
 ) {
     val pal = LocalPalette.current
-    val eq by AudioEngine.effectiveEq.collectAsState()
-    val playing by AudioEngine.isPlaying.collectAsState()
-    val cents by AudioEngine.pitchCents.collectAsState()
-    val speed by AudioEngine.speed.collectAsState()
+    val eq by AudioEngine.effectiveEq.collectAsStateWithLifecycle()
+    val playing by AudioEngine.isPlaying.collectAsStateWithLifecycle()
+    val cents by AudioEngine.pitchCents.collectAsStateWithLifecycle()
+    val speed by AudioEngine.speed.collectAsStateWithLifecycle()
     val bands = (status as? com.ltots.app.audio.PhoneEq.Status.Ready)?.layout?.bandCount ?: 5
     SwitchRow(
         "Battery EQ (experimental)", settings.batteryEq,

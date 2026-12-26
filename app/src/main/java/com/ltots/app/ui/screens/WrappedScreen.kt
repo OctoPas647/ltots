@@ -42,7 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,7 +102,7 @@ private fun hourName(h: Int) = when (h) { 0 -> "midnight"; 12 -> "noon"; in 1..1
 @Composable
 fun ListeningCard(onOpenStats: () -> Unit, onOpenWrapped: (Int) -> Unit) {
     val pal = LocalPalette.current
-    val version by ListenStats.version.collectAsState()
+    val version by ListenStats.version.collectAsStateWithLifecycle()
     val cal = Calendar.getInstance()
     // In January, last year's Wrapped is the one to show.
     val year = if (cal.get(Calendar.MONTH) == Calendar.JANUARY && ListenStats.years().contains(thisYear() - 1)) thisYear() - 1 else thisYear()
@@ -135,7 +135,7 @@ fun ListeningCard(onOpenStats: () -> Unit, onOpenWrapped: (Int) -> Unit) {
 fun StatsDialog(onDismiss: () -> Unit, onOpenWrapped: (Int) -> Unit) {
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val pal = LocalPalette.current
-        val version by ListenStats.version.collectAsState()
+        val version by ListenStats.version.collectAsStateWithLifecycle()
         val years = remember(version) { ListenStats.years() }
         var year by remember { mutableStateOf<Int?>(thisYear()) }
         val s = remember(version, year) { ListenStats.summary(year) }
@@ -303,7 +303,7 @@ fun WrappedDialog(year: Int, onDismiss: () -> Unit) {
         val pal = LocalPalette.current
         val s = remember(year) { ListenStats.summary(year) }
         val library = remember { LocalLibrary.cachedSongs().orEmpty() }
-        val app by com.ltots.app.audio.AudioEngine.settings.collectAsState()
+        val app by com.ltots.app.audio.AudioEngine.settings.collectAsStateWithLifecycle()
         // Songs on the phone that have never been played at all (for the graveyard).
         val unplayed = remember(library) {
             val ever = ListenStats.summary(null).songs.mapTo(HashSet()) { it.key }
@@ -460,7 +460,7 @@ private fun Art(trackId: Long?, size: Dp) {
 @Composable
 private fun WrappedStyle() {
     val pal = LocalPalette.current
-    val app by com.ltots.app.audio.AudioEngine.settings.collectAsState()
+    val app by com.ltots.app.audio.AudioEngine.settings.collectAsStateWithLifecycle()
     SectionTitle("Wrapped style", Modifier.padding(top = 22.dp))
     Text("Tone", color = Color.White, style = MaterialTheme.typography.bodyMedium)
     com.ltots.app.ui.components.SegmentedToggle(

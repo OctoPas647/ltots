@@ -37,6 +37,14 @@ object Store {
     @Volatile private lateinit var userDir: File
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO + com.ltots.app.CrashReport.guard("saving"))
 
+    /**
+     * Work for later on a shared thread. That may be a new one, started here, and a thread begins
+     * on its parent's cores; the shared ones must not be stuck on the efficiency cores because
+     * the audio or the statistics thread (which are kept there) happened to ask first.
+     */
+    private fun launchIo(block: suspend CoroutineScope.() -> Unit): Job =
+        com.ltots.app.audio.ThreadPins.unpinned { io.launch(block = block) }
+
     private class Pending(val file: File, val content: () -> String, val job: Job)
     private val pending = mutableMapOf<String, Pending>()
 
@@ -141,7 +149,7 @@ object Store {
         synchronized(pending) {
             pending[f.path]?.job?.cancel()
             lateinit var job: Job
-            job = io.launch {
+            job = launchIo {
                 delay(350)
                 writeNow(f, content())
                 synchronized(pending) { if (pending[f.path]?.job === job) pending.remove(f.path) }
@@ -153,7 +161,7 @@ object Store {
     private fun deleteFile(name: String) {
         val f = File(userDir, name)
         synchronized(pending) { pending.remove(f.path)?.job?.cancel() }
-        io.launch { f.delete() }
+        launchIo { f.delete() }
     }
 
     /** Writes [text] to [file] straight away (users' files, imports). */
@@ -293,11 +301,11 @@ object Store {
         val c = profiles ?: return
         val todo = keys.filter { !c.read.containsKey(it) && c.loading.add(it) }
         if (todo.isEmpty()) return
-        io.launch {
+        launchIo {
             var found = false
             try {
                 for (k in todo) {
-                    if (profiles !== c) return@launch // another user meanwhile
+                    if (profiles !== c) return@launchIo // another user meanwhile
                     if (loadProfile(k) != null) found = true
                 }
             } finally {

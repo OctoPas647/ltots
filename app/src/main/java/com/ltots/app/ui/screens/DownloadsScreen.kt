@@ -59,7 +59,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -149,7 +149,7 @@ fun DownloadsScreen(player: PlayerUi, onOpenPlayer: () -> Unit) {
     LaunchedEffect(Unit) { if (Engine.ensureReady() && !DownloadManager.hasWork()) Engine.autoUpdateIfDue() }
 
     val page = stack.lastOrNull()
-    val finderEntries by SongFinder.entries.collectAsState()
+    val finderEntries by SongFinder.entries.collectAsStateWithLifecycle()
     // Back with best matches showing returns to the recent songs.
     BackHandler(enabled = stack.isEmpty() && finderEntries.isNotEmpty()) { SongFinder.clear() }
 
@@ -208,7 +208,7 @@ fun DownloadsScreen(player: PlayerUi, onOpenPlayer: () -> Unit) {
     }
 
     // A video file shared to LToTS ("Find song with LToTS").
-    val sharedFile by Inbox.sharedFile.collectAsState()
+    val sharedFile by Inbox.sharedFile.collectAsStateWithLifecycle()
     LaunchedEffect(sharedFile) {
         val f = sharedFile ?: return@LaunchedEffect
         Inbox.sharedFile.value = null
@@ -217,7 +217,7 @@ fun DownloadsScreen(player: PlayerUi, onOpenPlayer: () -> Unit) {
     }
 
     // A link shared to LToTS from another app.
-    val shared by Inbox.sharedText.collectAsState()
+    val shared by Inbox.sharedText.collectAsStateWithLifecycle()
     LaunchedEffect(shared) {
         val s = shared ?: return@LaunchedEffect
         Inbox.sharedText.value = null
@@ -327,8 +327,8 @@ private fun Message(text: String, action: String?, onAction: () -> Unit) {
 @Composable
 private fun DownloadBadge(videoId: String) {
     val pal = LocalPalette.current
-    val done by DownloadManager.downloaded.collectAsState()
-    val tasks by DownloadManager.tasks.collectAsState()
+    val done by DownloadManager.downloaded.collectAsStateWithLifecycle()
+    val tasks by DownloadManager.tasks.collectAsStateWithLifecycle()
     val t = tasks.firstOrNull { it.meta.videoId == videoId && !it.state.finished }
     when {
         done.containsKey(videoId) -> Icon(Icons.Rounded.CheckCircle, "Downloaded", tint = pal.accent, modifier = Modifier.size(24.dp))
@@ -420,8 +420,8 @@ private fun keyOf(i: YtItem) = when (i) {
 private fun CollectionContent(c: Collection, onToast: (String) -> Unit, onArtist: (String) -> Unit) {
     val pal = LocalPalette.current
     val scope = rememberCoroutineScope()
-    val done by DownloadManager.downloaded.collectAsState()
-    val synced by DownloadManager.synced.collectAsState()
+    val done by DownloadManager.downloaded.collectAsStateWithLifecycle()
+    val synced by DownloadManager.synced.collectAsStateWithLifecycle()
     val selected = remember(c.id) { mutableStateListOf<String>().apply { addAll(c.tracks.map { it.videoId }) } }
     val missing = c.tracks.count { !done.containsKey(it.videoId) }
     val isSynced = synced.any { it.playlistId == c.id.removePrefix("VL") }
@@ -504,11 +504,11 @@ private fun ArtistContent(a: ArtistPage, onOpen: (YtItem) -> Unit) {
 @Composable
 private fun RecentsContent(player: PlayerUi, onOpenPlayer: () -> Unit, bottomPad: androidx.compose.ui.unit.Dp = 12.dp) {
     val pal = LocalPalette.current
-    val tasks by DownloadManager.tasks.collectAsState()
-    val paused by DownloadManager.paused.collectAsState()
+    val tasks by DownloadManager.tasks.collectAsStateWithLifecycle()
+    val paused by DownloadManager.paused.collectAsStateWithLifecycle()
     val active = tasks.filter { !it.state.finished }
     val history = tasks.filter { it.state.finished }
-    val deleted by DownloadManager.deleted.collectAsState()
+    val deleted by DownloadManager.deleted.collectAsStateWithLifecycle()
 
     if (active.isEmpty() && history.isEmpty() && deleted.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
@@ -582,7 +582,7 @@ private fun DeletedRow(d: com.ltots.app.download.DeletedSong) {
 internal fun DownloadSettingsSection() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val synced by DownloadManager.synced.collectAsState()
+    val synced by DownloadManager.synced.collectAsStateWithLifecycle()
     val onToast: (String) -> Unit = { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
     if (synced.isNotEmpty()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -705,8 +705,8 @@ private fun SyncedRow(p: SyncedPlaylist, onToast: (String) -> Unit) {
 private fun EngineCard(onToast: (String) -> Unit) {
     val pal = LocalPalette.current
     val scope = rememberCoroutineScope()
-    val engine by Engine.state.collectAsState()
-    val settings by DownloadManager.settings.collectAsState()
+    val engine by Engine.state.collectAsStateWithLifecycle()
+    val settings by DownloadManager.settings.collectAsStateWithLifecycle()
     var testing by remember { mutableStateOf(false) }
     var testReport by remember { mutableStateOf<String?>(null) }
     Column(Modifier.padding(16.dp)) {

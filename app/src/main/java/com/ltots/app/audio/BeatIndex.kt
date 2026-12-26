@@ -130,7 +130,8 @@ object BeatIndex {
         if (have != null && (have.byAi || !ai)) return have
         // Screen off (not charging): don't even decode; it's redone when the screen is back.
         if (NativeDsp.beatsSuspended) return have
-        withContext(thread) {
+        // (Off the efficiency cores again before handing over, see [ThreadPins].)
+        withContext(thread) { ThreadPins.background {
             val pcm = runCatching {
                 ClipLoader.decode(context, uri, maxSeconds = MAX_SECONDS, outRate = BeatTracker.RATE, normalized = false)
             }.getOrNull() ?: return@withContext have
@@ -146,7 +147,7 @@ object BeatIndex {
                 if (better != null) { publish(uri, better); map = better }
             }
             map
-        }
+        } }
     }
 
     private fun publish(uri: Uri, m: BeatMap) {

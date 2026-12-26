@@ -136,7 +136,8 @@ class EqProcessor(
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
-        if (drivesCores) EfficiencyCores.onAudioThread()
+        val timed = drivesCores && run { EfficiencyCores.onAudioThread(); EfficiencyCores.measuring }
+        val started = if (timed) System.nanoTime() else 0L
         if (plan == null) plan = buildPlan(source.eqFor(mediaId), null)
         maybeUpdate()
 
@@ -213,6 +214,7 @@ class EqProcessor(
         out.asFloatBuffer().put(o, 0, n)
         out.position(0).limit(n * 4)
         guardStability(p)
+        if (timed) EfficiencyCores.onBlockDone(System.nanoTime() - started, frames * 1_000_000_000L / sampleRate)
     }
 
     /**

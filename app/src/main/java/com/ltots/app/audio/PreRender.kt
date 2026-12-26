@@ -40,6 +40,8 @@ import kotlin.math.roundToInt
  * The file is the song with its exact EQ and pitch baked in, encoded at a high bitrate in the
  * format the audio chip says it can play directly (Opus at 256 kb/s, else AAC at 320 kb/s).
  * Songs with a changed speed stay live (their timing has to match the seek bar and lyrics).
+ * Below [LOW_BATTERY] percent (and not charging) nothing new is made: encoding a song costs
+ * more than the little that's left should pay for.
  * Files live in the app's cache (up to [CAP_BYTES], oldest first out) and are reused when the
  * same song comes round again with the same sound.
  */
@@ -58,6 +60,12 @@ object PreRender {
     private const val VERSION = 1
     /** Longest song worth rendering (a long mix plays live). */
     private const val MAX_SECONDS = 20 * 60
+    /** On battery, at or below this charge (in percent), nothing new is rendered. */
+    const val LOW_BATTERY = 15
+    /** How long to wait for a codec at a time (µs). It answers the moment it has something. */
+    private const val WAIT_US = 10_000L
+    /** Waits in a row without anything happening before a codec counts as stuck (at least 10 s). */
+    private const val MAX_IDLE = 1_000
 
     /** What to bake into a song. */
     data class Job(
@@ -92,6 +100,8 @@ object PreRender {
     private val scope = CoroutineScope(SupervisorJob() + thread + com.ltots.app.CrashReport.guard("pre-render"))
     private var running: Pair<String, Job>? = null
     private var runningJob: kotlinx.coroutines.Job? = null
+    /** What was last asked to be rendered, unless that was cancelled. (For tests.) */
+    internal val runningKey: String? get() = synchronized(this) { running?.first }
     /** Files the queue points at right now: never removed to make room. */
     private val inUse = HashSet<String>()
 
@@ -129,6 +139,19 @@ object PreRender {
         android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
             .any { it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, true) } }
     }.getOrDefault(false)
+
+    /**
+     * Whether there's battery to spare for rendering: more than [LOW_BATTERY] percent left, or
+     * the phone is charging. A phone that doesn't say how full it is counts as fine.
+     */
+    fun batteryAllows(context: Context): Boolean {
+        if (com.ltots.app.playback.ScreenState.charging.value) return true
+        val percent = runCatching {
+            context.getSystemService(android.os.BatteryManager::class.java)
+                .getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        }.getOrDefault(-1)
+        return percent !in 1..LOW_BATTERY
+    }
 
     /** The finished file for [job], if it's been made before. */
     fun cached(job: Job): File? {
@@ -226,9 +249,11 @@ object PreRender {
             val out = File(root, "${job.key}.${codec.ext}")
             val part = File(root, "${job.key}.${codec.ext}.part")
             part.delete()
-            val ok = Pipeline(ex, inFmt, sr, ch, codec, job, part).run()
-            if (!ok) { part.delete(); return null }
-            if (!part.renameTo(out)) { part.delete(); return null }
+            try {
+                if (!Pipeline(ex, inFmt, sr, ch, codec, job, part).run() || !part.renameTo(out)) return null
+            } finally {
+                part.delete() // cancelled or failed (once finished, it's not there under this name)
+            }
             rendered++
             renderMs += android.os.SystemClock.elapsedRealtime() - started
             return out
@@ -365,10 +390,10 @@ object PreRender {
             var decodeDone = false
             var processorsEnded = false
             var encodeDone = false
-            var guard = 0
+            var idle = 0
             while (!encodeDone) {
                 coroutineContext.ensureActive()
-                if (++guard > 50_000_000) return false
+                if (idle > MAX_IDLE) return false
                 var progressed = false
                 // 1. file → decoder
                 if (!inputDone) {
@@ -388,7 +413,8 @@ object PreRender {
                 }
                 // 2. decoder → processors → encoder
                 if (!decodeDone) {
-                    val o = dec.dequeueOutputBuffer(info, 1_000)
+                    // Asleep until the decoder has something, rather than asking again and again.
+                    val o = dec.dequeueOutputBuffer(info, WAIT_US)
                     when {
                         o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             val f = dec.outputFormat
@@ -417,7 +443,9 @@ object PreRender {
                     processorsEnded = true
                 }
                 // 3. encoder → file
-                val e = enc.dequeueOutputBuffer(info, if (progressed) 0 else 1_000)
+                // (Only worth waiting for once there's nothing left to give it.)
+                val e = enc.dequeueOutputBuffer(info, if (progressed || !decodeDone) 0 else WAIT_US)
+                if (progressed || e >= 0 || e == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) idle = 0 else idle++
                 when {
                     e == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         if (muxTrack < 0) { muxTrack = muxer!!.addTrack(enc.outputFormat); muxer!!.start() }
@@ -448,6 +476,13 @@ object PreRender {
             for (f in out) encode(f)
         }
 
+        /** The encoder has no room yet: takes what it has finished, and gives up if it's stuck. */
+        private suspend fun waitForRoom(info: MediaCodec.BufferInfo, tries: Int) {
+            coroutineContext.ensureActive()
+            if (tries > MAX_IDLE) throw java.io.IOException("The encoder stopped")
+            drainEncoder(info)
+        }
+
         private suspend fun finishProcessors() {
             val out = ArrayList<FloatArray>(2)
             chain!!.finish { out += it }
@@ -465,10 +500,12 @@ object PreRender {
             }
             var at = 0
             val info = MediaCodec.BufferInfo()
+            var tries = 0
             while (at < n) {
                 coroutineContext.ensureActive()
-                val i = enc.dequeueInputBuffer(2_000)
-                if (i < 0) { drainEncoder(info); continue }
+                val i = enc.dequeueInputBuffer(WAIT_US)
+                if (i < 0) { waitForRoom(info, ++tries); continue }
+                tries = 0
                 val buf = enc.getInputBuffer(i)!!
                 buf.clear()
                 val take = minOf(n - at, buf.capacity() / 2 / ch * ch)
@@ -481,15 +518,17 @@ object PreRender {
             }
         }
 
-        private fun queueEncoderEnd() {
+        private suspend fun queueEncoderEnd() {
             val info = MediaCodec.BufferInfo()
+            var tries = 0
             while (true) {
-                val i = enc.dequeueInputBuffer(2_000)
+                coroutineContext.ensureActive()
+                val i = enc.dequeueInputBuffer(WAIT_US)
                 if (i >= 0) {
                     enc.queueInputBuffer(i, 0, 0, framesOut * 1_000_000L / sr, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                     return
                 }
-                drainEncoder(info)
+                waitForRoom(info, ++tries)
             }
         }
 

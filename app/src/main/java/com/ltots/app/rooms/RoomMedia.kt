@@ -26,6 +26,17 @@ import java.util.concurrent.ConcurrentHashMap
  * everything else in the app.
  */
 object RoomMediaServer {
+    /**
+     * For Rooms' threads that nothing heard depends on (lending a song's file, checking the
+     * speakers' timing by ear): background priority, on the efficiency cores. Never for one that
+     * carries music or the room's clock, *or that may start one that does*: a new thread begins
+     * on the cores of the thread that started it.
+     */
+    internal fun helperThread() {
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+        com.ltots.app.audio.NativeDsp.markCurrentThread(com.ltots.app.audio.NativeDsp.THREAD_BACKGROUND)
+    }
+
     private val shared = ConcurrentHashMap<String, Uri>()
     private var server: ServerSocket? = null
     private lateinit var app: Context
@@ -38,9 +49,10 @@ object RoomMediaServer {
         val s = ServerSocket(0)
         server = s
         Thread({
+            helperThread()
             while (!s.isClosed) {
                 val c = try { s.accept() } catch (_: IOException) { break }
-                Thread({ serve(c) }, "LToTS-room-media").apply { isDaemon = true; start() }
+                Thread({ helperThread(); serve(c) }, "LToTS-room-media").apply { isDaemon = true; start() }
             }
         }, "LToTS-room-media-accept").apply { isDaemon = true; start() }
         return s.localPort

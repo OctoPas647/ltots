@@ -45,7 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -86,7 +86,7 @@ private val swatches = listOf(
 @Composable
 fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> Unit = {}) {
     // Edit the saved theme (LocalThemeConfig may be showing cover-based colours).
-    val cfg by ThemeState.config.collectAsState()
+    val cfg by ThemeState.config.collectAsStateWithLifecycle()
     val pal = LocalPalette.current
     fun set(t: (ThemeConfig) -> ThemeConfig) = ThemeState.update(t)
     var resetAsk by remember { mutableStateOf(false) }
@@ -469,7 +469,7 @@ private fun pct(v: Float) = "%.0f%%".format(Locale.ROOT, v * 100)
 @Composable
 internal fun SmoothnessSetting(mode: com.ltots.app.data.EffectsMode, onPick: (com.ltots.app.data.EffectsMode) -> Unit) {
     val pal = LocalPalette.current
-    val auto by com.ltots.app.ui.Smoothness.auto.collectAsState()
+    val auto by com.ltots.app.ui.Smoothness.auto.collectAsStateWithLifecycle()
     Spacer(Modifier.height(6.dp))
     Text("Smoothness", color = pal.textDim, style = MaterialTheme.typography.bodyMedium)
     Spacer(Modifier.height(6.dp))
@@ -624,8 +624,8 @@ private fun ColourChip(name: String, color: Color, selected: Boolean, enabled: B
  */
 @Composable
 private fun ResetLookDialog(onDismiss: () -> Unit) {
-    val active by ThemeState.activeProfile.collectAsState()
-    val profiles by ThemeState.profiles.collectAsState()
+    val active by ThemeState.activeProfile.collectAsStateWithLifecycle()
+    val profiles by ThemeState.profiles.collectAsStateWithLifecycle()
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Reset the look?") },
@@ -655,8 +655,8 @@ private fun ResetLookDialog(onDismiss: () -> Unit) {
 @Composable
 private fun LookProfiles(cfg: ThemeConfig) {
     val pal = LocalPalette.current
-    val active by ThemeState.activeProfile.collectAsState()
-    val profiles by ThemeState.profiles.collectAsState()
+    val active by ThemeState.activeProfile.collectAsStateWithLifecycle()
+    val profiles by ThemeState.profiles.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Int?>(null) }
     var deleting by remember { mutableStateOf<Int?>(null) }
@@ -719,7 +719,7 @@ internal fun LookDot(t: ThemeConfig) {
 private fun BeatAiSetting() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val pal = LocalPalette.current
-    val models by com.ltots.app.identify.AiModels.status.collectAsState()
+    val models by com.ltots.app.identify.AiModels.status.collectAsStateWithLifecycle()
     val parts = listOf(com.ltots.app.identify.AiModels.Model.BEAT_NET, com.ltots.app.identify.AiModels.Model.BEAT_MEL)
     val installed = parts.all { it in models.installed }
     val downloading = models.downloading in parts

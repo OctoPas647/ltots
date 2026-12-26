@@ -126,7 +126,9 @@ newer APK updates the app and keeps your settings.
   background stands still (so the glass isn't redrawn at all) and the visualizer runs at 60 fps
   at most (Same / 60 / 30 / 15); any touch wakes it at once. The background's own motion is
   capped at **30 fps** (Every frame / 60 / 30): it drifts slowly, so it looks the same. The
-  Playing tab no longer rebuilds itself four times a second for the seek bar, Home's listening
+  Playing tab no longer rebuilds itself for the seek bar (it's redrawn when it has moved half a
+  pixel, not with every frame), nothing on screen follows the app's state while it can't be seen,
+  the playing song's waveform stops being worked out the moment the screen goes dark, Home's listening
   numbers are worked out once per change instead of three times on the screen's thread, and the
   history is read in the background at start-up.
 - **Sturdier** – an error in background work (saving settings with the storage full, indexing,
@@ -420,7 +422,10 @@ newer APK updates the app and keeps your settings.
     speed are original, the phone's audio chip decodes and plays the file by itself (audio
     offload) and the main processor sleeps between big chunks of audio. Changing the EQ or pitch
     switches back to LToTS' own sound path instantly. It shows whether it's active (the chip
-    has to support the file's format).
+    has to support the file's format). Each song is decided on its own: one that plays as recorded
+    stays on the chip to its last note even when the next one needs LToTS's EQ, and the change
+    falls exactly between them. *Fade into the next song* needs LToTS for both songs, so with the
+    screen off power-saving comes first and songs don't fade.
   - **Battery EQ** (experimental, in Profile > App settings): the EQ is played by the phone's own built-in EQ,
     fitted to its few fixed bands, so on phones whose EQ can run on the audio chip the chip keeps
     playing by itself even with an EQ on. The EQ tab draws the simplified curve dashed; the switch says
@@ -434,7 +439,9 @@ newer APK updates the app and keeps your settings.
     processing is worked out ahead — its exact EQ and pitch, the same engine as live — in a few
     seconds, into a 256 kb/s Opus or 320 kb/s AAC file (whichever the phone's audio chip takes), and
     the chip plays that by itself. Up to 300 MB of cache; any EQ or pitch edit puts songs back on
-    their own files. Songs with a changed speed stay live.
+    their own files. Songs with a changed speed stay live. At 15% battery or less (not charging)
+    nothing new is rendered: with *Same* the song then plays with the phone's 5-band EQ and the
+    lighter pitch engine instead, for as long as the screen is off.
   - **Native DSP** (cpp/ltots/ltots_dsp.cpp): the EQ's filter cascade (left and right together
     in one NEON register), the live spectrum's FFT, the double-precision FFT used by the song
     finder, beats and moods, and a windowed-sinc resampler all run as native code instead of
@@ -456,8 +463,11 @@ newer APK updates the app and keeps your settings.
     processors switch to 8× bigger blocks (Rubber Band, the tape resampler); the live spectrum and
     beat analysis are suspended inside the native code itself (no FFT runs for them, a half-done
     beat map is dropped rather than saved, and beats keep going while charging for library prep);
-    and the audio thread moves to the phone's efficiency cores (plus Android 15's power-efficiency
-    hint), as do pre-render and indexing for good. The only wake lock is ExoPlayer's own, which is
+    and the audio thread moves to the phone's efficiency cores (at least two; plus Android 15's
+    power-efficiency hint, with the work's real duration reported about twice a second and no
+    session at all while paused or while the chip plays), as do pre-render, indexing and the
+    statistics for good. Should those cores be too slow for a song (the output runs dry twice), it
+    gets all of them back until the next one. The only wake lock is ExoPlayer's own, which is
     let go when paused and while the chip plays by itself, and a stream stuck buffering for a
     minute with the screen off stops holding the phone awake;
   - **Sleep timer**: the moon on the Playing tab, or in the notification / lock screen (starts the

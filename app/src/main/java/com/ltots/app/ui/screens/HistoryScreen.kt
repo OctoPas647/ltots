@@ -32,7 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -73,7 +73,7 @@ fun HistoryPage(player: PlayerUi, onPlayed: () -> Unit, onBack: (() -> Unit)?, o
     val context = LocalContext.current
     val pal = LocalPalette.current
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ListenHistory.ensureLoaded() } }
-    val items by ListenHistory.items.collectAsState()
+    val items by ListenHistory.items.collectAsStateWithLifecycle()
     // The files on the phone, to play history entries (a deleted file stays listed, greyed out).
     val library by produceState(LocalLibrary.cached() ?: emptyList()) {
         if (LocalLibrary.cached() == null && com.ltots.app.prep.LibraryPrep.hasAudioPermission(context)) value = LocalLibrary.load(context)
