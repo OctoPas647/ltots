@@ -1,10 +1,11 @@
 package com.ltots.app.audio
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import kotlin.math.abs
 import kotlin.math.pow
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.TimeSource
 
 /**
  * The smooth EQ curve: neighbouring knobs blend into one line that goes through every knob, with
@@ -29,9 +30,9 @@ class EqSmoothTest {
         val s = tenBand(0f, 0f, 0f, 6f, 6f, 0f, 0f, 0f, 0f, 0f)
         val k3 = s.bands[3].freqHz.toDouble(); val k4 = s.bands[4].freqHz.toDouble()
         // The old way peaked above both knobs and dipped between them.
-        assertTrue("old curve overshot the knob", summed(s, k3) > 6.8)
+        assertTrue(summed(s, k3) > 6.8, "old curve overshot the knob")
         for (f in logRange(k3, k4)) {
-            assertEquals("flat between the two knobs at $f Hz", 6.0, heard(s, f), 0.3)
+            assertEquals(6.0, heard(s, f), 0.3, "flat between the two knobs at $f Hz")
         }
         assertEquals(6.0, heard(s, k3), 0.2)
         assertEquals(6.0, heard(s, k4), 0.2)
@@ -46,7 +47,7 @@ class EqSmoothTest {
         )
         for (g in shapes) {
             val s = tenBand(*g)
-            for (b in s.bands) assertEquals("knob ${b.freqHz} Hz of ${g.toList()}", b.gainDb.toDouble(), heard(s, b.freqHz.toDouble()), 0.3)
+            for (b in s.bands) assertEquals(b.gainDb.toDouble(), heard(s, b.freqHz.toDouble()), 0.3, "knob ${b.freqHz} Hz of ${g.toList()}")
         }
     }
 
@@ -56,7 +57,7 @@ class EqSmoothTest {
             val a = s.bands[i]; val b = s.bands[i + 1]
             for (f in logRange(a.freqHz.toDouble(), b.freqHz.toDouble(), 12)) {
                 val v = heard(s, f)
-                assertTrue("between ${a.gainDb} and ${b.gainDb} dB at $f Hz: $v", v > a.gainDb - 0.35 && v < b.gainDb + 0.35)
+                assertTrue(v > a.gainDb - 0.35 && v < b.gainDb + 0.35, "between ${a.gainDb} and ${b.gainDb} dB at $f Hz: $v")
             }
         }
     }
@@ -96,11 +97,11 @@ class EqSmoothTest {
         val s = tenBand(5f, -3f, 2f, 6f, -6f, 1f, 4f, -2f, 3f, 0f)
         // Warm up (the JIT), then time fresh fits (every one a new EQ, so nothing comes from the cache).
         repeat(200) { i -> EqSmooth.filters(s.copy(bands = s.bands.map { it.copy(gainDb = it.gainDb - 5f + i * 0.01f) })) }
-        val t0 = System.nanoTime()
+        val start = TimeSource.Monotonic.markNow()
         repeat(100) { i -> EqSmooth.filters(s.copy(bands = s.bands.map { it.copy(gainDb = it.gainDb + i * 0.01f) })) }
-        val ms = (System.nanoTime() - t0) / 1e6 / 100
-        println("EQ smooth fit: %.2f ms each".format(ms))
-        assertTrue("fit took $ms ms", ms < 25)
+        val ms = start.elapsedNow().inWholeMicroseconds / 1000.0 / 100
+        println("EQ smooth fit: $ms ms each")
+        assertTrue(ms < 25, "fit took $ms ms")
         assertTrue(abs(heard(s, 1000.0)) < 30)
     }
 }

@@ -10,7 +10,7 @@ import kotlin.math.sin
  * Checks whether the room's speakers are lined up by listening to the music itself (no whistle).
  *
  * One phone records a few seconds of the room with its mic. Every phone has the music it played,
- * stamped with the group time it was due ([RoomRenderer.reference]). Cross-correlating the
+ * stamped with the group time it was due (Android's `RoomRenderer.reference`). Cross-correlating the
  * recording with that music (GCC-PHAT: only the phase counts, so every frequency weighs the
  * same and each speaker shows up as one sharp peak) gives one peak per speaker, at the delay
  * with which its sound reached the mic. Speakers that are in sync give peaks a few
@@ -36,7 +36,7 @@ object MusicSync {
      */
     fun peaks(ref: FloatArray, rec: FloatArray, maxLag: Int, minRelative: Double = 0.3, nearMs: Double = 80.0): List<Peak> {
         require(ref.size >= rec.size + 2 * maxLag) { "reference too short" }
-        val n = Integer.highestOneBit(ref.size + rec.size - 1).let { if (it < ref.size + rec.size) it * 2 else it }
+        val n = (ref.size + rec.size - 1).takeHighestOneBit().let { if (it < ref.size + rec.size) it * 2 else it }
         val xr = DoubleArray(n); val xi = DoubleArray(n)
         val yr = DoubleArray(n); val yi = DoubleArray(n)
         val refMean = ref.average(); val recMean = rec.average()

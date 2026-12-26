@@ -1,5 +1,7 @@
 package com.ltots.app.audio
 
+import com.ltots.app.platform.Lock
+import com.ltots.app.platform.withLock
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -48,9 +50,10 @@ object EqSmooth {
     private const val KNOB_WEIGHT = 20.0
     private const val LAMBDA = 1e-3
 
-    private val cache = object : LinkedHashMap<List<EqBand>, List<EqBand>>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<List<EqBand>, List<EqBand>>?) = size > 8
-    }
+    private const val CACHED = 8
+    /** The last few fits, the one used longest ago first (under [cacheLock]). */
+    private val cache = LinkedHashMap<List<EqBand>, List<EqBand>>()
+    private val cacheLock = Lock()
 
     /**
      * The filters that actually play [state]'s bands: enabled bands only (switching the whole EQ
@@ -60,9 +63,16 @@ object EqSmooth {
      */
     fun filters(state: EqState): List<EqBand> {
         val key = state.bands
-        synchronized(cache) { cache[key]?.let { return it } }
+        cacheLock.withLock {
+            // Taken out and put back: now it's the one used last.
+            cache.remove(key)?.let { cache[key] = it; return it }
+        }
         val result = compute(key)
-        synchronized(cache) { cache[key] = result }
+        cacheLock.withLock {
+            cache.remove(key)
+            cache[key] = result
+            if (cache.size > CACHED) cache.remove(cache.keys.first())
+        }
         return result
     }
 
@@ -132,7 +142,7 @@ object EqSmooth {
             centres.add(xs[i]); ids.add(chain[i].id)
             if (i < chain.size - 1) for (k in 1 until sub) {
                 centres.add(xs[i] + (xs[i + 1] - xs[i]) * k / sub)
-                ids.add(java.lang.Long.rotateLeft(chain[i].id, 21) xor (0x5ABL + k))
+                ids.add(chain[i].id.rotateLeft(21) xor (0x5ABL + k))
             }
         }
         val n = centres.size

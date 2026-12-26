@@ -1,4 +1,5 @@
 import java.util.Properties
+import javax.inject.Inject
 
 plugins {
     id("com.android.application")
@@ -20,18 +21,43 @@ val hasReleaseKey = releaseStoreFile != null && file(releaseStoreFile).exists()
 
 val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
+// The portable part of the native DSP compiled entirely by itself, as iOS will: strict C++17, with
+// no JNI or Android headers within reach, and none of Linux's (which g++ on Linux would find). Its
+// header also has to be plain C: that's what Swift reads.
+interface ExecService { @get:Inject val exec: ExecOperations }
+val checkPortableDsp by tasks.registering {
+    val dir = file("src/main/cpp/ltots")
+    val outDir = layout.buildDirectory.dir("portable-dsp")
+    val exec = objects.newInstance<ExecService>().exec
+    inputs.dir(dir)
+    outputs.dir(outDir)
+    doLast {
+        val core = File(dir, "ltots_dsp_core.cpp")
+        val header = File(dir, "ltots_dsp_core.h")
+        val foreign = Regex("""#\s*include\s*[<"](jni|android|sched|unistd|pthread|sys/|linux/).*""")
+        for (f in listOf(core, header)) f.readLines().firstOrNull { foreign.containsMatchIn(it) }?.let {
+            throw GradleException("${f.name} has to stay portable, but has: $it")
+        }
+        val out = outDir.get().asFile.apply { mkdirs() }
+        val warnings = listOf("-Wall", "-Wextra", "-pedantic")
+        exec.exec { commandLine(listOf("g++", "-std=c++17", "-O3", "-ffast-math") + warnings + listOf("-c", core.path, "-o", File(out, "ltots_dsp_core.o").path)) }
+        exec.exec { commandLine(listOf("g++", "-x", "c", "-std=c99", "-fsyntax-only") + warnings + header.path) }
+    }
+}
+
 // A desktop build of the Rubber Band JNI library, so unit tests run the real pitch engine.
 // Linux (CI) and Windows; g++ has to be on the PATH (on Windows a MinGW-w64 one, e.g. WinLibs).
 val hostLibDir = layout.buildDirectory.dir("hostlib")
 val buildHostRubberBand by tasks.registering(Exec::class) {
     val rb = file("src/main/cpp/rubberband")
-    val dsp = file("src/main/cpp/ltots/ltots_dsp.cpp")
+    val ltots = file("src/main/cpp/ltots")
+    dependsOn(checkPortableDsp)
     val windows = System.getProperty("os.name").startsWith("Windows")
     // What System.loadLibrary("rubberband-jni") looks for on each.
     val out = hostLibDir.map { it.file(if (windows) "rubberband-jni.dll" else "librubberband-jni.so") }
     val javaHome = File(System.getProperty("java.home"))
     inputs.dir(rb)
-    inputs.file(dsp)
+    inputs.dir(ltots)
     outputs.file(out)
     doFirst { hostLibDir.get().asFile.mkdirs() }
     // Windows code is always position-independent, and the C++ runtime goes into the DLL (-static
@@ -43,7 +69,8 @@ val buildHostRubberBand by tasks.registering(Exec::class) {
             "-shared", "-std=c++17",
             "-I$rb", "-I$rb/src",
             "-I${javaHome}/include", "-I${javaHome}/include/$jniMd",
-            "$rb/single/RubberBandSingle.cpp", "$rb/src/jni/RubberBandStretcherJNI.cpp", dsp.absolutePath,
+            "$rb/single/RubberBandSingle.cpp", "$rb/src/jni/RubberBandStretcherJNI.cpp",
+            "$ltots/ltots_dsp_core.cpp", "$ltots/ltots_affinity_linux.cpp", "$ltots/ltots_dsp_jni.cpp",
             "-o", out.get().asFile.absolutePath,
         )
     )
@@ -165,7 +192,13 @@ android {
     }
 }
 
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
+}
+
 dependencies {
+    implementation(project(":shared"))
+
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

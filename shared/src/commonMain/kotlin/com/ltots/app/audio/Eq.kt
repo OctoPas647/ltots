@@ -1,5 +1,7 @@
 package com.ltots.app.audio
 
+import com.ltots.app.platform.monotonicNanos
+import kotlin.jvm.JvmField
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.log10
@@ -48,7 +50,7 @@ object EqLimits {
 }
 
 object EqDefaults {
-    private var nextId = System.nanoTime()
+    private var nextId = monotonicNanos()
     fun newId(): Long = ++nextId
 
     /** Log-spaced bands between 31 Hz and 16 kHz, like a classic graphic EQ. */

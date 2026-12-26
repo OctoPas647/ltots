@@ -1,9 +1,9 @@
 package com.ltots.app.audio
 
 /**
- * LToTS's native signal processing (cpp/ltots/ltots_dsp.cpp, in the same library as Rubber
- * Band): the EQ's filter cascade, the tape-mode resampler and FFTs. Each caller keeps its Kotlin
- * version as a fallback, used only if the library can't be loaded.
+ * LToTS's native signal processing (cpp/ltots/: ltots_dsp_core through ltots_dsp_jni.cpp, in the
+ * same library as Rubber Band): the EQ's filter cascade, the tape-mode resampler and FFTs. Each
+ * caller keeps its Kotlin version as a fallback, used only if the library can't be loaded.
  *
  * It also carries the screen-off power governor: [suspendNonEssential] stops the live spectrum
  * and beat analysis at the native level, [preferBlockFrames] sets how big a block the processors

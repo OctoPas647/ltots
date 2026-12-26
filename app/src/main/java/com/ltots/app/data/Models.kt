@@ -1,23 +1,8 @@
 package com.ltots.app.data
 
-import com.ltots.app.audio.EqBand
-import com.ltots.app.audio.EqDefaults
 import com.ltots.app.audio.EqState
-import com.ltots.app.audio.FilterType
 import org.json.JSONArray
 import org.json.JSONObject
-
-/** Everything LToTS remembers about one song. Null fields fall back to the global defaults. */
-data class SongProfile(
-    val eq: EqState? = null,
-    /** Pitch shift in cents (100 cents = 1 semitone). */
-    val pitchCents: Int? = null,
-    val speed: Float? = null,
-    /** Speed and pitch linked like a record player. */
-    val tape: Boolean? = null,
-) {
-    val isEmpty get() = eq == null && pitchCents == null && speed == null && tape == null
-}
 
 data class EqPreset(
     val name: String,
@@ -415,57 +400,11 @@ enum class ScreenOffPitch(val label: String) {
 
 /** Hand-written JSON (de)serialisation — no reflection, so it survives R8 untouched. */
 object Json {
-    fun eq(e: EqState) = JSONObject().apply {
-        put("enabled", e.enabled)
-        put("preamp", e.preampDb.toDouble())
-        put("auto", e.autoHeadroom)
-        put("bands", JSONArray().apply {
-            e.bands.forEach { b ->
-                put(JSONObject().apply {
-                    put("type", b.type.name)
-                    put("f", b.freqHz.toDouble())
-                    put("g", b.gainDb.toDouble())
-                    put("q", b.q.toDouble())
-                    put("on", b.enabled)
-                })
-            }
-        })
-    }
-
-    fun eq(o: JSONObject): EqState {
-        val arr = o.optJSONArray("bands") ?: JSONArray()
-        val bands = List(arr.length()) { i ->
-            val b = arr.getJSONObject(i)
-            EqBand(
-                id = EqDefaults.newId(),
-                type = runCatching { FilterType.valueOf(b.optString("type")) }.getOrDefault(FilterType.PEAK),
-                freqHz = b.optDouble("f", 1000.0).toFloat(),
-                gainDb = b.optDouble("g", 0.0).toFloat(),
-                q = b.optDouble("q", 1.0).toFloat(),
-                enabled = b.optBoolean("on", true),
-            )
-        }
-        return EqState(
-            enabled = o.optBoolean("enabled", true),
-            bands = bands,
-            preampDb = o.optDouble("preamp", 0.0).toFloat(),
-            autoHeadroom = o.optBoolean("auto", true),
-        )
-    }
-
-    fun profile(p: SongProfile) = JSONObject().apply {
-        p.eq?.let { put("eq", eq(it)) }
-        p.pitchCents?.let { put("pitch", it) }
-        p.speed?.let { put("speed", it.toDouble()) }
-        p.tape?.let { put("tape", it) }
-    }
-
-    fun profile(o: JSONObject) = SongProfile(
-        eq = o.optJSONObject("eq")?.let { eq(it) },
-        pitchCents = if (o.has("pitch")) o.getInt("pitch") else null,
-        speed = if (o.has("speed")) o.getDouble("speed").toFloat() else null,
-        tape = if (o.has("tape")) o.getBoolean("tape") else null,
-    )
+    // An EQ and a song's sound are written the same way on every platform: see SoundJson.
+    fun eq(e: EqState): JSONObject = SoundJson.eq(e).toOrgJson()
+    fun eq(o: JSONObject): EqState = SoundJson.eq(o.toJsonObject())
+    fun profile(p: SongProfile): JSONObject = SoundJson.profile(p).toOrgJson()
+    fun profile(o: JSONObject): SongProfile = SoundJson.profile(o.toJsonObject())
 
     fun theme(t: ThemeConfig) = JSONObject().apply {
         put("accent", t.accent); put("gA", t.glow)

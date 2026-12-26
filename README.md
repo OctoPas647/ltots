@@ -442,7 +442,7 @@ newer APK updates the app and keeps your settings.
     their own files. Songs with a changed speed stay live. At 15% battery or less (not charging)
     nothing new is rendered: with *Same* the song then plays with the phone's 5-band EQ and the
     lighter pitch engine instead, for as long as the screen is off.
-  - **Native DSP** (cpp/ltots/ltots_dsp.cpp): the EQ's filter cascade (left and right together
+  - **Native DSP** (cpp/ltots/ltots_dsp_core.cpp): the EQ's filter cascade (left and right together
     in one NEON register), the live spectrum's FFT, the double-precision FFT used by the song
     finder, beats and moods, and a windowed-sinc resampler all run as native code instead of
     Kotlin. Rubber Band is built with -ffast-math so its loops vectorise.
@@ -551,6 +551,10 @@ MDX-Net "Inst HQ 3" and Whisper models on first use. Matching uses Shazam's unof
 
 ## Tests
 
+`./gradlew :shared:jvmTest` runs the shared code's tests (EQ maths, the saved queue and sound
+settings, the Rooms protocol, clock, sync and handoff); on a Mac `:shared:iosSimulatorArm64Test`
+runs the same ones as iOS code.
+
 `./gradlew :app:testDebugUnitTest` runs, on the desktop JVM:
 - the real audio chain driven like Media3's audio output (pitch accuracy, live pitch dragging,
   speed changes, per-song switching at song boundaries, EQ crossfades, limiter, bit-perfect);
@@ -564,7 +568,6 @@ MDX-Net "Inst HQ 3" and Whisper models on first use. Matching uses Shazam's unof
   outline — on drawn fixtures and on a reference snake picture that lives only in the tests
   (`app/src/test/resources/icons/`), not in the app;
 - the Smoothness stutter detector (when it steps down, and when it must not);
-- the smooth EQ curve (through every knob, no dips or overshoot, lone bells untouched, speed);
 - look and EQ profiles (names, 10 at most, rename/delete, older saves) and users (each with their
   own everything, switching, deleting, export and import);
 - the song finder: the Shazam fingerprint against a reference made by shazamio-core, the FFT and
@@ -578,11 +581,36 @@ sped-up clip and on a clip with someone talking over the music.
 With `-Dltots.live=true` two extra tests talk to the real YouTube Music / YouTube (search and the
 complete download pipeline with the bundled yt-dlp).
 
+## Shared with iOS
+
+There's no iOS app yet; this is what one starts from. The Android app runs on the same code.
+
+- **`shared/`** (Kotlin Multiplatform, `commonMain` is plain Kotlin): the EQ's maths, smoothing and
+  Battery EQ fit; the saved queue, an EQ and a song's sound, and how they're written down; the Rooms
+  wire format, clock, speaker sync, handoff rules and calibration whistle. Android uses its JVM
+  build. The iOS code compiles on any computer
+  (`./gradlew :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64`); the framework
+  Xcode uses, `LToTSShared.xcframework`, needs a Mac with Xcode:
+  `./gradlew :shared:assembleLToTSSharedReleaseXCFramework`.
+- **`app/src/main/cpp/ltots/ltots_dsp_core.{h,cpp}`**: the EQ's filter cascade, the tape resampler
+  and the FFTs as a C library, with no JNI, Android or Linux in it. `CMakeLists.txt` next to it
+  builds it and Rubber Band as static libraries by itself, for iOS on a Mac:
+
+  ```
+  cmake -S app/src/main/cpp/ltots -B build/ios -G Xcode \
+        -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0
+  cmake --build build/ios --config Release -- -sdk iphoneos
+  ```
+
+  The app then links both, the Accelerate framework and libc++ (or an XCFramework made of them with
+  `xcodebuild -create-xcframework`), and includes `ltots_dsp_core.h` in its bridging header.
+
 ## Code map
 
 ```
+shared/src/commonMain/kotlin/com/ltots/app/  the parts that aren't Android's own (see above)
 app/src/main/java/com/ltots/app/
-  audio/     EQ maths, the real-time EQ processor, analyzer/FFT, output & bit-perfect handling
+  audio/     the real-time EQ processor, analyzer/FFT, output & bit-perfect handling
   data/      local library, per-song profiles, presets, theme & settings storage (per user), users,
              EQ profiles, picked icons; PlayLog (what `:playback` heard, on its way to the history)
   profiles/  switching user, exporting and importing looks, EQs and users
@@ -605,6 +633,7 @@ app/src/main/java/com/ltots/app/
     IconRing.kt         icon mode: the outlines placed on screen, bar reach/width, band order
     IconSpectrum.kt     icon mode: loading/caching, drawing, fills, idle states
   ui/screens/LookIconSettings.kt  the icon controls in Look
-app/src/main/cpp/  Rubber Band (pitch/speed engine), whisper.cpp JNI bridge + CMake build
+app/src/main/cpp/  LToTS's own DSP (ltots/), Rubber Band (pitch/speed engine), whisper.cpp JNI bridge +
+                   CMake build
 app/src/test/  audio-chain tests, YouTube Music parser tests, colour tests, icon-mode tests, UI tests
 ```

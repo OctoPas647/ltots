@@ -12,8 +12,6 @@ import androidx.media3.common.util.UnstableApi
 import com.ltots.app.CrashReport
 import com.ltots.app.audio.PreRender
 import com.ltots.app.rooms.RoomDataSource
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
@@ -39,8 +37,6 @@ object PlaybackStateStore {
         val repeatMode: Int,
         val savedAtWallMs: Long,
     )
-
-    private const val VERSION = 1
 
     private val io = Executors.newSingleThreadExecutor { r ->
         Thread(r, "LToTS-playback-state").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 }
@@ -108,7 +104,7 @@ object PlaybackStateStore {
     fun flush(context: Context): Unit = synchronized(fileLock) {
         val change = synchronized(lock) { pending.also { pending = null } } ?: return@synchronized
         runCatching {
-            if (change.state != null) write(file(context), toJson(change.state).toString()) else file(context).delete()
+            if (change.state != null) write(file(context), encode(change.state)) else file(context).delete()
         }.onFailure { CrashReport.handled("PlaybackStateStore.save", it) }
     }
 
@@ -129,7 +125,7 @@ object PlaybackStateStore {
         synchronized(lock) { pending }?.let { return@synchronized it.state }
         val f = file(context)
         if (!f.isFile) return@synchronized null
-        runCatching { fromJson(JSONObject(f.readText())) }
+        runCatching { decode(f.readText()) }
             .onFailure { CrashReport.handled("PlaybackStateStore.load", it) }
             .getOrNull()
             ?: null.also { f.delete() }
@@ -142,16 +138,9 @@ object PlaybackStateStore {
      */
     fun playable(context: Context, state: State): State? {
         val there = present(context, state.items.map { uriOf(it) })
+        val at = ResumePoint(state.currentIndex, state.positionMs).without(there) ?: return null
         val items = state.items.filterIndexed { i, _ -> there[i] }
-        if (items.isEmpty()) return null
-        val currentThere = there.getOrElse(state.currentIndex) { false }
-        val index = (0 until state.currentIndex.coerceAtMost(there.size)).count { there[it] }
-        // Everything from the current song on is gone: start over from the first.
-        return state.copy(
-            items = items,
-            currentIndex = if (index < items.size) index else 0,
-            positionMs = if (currentThere) state.positionMs else 0L,
-        )
+        return state.copy(items = items, currentIndex = at.index, positionMs = at.positionMs)
     }
 
     private fun uriOf(item: MediaItem): Uri? = item.localConfiguration?.uri ?: item.requestMetadata.mediaUri
@@ -185,101 +174,76 @@ object PlaybackStateStore {
     private fun exists(context: Context, u: Uri): Boolean =
         runCatching { context.contentResolver.openAssetFileDescriptor(u, "r")?.use { true } ?: false }.getOrDefault(false)
 
-    // ---- JSON --------------------------------------------------------------------------------------
+    // ---- to and from the saved form ------------------------------------------------------------------
 
-    internal fun toJson(s: State): JSONObject = JSONObject()
-        .put("v", VERSION)
-        .put("index", s.currentIndex)
-        .put("pos", s.positionMs)
-        .put("shuffle", s.shuffleModeEnabled)
-        .put("repeat", s.repeatMode)
-        .put("savedAt", s.savedAtWallMs)
-        .put("items", JSONArray().apply { s.items.forEach { put(itemJson(it)) } })
+    internal fun encode(s: State): String = PlaybackSnapshotJson.encode(
+        PlaybackSnapshot(
+            items = s.items.map(::savedItem),
+            currentIndex = s.currentIndex,
+            positionMs = s.positionMs,
+            shuffleModeEnabled = s.shuffleModeEnabled,
+            repeatMode = RepeatMode.of(s.repeatMode),
+            savedAtWallMs = s.savedAtWallMs,
+        )
+    )
 
-    internal fun fromJson(o: JSONObject): State? {
-        val arr = o.optJSONArray("items") ?: return null
-        val wanted = o.optInt("index", 0)
-        var index = 0
-        val items = ArrayList<MediaItem>(arr.length())
-        for (i in 0 until arr.length()) {
-            // One damaged entry doesn't cost the rest of the queue.
-            val item = runCatching { itemOf(arr.getJSONObject(i)) }.getOrNull() ?: continue
-            if (i < wanted) index++
-            items += item
-        }
-        if (items.isEmpty()) return null
-        return State(
-            items = items,
-            currentIndex = index.coerceIn(0, items.size - 1),
-            positionMs = o.optLong("pos", 0L).coerceAtLeast(0L),
-            shuffleModeEnabled = o.optBoolean("shuffle", false),
-            repeatMode = o.optInt("repeat", Player.REPEAT_MODE_OFF)
-                .takeIf { it in Player.REPEAT_MODE_OFF..Player.REPEAT_MODE_ALL } ?: Player.REPEAT_MODE_OFF,
-            savedAtWallMs = o.optLong("savedAt", 0L),
+    internal fun decode(text: String): State? = PlaybackSnapshotJson.decode(text)?.let { s ->
+        State(
+            items = s.items.map(::mediaItem),
+            currentIndex = s.currentIndex,
+            positionMs = s.positionMs,
+            shuffleModeEnabled = s.shuffleModeEnabled,
+            repeatMode = s.repeatMode.code,
+            savedAtWallMs = s.savedAtWallMs,
         )
     }
 
-    private fun itemJson(item: MediaItem): JSONObject {
+    private fun savedItem(item: MediaItem): SavedQueueItem {
         val md = item.mediaMetadata
-        return JSONObject()
-            .put("id", item.mediaId)
-            .putOpt("uri", uriOf(item)?.toString())
-            .putOpt("title", md.title?.toString())
-            .putOpt("artist", md.artist?.toString())
-            .putOpt("album", md.albumTitle?.toString())
-            .putOpt("art", md.artworkUri?.toString())
-            .putOpt("dur", md.durationMs)
-            .putOpt("extras", md.extras?.let(::bundleJson))
+        return SavedQueueItem(
+            id = item.mediaId,
+            uri = uriOf(item)?.toString(),
+            title = md.title?.toString(),
+            artist = md.artist?.toString(),
+            album = md.albumTitle?.toString(),
+            artworkUri = md.artworkUri?.toString(),
+            durationMs = md.durationMs,
+            extras = md.extras?.let(::mapOf),
+        )
     }
 
-    private fun itemOf(o: JSONObject): MediaItem {
-        fun text(key: String): String? = if (o.has(key)) o.getString(key) else null
-        val uri = Uri.parse(o.getString("uri"))
+    private fun mediaItem(s: SavedQueueItem): MediaItem {
+        val uri = Uri.parse(s.uri)
         return MediaItem.Builder()
-            .setMediaId(o.optString("id"))
+            .setMediaId(s.id)
             .setUri(uri)
             .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
             .setMediaMetadata(
                 MediaMetadata.Builder()
-                    .setTitle(text("title"))
-                    .setArtist(text("artist"))
-                    .setAlbumTitle(text("album"))
-                    .setArtworkUri(text("art")?.let(Uri::parse))
-                    .setDurationMs(if (o.has("dur")) o.getLong("dur") else null)
-                    .setExtras(o.optJSONObject("extras")?.let(::bundleOf))
+                    .setTitle(s.title)
+                    .setArtist(s.artist)
+                    .setAlbumTitle(s.album)
+                    .setArtworkUri(s.artworkUri?.let(Uri::parse))
+                    .setDurationMs(s.durationMs)
+                    .setExtras(s.extras?.let(::bundleOf))
                     .build()
             )
             .build()
     }
 
-    /** Each value with its type, so a Long comes back a Long (JSON alone can't tell it from an Int). */
-    private fun bundleJson(b: Bundle): JSONObject = JSONObject().apply {
-        for (k in b.keySet()) {
-            @Suppress("DEPRECATION") // the type isn't known ahead
-            val (type, value) = when (val v = b.get(k)) {
-                is String -> "s" to v
-                is Boolean -> "b" to v
-                is Int -> "i" to v
-                is Long -> "l" to v
-                is Float -> "f" to v.toString()
-                is Double -> "d" to v.toString()
-                else -> continue // pictures and the like aren't worth keeping
-            }
-            put(k, JSONObject().put("t", type).put("v", value))
-        }
+    private fun mapOf(b: Bundle): Map<String, Any> = buildMap {
+        @Suppress("DEPRECATION") // the type isn't known ahead
+        for (k in b.keySet()) b.get(k)?.let { put(k, it) }
     }
 
-    private fun bundleOf(o: JSONObject): Bundle = Bundle().apply {
-        for (k in o.keys()) {
-            val e = o.optJSONObject(k) ?: continue
-            when (e.optString("t")) {
-                "s" -> putString(k, e.getString("v"))
-                "b" -> putBoolean(k, e.getBoolean("v"))
-                "i" -> putInt(k, e.getInt("v"))
-                "l" -> putLong(k, e.getLong("v"))
-                "f" -> putFloat(k, e.getString("v").toFloat())
-                "d" -> putDouble(k, e.getString("v").toDouble())
-            }
+    private fun bundleOf(extras: Map<String, Any>): Bundle = Bundle().apply {
+        for ((k, v) in extras) when (v) {
+            is String -> putString(k, v)
+            is Boolean -> putBoolean(k, v)
+            is Int -> putInt(k, v)
+            is Long -> putLong(k, v)
+            is Float -> putFloat(k, v)
+            is Double -> putDouble(k, v)
         }
     }
 }

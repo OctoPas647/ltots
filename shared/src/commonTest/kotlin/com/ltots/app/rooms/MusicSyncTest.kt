@@ -1,10 +1,12 @@
 package com.ltots.app.rooms
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class MusicSyncTest {
     private val rate = MusicSync.RATE
@@ -25,7 +27,7 @@ class MusicSyncTest {
         return FloatArray(recLen) { j ->
             var v = (r.nextFloat() * 2 - 1) * noise
             for ((ms, g) in speakers) {
-                val i = j + maxLag - Math.round(ms * rate / 1000.0).toInt()
+                val i = j + maxLag - (ms * rate / 1000.0).roundToInt()
                 if (i in ref.indices) v += g * ref[i]
             }
             v
@@ -39,7 +41,7 @@ class MusicSyncTest {
         val p = MusicSync.peaks(ref, rec, maxLag)
         assertEquals(2, p.size)
         val lags = p.map { it.lagMs }.sorted()
-        assertTrue("$lags", abs(lags[0] - 10.0) < 0.2 && abs(lags[1] - 24.0) < 0.2)
+        assertTrue(abs(lags[0] - 10.0) < 0.2 && abs(lags[1] - 24.0) < 0.2, "$lags")
         assertEquals(14.0, MusicSync.spreadMs(p), 0.3)
     }
 
@@ -78,7 +80,7 @@ class MusicSyncTest {
     }
 
     @Test fun fftRoundTrip() {
-        val re = DoubleArray(64) { Math.sin(it * 0.3) }; val im = DoubleArray(64)
+        val re = DoubleArray(64) { sin(it * 0.3) }; val im = DoubleArray(64)
         val orig = re.copyOf()
         MusicSync.fft(re, im, false); MusicSync.fft(re, im, true)
         for (i in re.indices) assertEquals(orig[i], re[i], 1e-9)

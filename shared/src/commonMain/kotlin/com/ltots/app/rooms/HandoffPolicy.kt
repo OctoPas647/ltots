@@ -1,5 +1,7 @@
 package com.ltots.app.rooms
 
+import kotlin.math.roundToInt
+
 /**
  * What one phone reports about its link to the earbuds, once a second.
  */
@@ -88,7 +90,7 @@ class HandoffPolicy(
             else -> prev.first + 0.4 * (v - prev.first)
         }
         smooth[r.nodeId] = next to r.atMs
-        return r.copy(rssi = Math.round(next).toInt())
+        return r.copy(rssi = next.roundToInt())
     }
 
     /**

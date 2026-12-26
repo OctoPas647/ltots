@@ -1,17 +1,16 @@
 package com.ltots.app.rooms
 
-import org.json.JSONObject
-import java.io.DataInputStream
-import java.io.DataOutputStream
-import java.io.EOFException
-import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import com.ltots.app.platform.ByteReader
+import com.ltots.app.platform.ByteWriter
+import kotlin.math.floor
 
 /**
  * What the phones say to each other over the room's TCP link: length-prefixed frames, each a
  * one-byte type and a payload. Control messages are small JSON objects; audio is binary
  * ([AudioPacket]).
+ *
+ * A frame is its type (1 byte), the payload's length (4 bytes, big-endian) and the payload.
+ * Reading and writing them on a socket is each platform's own (Android: RoomWireIo.kt).
  */
 object RoomWire {
     const val VERSION = 1
@@ -59,35 +58,20 @@ object RoomWire {
     /** Frames bigger than this are refused (a bad or hostile peer). */
     const val MAX_FRAME = 4 * 1024 * 1024
 
-    fun write(out: DataOutputStream, type: Int, payload: ByteArray) {
-        synchronized(out) {
-            out.writeByte(type)
-            out.writeInt(payload.size)
-            out.write(payload)
-            out.flush()
-        }
-    }
+    /** What goes before a frame's payload: its type and length. */
+    const val HEADER_SIZE = 1 + 4
 
-    fun writeJson(out: DataOutputStream, type: Int, json: JSONObject) =
-        write(out, type, json.toString().toByteArray(Charsets.UTF_8))
+    class Frame(val type: Int, val payload: ByteArray)
 
-    class Frame(val type: Int, val payload: ByteArray) {
-        fun json(): JSONObject = JSONObject(String(payload, Charsets.UTF_8))
-    }
+    /** The [HEADER_SIZE] bytes that announce a payload of [length] bytes. */
+    fun header(type: Int, length: Int): ByteArray =
+        ByteWriter(ByteArray(HEADER_SIZE)).byte(type).int(length).bytes
 
-    /** The next frame, or null at the end of the stream. */
-    fun read(input: DataInputStream): Frame? {
-        val type = try {
-            input.readUnsignedByte()
-        } catch (e: EOFException) {
-            return null
-        }
-        val len = input.readInt()
-        if (len < 0 || len > MAX_FRAME) throw IOException("Bad frame length $len")
-        val buf = ByteArray(len)
-        input.readFully(buf)
-        return Frame(type, buf)
-    }
+    /** The type a [header] announces. */
+    fun typeOf(header: ByteArray): Int = ByteReader(header).byte()
+
+    /** The payload length a [header] announces, or -1 if it's one to refuse (hang up then). */
+    fun lengthOf(header: ByteArray): Int = ByteReader(header, pos = 1).int().let { if (it in 0..MAX_FRAME) it else -1 }
 }
 
 /**
@@ -120,13 +104,14 @@ object AudioPacket {
         src: FloatArray, offset: Int, frames: Int, gain: Float = 1f,
     ): ByteArray {
         val n = frames * channels
-        val out = ByteBuffer.allocate(HEADER + n * 3).order(ByteOrder.LITTLE_ENDIAN)
-        out.putInt(epoch).putLong(startFrame).putLong(groupNs).putInt(sampleRate).put(channels.toByte()).putInt(frames)
-        val bytes = out.array()
+        val bytes = ByteArray(HEADER + n * 3)
+        ByteWriter(bytes, littleEndian = true)
+            .int(epoch).long(startFrame).long(groupNs).int(sampleRate).byte(channels).int(frames)
         var p = HEADER
         for (i in 0 until n) {
             val v = (src[offset + i] * gain).coerceIn(-1f, 1f)
-            val s = Math.round(v * 8_388_608f).coerceIn(-8_388_608, 8_388_607)
+            // Rounded in double, so it's exact, the same on every platform, and silence for a NaN.
+            val s = floor(v * 8_388_608f + 0.5).toInt().coerceIn(-8_388_608, 8_388_607)
             bytes[p] = s.toByte()
             bytes[p + 1] = (s shr 8).toByte()
             bytes[p + 2] = (s shr 16).toByte()
@@ -136,14 +121,16 @@ object AudioPacket {
     }
 
     fun decode(bytes: ByteArray): AudioChunk {
-        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val epoch = b.int
-        val startFrame = b.long
-        val groupNs = b.long
-        val rate = b.int
-        val channels = b.get().toInt() and 0xFF
-        val frames = b.int
-        require(channels in 1..8 && rate in 8000..384000 && frames >= 0) { "Bad audio header" }
+        require(bytes.size >= HEADER) { "Short audio packet" }
+        val b = ByteReader(bytes, littleEndian = true)
+        val epoch = b.int()
+        val startFrame = b.long()
+        val groupNs = b.long()
+        val rate = b.int()
+        val channels = b.byte()
+        val frames = b.int()
+        // (A frame takes at least 3 bytes, so more frames than bytes is nonsense too big to multiply.)
+        require(channels in 1..8 && rate in 8000..384000 && frames in 0..bytes.size) { "Bad audio header" }
         val n = frames * channels
         require(bytes.size >= HEADER + n * 3) { "Short audio packet" }
         val out = FloatArray(n)
@@ -165,24 +152,24 @@ object ClockPacket {
     const val REPLY_SIZE = REQUEST_SIZE + 16
 
     fun request(token: Long, seq: Int, t0: Long): ByteArray =
-        ByteBuffer.allocate(REQUEST_SIZE).putInt(MAGIC).putLong(token).putInt(seq).putLong(t0).array()
+        ByteWriter(ByteArray(REQUEST_SIZE)).int(MAGIC).long(token).int(seq).long(t0).bytes
 
     /** The main's answer: the request with its receive and send times appended. */
     fun reply(request: ByteArray, length: Int, token: Long, t1: Long, t2: Long): ByteArray? {
-        if (length < REQUEST_SIZE) return null
-        val b = ByteBuffer.wrap(request, 0, length)
-        if (b.int != MAGIC || b.long != token) return null
-        return ByteBuffer.allocate(REPLY_SIZE).put(request, 0, REQUEST_SIZE).putLong(t1).putLong(t2).array()
+        if (length < REQUEST_SIZE || !isOurs(request, token)) return null
+        return ByteWriter(request.copyOf(REPLY_SIZE), pos = REQUEST_SIZE).long(t1).long(t2).bytes
     }
 
     class Reply(val seq: Int, val t0: Long, val t1: Long, val t2: Long)
 
     fun parseReply(bytes: ByteArray, length: Int, token: Long): Reply? {
-        if (length < REPLY_SIZE) return null
-        val b = ByteBuffer.wrap(bytes, 0, length)
-        if (b.int != MAGIC || b.long != token) return null
-        val seq = b.int
-        val t0 = b.long
-        return Reply(seq, t0, b.long, b.long)
+        if (length < REPLY_SIZE || !isOurs(bytes, token)) return null
+        val b = ByteReader(bytes, pos = 4 + 8)
+        val seq = b.int()
+        val t0 = b.long()
+        return Reply(seq, t0, b.long(), b.long())
     }
+
+    private fun isOurs(packet: ByteArray, token: Long): Boolean =
+        ByteReader(packet).let { it.int() == MAGIC && it.long() == token }
 }

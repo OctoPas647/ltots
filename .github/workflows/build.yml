@@ -44,8 +44,8 @@ jobs:
           key: robolectric-${{ hashFiles('app/build.gradle.kts') }}
           restore-keys: robolectric-
 
-      - name: Tests (audio engine, YouTube Music parser, UI screens)
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
+      - name: Tests (shared code, audio engine, YouTube Music parser, UI screens)
+        run: ./gradlew --no-daemon :shared:jvmTest :app:testDebugUnitTest
 
       - name: Keep UI screenshots
         if: always()

@@ -91,8 +91,7 @@ class RoomLink(
                 val (type, payload) = queue.poll(1, TimeUnit.SECONDS) ?: continue
                 if (type == RoomWire.AUDIO) audioQueued.decrementAndGet()
                 synchronized(out) {
-                    out.writeByte(type)
-                    out.writeInt(payload.size)
+                    out.write(RoomWire.header(type, payload.size))
                     out.write(payload)
                     // Send at once when nothing else is waiting (TCP_NODELAY is on).
                     if (queue.isEmpty()) out.flush()

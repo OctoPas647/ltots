@@ -9,6 +9,7 @@ import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ltots.app.rooms.RoomDataSource
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -116,9 +117,9 @@ class PlaybackStateStoreTest {
     }
 
     @Test fun oneDamagedSongDoesntCostTheQueue() {
-        val o = PlaybackStateStore.toJson(state(listOf(song(1), song(2), song(3)), index = 2, pos = 9_000))
+        val o = JSONObject(PlaybackStateStore.encode(state(listOf(song(1), song(2), song(3)), index = 2, pos = 9_000)))
         o.getJSONArray("items").getJSONObject(0).remove("uri")
-        val s = PlaybackStateStore.fromJson(o)!!
+        val s = PlaybackStateStore.decode(o.toString())!!
         assertEquals(listOf("song:2", "song:3"), s.items.map { it.mediaId })
         assertEquals("still the same song", 1, s.currentIndex)
         assertEquals(9_000L, s.positionMs)

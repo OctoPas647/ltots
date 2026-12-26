@@ -1,10 +1,10 @@
 package com.ltots.app.rooms
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import kotlin.math.abs
 import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The room's timing: the shared clock over a jittery Wi-Fi, and the controller that keeps each
@@ -41,12 +41,12 @@ class RoomSyncTest {
             e.add(ping(c, g, rnd))
             g += 200_000_000L
         }
-        assertTrue("ready", e.ready)
+        assertTrue(e.ready, "ready")
         // Compare the estimate with the truth now and 5 s ahead (drift must be learnt).
         for (ahead in listOf(0L, 5_000_000_000L)) {
             val local = c.local(g + ahead)
             val err = e.map.toGroup(local) - (g + ahead)
-            assertTrue("clock error ${err / 1e6} ms at +${ahead / 1e9}s", abs(err) < 400_000L)
+            assertTrue(abs(err) < 400_000L, "clock error ${err / 1e6} ms at +${ahead / 1e9}s")
         }
         // And back: group → local is the exact inverse.
         val l = 9_876_543_210_123L
@@ -61,7 +61,7 @@ class RoomSyncTest {
         repeat(15) { e.add(ping(c, g, rnd)); g += 100_000_000L }
         assertTrue(e.ready)
         val err = e.map.toGroup(c.local(g)) - g
-        assertTrue("clock error ${err / 1e6} ms", abs(err) < 1_000_000L)
+        assertTrue(abs(err) < 1_000_000L, "clock error ${err / 1e6} ms")
     }
 
     /**
@@ -88,8 +88,8 @@ class RoomSyncTest {
             t += (dt * 1e9).toLong()
             if (i * dt > 20) worstLate = maxOf(worstLate, abs(error))
         }
-        assertEquals("one jump at the start", 1, jumps)
-        assertTrue("worst error after settling ${worstLate / 1e6} ms", worstLate < 1_000_000.0)
+        assertEquals(1, jumps, "one jump at the start")
+        assertTrue(worstLate < 1_000_000.0, "worst error after settling ${worstLate / 1e6} ms")
         // It learnt to play 80 ppm slow to cancel the drift.
         assertEquals(-80.0, ppm, 25.0)
     }

@@ -537,8 +537,9 @@ object AudioEngine : SoundSource {
     fun updateEq(transform: (EqState) -> EqState) {
         val key = _songKey.value
         val prof = _songProfile.value
-        if (key != null && prof?.eq != null) {
-            val updated = prof.copy(eq = transform(prof.eq))
+        val songEq = prof?.eq
+        if (key != null && songEq != null) {
+            val updated = prof.copy(eq = transform(songEq))
             _songProfile.value = updated
             saveProfile(key, updated)
         } else {

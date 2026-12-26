@@ -5,12 +5,15 @@ project(ltots_native C CXX)
 # Built as a single compilation unit with its own FFT and resampler, plus the JNI bindings.
 set(RB ${CMAKE_CURRENT_SOURCE_DIR}/rubberband)
 
-# The same library also carries LToTS's own native DSP (ltots/ltots_dsp.cpp): the EQ's filter
-# cascade, the tape-mode resampler and the FFTs (see NativeDsp.kt).
+# The same library also carries LToTS's own native DSP: the EQ's filter cascade, the tape-mode
+# resampler and the FFTs (ltots/ltots_dsp_core, portable, shared with iOS), with their JNI
+# bindings and the audio threads' placement on the processor's cores (see NativeDsp.kt).
+add_subdirectory(ltots)
 add_library(rubberband-jni SHARED
     ${RB}/single/RubberBandSingle.cpp
     ${RB}/src/jni/RubberBandStretcherJNI.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/ltots/ltots_dsp.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/ltots/ltots_dsp_jni.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/ltots/ltots_affinity_linux.cpp)
 
 target_include_directories(rubberband-jni PRIVATE ${RB} ${RB}/src)
 target_compile_features(rubberband-jni PRIVATE cxx_std_17)
@@ -19,7 +22,7 @@ target_compile_features(rubberband-jni PRIVATE cxx_std_17)
 target_compile_options(rubberband-jni PRIVATE -O3 -ffast-math -fno-math-errno -Wno-unused-parameter)
 # Android 15+ devices may use 16 KB memory pages.
 target_link_options(rubberband-jni PRIVATE "-Wl,-z,max-page-size=16384")
-target_link_libraries(rubberband-jni PRIVATE log)
+target_link_libraries(rubberband-jni PRIVATE ltots_dsp_core log)
 
 # whisper.cpp (MIT) — on-device speech recognition for the song finder's lyrics listener.
 # Fetched at a pinned release when the app is built. LTOTS_WHISPER_SRC can point at a local copy.

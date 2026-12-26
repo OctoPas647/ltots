@@ -1,10 +1,15 @@
 package com.ltots.app.rooms
 
+import com.ltots.app.platform.Lock
+import com.ltots.app.platform.monotonicNanos
+import com.ltots.app.platform.withLock
+import kotlin.concurrent.Volatile
+
 /**
  * The room's shared clock.
  *
- * Every phone keeps its own monotonic clock ([System.nanoTime], the same one AudioTrack and
- * AudioRecord timestamps use). The room runs on one "group time": the main phone's clock. Each
+ * Every phone keeps its own monotonic clock ([monotonicNanos], the same one audio
+ * timestamps use). The room runs on one "group time": the main phone's clock. Each
  * other phone pings the main over UDP a few times a second and works out how its own clock
  * maps onto group time: an offset and a drift (two crystals never tick at exactly the same
  * rate; a few parts per million adds up to milliseconds within minutes).
@@ -62,7 +67,9 @@ class ClockEstimator(
     /** At most this many pings are kept. */
     private val maxSamples: Int = 400,
 ) {
+    /** The pings in the window, oldest first (under [lock]). */
     private val samples = ArrayDeque<ClockSample>()
+    private val lock = Lock()
 
     @Volatile var map: ClockMap = ClockMap.IDENTITY
         private set
@@ -76,9 +83,9 @@ class ClockEstimator(
         private set
 
     /** How many pings are in the window. */
-    val count: Int get() = synchronized(samples) { samples.size }
+    val count: Int get() = lock.withLock { samples.size }
 
-    fun reset() = synchronized(samples) {
+    fun reset() = lock.withLock {
         samples.clear()
         map = ClockMap.IDENTITY
         ready = false
@@ -87,7 +94,7 @@ class ClockEstimator(
 
     fun add(s: ClockSample) {
         if (s.rtt < 0 || s.t3 < s.t0) return
-        synchronized(samples) {
+        lock.withLock {
             samples.addLast(s)
             while (samples.size > maxSamples) samples.removeFirst()
             val oldest = s.t3 - windowNs
@@ -166,7 +173,7 @@ object GroupClock {
     /** True when group time can be trusted (always on the main). */
     val ready: Boolean get() = fixed != null || estimator?.ready == true
 
-    fun now(): Long = map.toGroup(System.nanoTime())
+    fun now(): Long = map.toGroup(monotonicNanos())
     fun toGroup(local: Long): Long = map.toGroup(local)
     fun toLocal(group: Long): Long = map.toLocal(group)
 }

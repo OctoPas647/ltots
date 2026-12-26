@@ -49,7 +49,7 @@ object Chirp {
         val end = to.coerceAtMost(rec.size - chirp.size)
         if (end <= start) return null
         val span = end - start
-        val n = Integer.highestOneBit((span + chirp.size) * 2 - 1).coerceAtLeast(64)
+        val n = ((span + chirp.size) * 2 - 1).takeHighestOneBit().coerceAtLeast(64)
         // Correlation by FFT: X · conj(C).
         val xr = DoubleArray(n); val xi = DoubleArray(n)
         val len = minOf(n, rec.size - start)

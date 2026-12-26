@@ -91,7 +91,7 @@ class RateDither(private val baseHz: Int) {
 
     fun next(ppm: Double): Int {
         val want = baseHz * (1.0 + ppm / 1e6) + carry
-        val hz = Math.round(want).toInt()
+        val hz = want.roundToLong().toInt()
         carry = want - hz
         return hz
     }
