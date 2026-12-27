@@ -240,11 +240,15 @@ object Rooms {
         }
     }
 
+    /** "Join rooms on this Wi-Fi" was left on. */
+    fun leftAvailable(context: Context): Boolean =
+        context.getSharedPreferences("rooms", Context.MODE_PRIVATE).getBoolean("available", false)
+
     /** LToTS opened: a phone left available for rooms is so again. Off the main thread. */
     fun resume(context: Context) {
         if (away("resume")) return
         // Not even the phone's keys are read in `:playback` for someone who doesn't use Rooms.
-        val wanted = context.getSharedPreferences("rooms", Context.MODE_PRIVATE).getBoolean("available", false)
+        val wanted = leftAvailable(context)
         if (!wanted && com.ltots.app.AppProcess.isPlayback) return
         init(context)
         if (wanted) setAvailable(context, true)
@@ -967,6 +971,8 @@ object Rooms {
         val target = st.optString("earbuds").takeIf { it.isNotBlank() }
         earbuds?.targetName = st.optString("earbudsName").takeIf { it.isNotBlank() }
         earbuds?.target = target
+        // Who's nearest only matters while there's music to hand over.
+        earbuds?.measuring = mode == Mode.EARBUDS && st.optJSONObject("now")?.optBoolean("playing") == true
         val myMember = st.optJSONArray("members")?.let { arr -> (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optString("id") == me.id } }
         val plays = myMember?.optBoolean("plays", true) ?: true
         val active = st.optString("active")

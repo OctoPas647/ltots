@@ -42,8 +42,10 @@ class BeatMap(
 
     /**
      * How far the cover is pushed out at song time [t] (seconds), 0..1: it jumps on each beat
-     * and falls away over [releaseS] of real time ([speed] = playback speed). [leadS] starts
-     * the jump that much early, to make up for the time a frame takes to reach the screen.
+     * and falls away over [releaseS] of real time ([speed] = playback speed). [t] is what's shown
+     * now, the same moment the bars show ([AudioEngine.visualPositionMs], which has the output's delay
+     * and the time a frame takes to reach the screen in it already); [leadS] starts the jump
+     * earlier than that.
      */
     fun pulse(t: Double, source: BeatSource, speed: Float = 1f, leadS: Double = LEAD_S, releaseS: Double = RELEASE_S): Float {
         val i = lastAtOrBefore(t + leadS * speed)
@@ -57,7 +59,8 @@ class BeatMap(
     }
 
     companion object {
-        const val LEAD_S = 0.020
+        /** None: a lead of its own would have the cover jump before the bars do. */
+        const val LEAD_S = 0.0
         const val RELEASE_S = 0.16
     }
 }

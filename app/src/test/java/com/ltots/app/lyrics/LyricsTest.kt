@@ -129,8 +129,8 @@ class LyricsTest {
         assertEquals(null, SongMatch.pickLoose(q, null, "Rather Be", listOf(c("The Verve", 230.0), c("Riley Green", 220.0))))
     }
 
-    @Test fun liveLookup() {
-        if (System.getProperty("ltots.live") != "true") return
+    @Test fun liveLookup(): Unit = kotlinx.coroutines.runBlocking {
+        if (System.getProperty("ltots.live") != "true") return@runBlocking
         val api = LrcLib()
         val hit = api.find(SongQuery("k", "Get Lucky (Official Audio)", "Daft Punk feat. Pharrell Williams & Nile Rodgers", null, 248_000))
         assertNotNull(hit)

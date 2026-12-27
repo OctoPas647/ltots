@@ -46,7 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ltots.app.audio.AudioEngine
+import com.ltots.app.identify.LyricsMatch
 import com.ltots.app.lyrics.AiSync
 import com.ltots.app.lyrics.LyricLine
 import com.ltots.app.lyrics.Lrc
@@ -54,6 +54,7 @@ import com.ltots.app.lyrics.Lyrics
 import com.ltots.app.lyrics.LyricsState
 import com.ltots.app.lyrics.SongQuery
 import com.ltots.app.ui.PlayerUi
+import com.ltots.app.ui.WhileOnScreen
 import com.ltots.app.ui.components.Pill
 import com.ltots.app.ui.components.SectionTitle
 import com.ltots.app.ui.glass.GlassPanel
@@ -73,6 +74,9 @@ private val KeepFlingInLyrics = object : NestedScrollConnection {
 /**
  * Lyrics under the player, Spotify-style: the line being sung is highlighted and kept in view,
  * tap any line to jump there. Found once per song (then saved), so it also works offline.
+ *
+ * Opening a song only ever looks its lyrics up. What listens to the song itself (recognising it,
+ * timing or fine-tuning the lines) takes minutes of processor time, so each has its own button.
  */
 @Composable
 fun LyricsCard(player: PlayerUi) {
@@ -109,7 +113,7 @@ fun LyricsCard(player: PlayerUi) {
                 // AI: recognise the song from its sound and get its real lyrics, lined up with this
                 // version (for edits, re-uploads and wrongly named files).
                 Pill("✦ AI", state is LyricsState.Matching, {
-                    if (state !is LyricsState.Matching) query()?.let { com.ltots.app.identify.LyricsMatch.start(context, it, player.trackId) }
+                    if (state !is LyricsState.Matching) query()?.let { LyricsMatch.start(context, it, player.trackId) }
                 }, enabled = player.trackId >= 0)
                 Pill("Import .lrc", false, { lrcPicker.launch(arrayOf("text/*", "application/octet-stream")) })
             }
@@ -134,11 +138,6 @@ fun LyricsCard(player: PlayerUi) {
                     // so they still follow along and can be tapped.
                     val estimated = remember(doc, player.durationMs) { if (doc.synced == null) Lrc.estimate(doc.plain, player.durationMs) else null }
                     val lines = doc.synced ?: estimated
-                    // Once per song, with the speech model there: corrects late, early or drifting lines.
-                    val aiOn by AudioEngine.settings.collectAsStateWithLifecycle()
-                    LaunchedEffect(key, doc, aiOn.aiLyrics) {
-                        if (key != null && aiOn.aiLyrics && doc.synced != null) com.ltots.app.identify.LyricsMatch.tune(context, key, player.trackId, doc, player.durationMs)
-                    }
                     if (Lyrics.isUnsure(doc)) Text(
                         "⚠ Found by AI or by name only: these lyrics may not be fully accurate.",
                         color = pal.accent, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
@@ -164,12 +163,16 @@ fun LyricsCard(player: PlayerUi) {
                         color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp),
                     )
                     if (estimated != null && key != null && player.trackId >= 0) AiTiming(key, player.trackId, doc, player.durationMs)
+                    if (key != null) FineTune(key, player.trackId, doc, player.durationMs)
                 }
                 state is LyricsState.Matching -> {}
                 state == LyricsState.Searching || state == LyricsState.Idle -> Message("Looking for lyrics…")
                 state == LyricsState.NotFound || state is LyricsState.MatchFailed -> {
-                    if (state == LyricsState.NotFound) Message("No lyrics found for this song. Tap ✦ AI to recognise it from its sound.")
-                    Pill("Search again", false, { query()?.let { Lyrics.retry(context, it, player.trackId) } })
+                    if (state == LyricsState.NotFound) Message("No lyrics found for this song.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (player.trackId >= 0) Pill("Identify & find lyrics", true, { query()?.let { LyricsMatch.start(context, it, player.trackId) } })
+                        Pill("Search again", false, { query()?.let { Lyrics.retry(context, it, player.trackId) } })
+                    }
                 }
                 state is LyricsState.Offline -> {
                     Message(state.message)
@@ -182,7 +185,7 @@ fun LyricsCard(player: PlayerUi) {
 
 /**
  * For lyrics with estimated timing: the on-device AI listens to the song and times them for
- * real. Runs by itself once the speech model is installed (Profile > App settings), or on a tap.
+ * real, on a tap.
  */
 @Composable
 private fun AiTiming(key: String, trackId: Long, doc: com.ltots.app.lyrics.LyricsDoc, durationMs: Long) {
@@ -190,11 +193,7 @@ private fun AiTiming(key: String, trackId: Long, doc: com.ltots.app.lyrics.Lyric
     val pal = LocalPalette.current
     val status by AiSync.status.collectAsStateWithLifecycle()
     val ready by AiSync.modelReady.collectAsStateWithLifecycle()
-    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     var asking by remember(key) { mutableStateOf(false) }
-    LaunchedEffect(key, ready, settings.aiLyrics) {
-        if (ready && settings.aiLyrics) AiSync.request(context, key, trackId, doc, durationMs)
-    }
     val s = status
     val line = when {
         s is AiSync.Status.Listening && s.key == key -> "AI is listening to the song to time the lyrics… ${(s.progress * 100).toInt()}%"
@@ -211,12 +210,28 @@ private fun AiTiming(key: String, trackId: Long, doc: com.ltots.app.lyrics.Lyric
         val busy = s is AiSync.Status.Listening || s is AiSync.Status.DownloadingModel
         if (!busy) {
             when {
-                ready -> Pill(if (s is AiSync.Status.Failed && s.key == key) "Try again" else "Time with AI", true,
+                ready -> Pill(if (s is AiSync.Status.Failed && s.key == key) "Try again" else "Sync lyrics with AI", true,
                     { AiSync.request(context, key, trackId, doc, durationMs, again = true) })
                 asking -> Pill("Download & time", true, { AiSync.request(context, key, trackId, doc, durationMs, download = true, again = true) })
-                else -> Pill("Time with AI", true, { asking = true })
+                else -> Pill("Sync lyrics with AI", true, { asking = true })
             }
         }
+    }
+}
+
+/** For synced lyrics, with the speech model there: corrects late, early or drifting lines, on a tap. */
+@Composable
+private fun FineTune(key: String, trackId: Long, doc: com.ltots.app.lyrics.LyricsDoc, durationMs: Long) {
+    val context = LocalContext.current
+    val ready by AiSync.modelReady.collectAsStateWithLifecycle()
+    val tuning by LyricsMatch.tuning.collectAsStateWithLifecycle()
+    val mine = tuning?.takeIf { it.key == key }
+    val can = ready && LyricsMatch.canTune(doc, trackId, durationMs)
+    if (!can && mine == null) return
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(mine?.message ?: "Lines a little early or late?", color = LocalPalette.current.textDim,
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        if (can && mine?.running != true) Pill("Fine-tune timing", false, { LyricsMatch.tune(context, key, trackId, doc, durationMs) })
     }
 }
 
@@ -232,7 +247,8 @@ private fun SyncedLyrics(lines: List<LyricLine>, player: PlayerUi) {
     // The line follows the player's own clock (not the seek bar's four updates a second, which
     // made a line light up as much as a quarter of a second late), and only a new line redraws.
     var now by remember(lines) { mutableIntStateOf(Lrc.lineAt(lines, player.positionMs + LEAD_MS)) }
-    LaunchedEffect(lines, player.isPlaying) {
+    // Only while it can be seen: 25 looks a second would keep the processor up behind a dark screen.
+    WhileOnScreen(lines, player.isPlaying) {
         while (true) {
             val at = Lrc.lineAt(lines, (player.controller?.currentPosition ?: player.positionMs) + LEAD_MS)
             if (at != now) now = at

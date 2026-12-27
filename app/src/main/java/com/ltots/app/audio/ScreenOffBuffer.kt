@@ -1,6 +1,7 @@
 package com.ltots.app.audio
 
 import android.content.Context
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioOutput
@@ -41,7 +42,10 @@ object ScreenOffBuffer {
 
     /** One player's audio output. */
     private class Slot {
+        /** The output, while LToTS can size its buffer (not during direct playback). */
         @Volatile var track = WeakReference<AudioTrack>(null)
+        /** The output, whichever way it plays. */
+        @Volatile var any = WeakReference<AudioTrack>(null)
         @Volatile var sampleRate = 48000
 
         fun apply() {
@@ -78,6 +82,7 @@ object ScreenOffBuffer {
                     slot.track = WeakReference(out.audioTrack)
                     slot.apply()
                 } else slot.track = WeakReference(null)
+                slot.any = WeakReference((out as? AudioTrackAudioOutput)?.audioTrack)
                 return out
             }
         }
@@ -95,6 +100,26 @@ object ScreenOffBuffer {
     fun queuedMs(): Long {
         val t = main.track.get() ?: return 0
         return runCatching { t.bufferSizeInFrames * 1000L / main.sampleRate }.getOrDefault(0)
+    }
+
+    /**
+     * The delay behind the player's output that Android knows of, in ms: from where its mixer reads
+     * to what the timestamps of the output itself say is being heard. Null when it can't tell (just
+     * started, paused, or a phone without timestamps). Media3's position already allows for it.
+     */
+    fun knownDelayMs(): Int? {
+        val t = main.any.get() ?: return null
+        return runCatching {
+            if (t.playState != AudioTrack.PLAYSTATE_PLAYING) return null
+            val ts = AudioTimestamp()
+            if (!t.getTimestamp(ts) || ts.framePosition <= 0) return null
+            val rate = t.sampleRate
+            val heard = ts.framePosition + (System.nanoTime() - ts.nanoTime) * rate / 1_000_000_000L
+            val read = t.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            // (The read position is a 32-bit counter; the timestamp's isn't.)
+            val ms = ((read - (heard and 0xFFFFFFFFL)) * 1000L / rate)
+            ms.toInt().takeIf { it in 0..1000 }
+        }.getOrNull()
     }
 
     /** How often the player's audio output has run dry since it was made (Android's own count). */

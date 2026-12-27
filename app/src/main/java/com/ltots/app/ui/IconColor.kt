@@ -34,18 +34,20 @@ object IconColor {
 
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + com.ltots.app.CrashReport.guard("icon colour"))
-    private val _enabled = MutableStateFlow(true)
-    /** "Icon follows the song colour" (Profile > App settings). */
+    private val _enabled = MutableStateFlow(false)
+    /** "Icon follows the song colour" (Profile > App settings); off unless switched on. */
     val enabled: StateFlow<Boolean> = _enabled
     private val inFront = MutableStateFlow(false)
     private var lastSwitch = 0L
+    /** Switched off, and the original icon is known to be back: nothing to look at any more. */
+    @Volatile private var restored = false
 
     private fun prefs() = app.getSharedPreferences("icon_color", Context.MODE_PRIVATE)
 
     @OptIn(FlowPreview::class)
     fun init(context: Context) {
         app = context.applicationContext
-        _enabled.value = prefs().getBoolean("enabled", true)
+        _enabled.value = prefs().getBoolean("enabled", false)
         // Song changes while LToTS is in the background.
         scope.launch {
             // Not while the screen is off: nobody sees the icon then, and every swap makes the
@@ -57,12 +59,13 @@ object IconColor {
             combine(DynamicColor.colors, ThemeState.config, inFront, _enabled, ScreenState.screenOn) { _, _, front, _, on -> !front && on }
                 .combine(com.ltots.app.audio.AudioEngine.isPlaying) { due, playing -> due && !playing }
                 .debounce(3_000)
-                .collect { due -> if (due && System.currentTimeMillis() - lastSwitch > MIN_GAP_MS) apply() }
+                .collect { due -> if (due && !(restored && !_enabled.value) && System.currentTimeMillis() - lastSwitch > MIN_GAP_MS) apply() }
         }
     }
 
     fun setEnabled(on: Boolean) {
         _enabled.value = on
+        restored = false
         prefs().edit().putBoolean("enabled", on).apply()
         if (!on && !inFront.value) apply()
     }
@@ -106,14 +109,14 @@ object IconColor {
 
     @Synchronized
     private fun apply() {
-        if (!::app.isInitialized || inFront.value) return
+        if (!::app.isInitialized || inFront.value || (!_enabled.value && restored)) return
         // (Turning the feature off still restores the original icon at once.)
         if (_enabled.value && playing()) return
         val want = if (_enabled.value) componentFor(variantFor(currentAccent())) else DEFAULT
         val pm = app.packageManager
         val all = listOf(DEFAULT) + (0 until COUNT).map { componentFor(it) }
         val on = all.filter { runCatching { isEnabled(pm, it) }.getOrDefault(false) }
-        if (on == listOf(want)) return
+        if (on == listOf(want)) { restored = want == DEFAULT; return }
         runCatching {
             // The new one first, so there's never a moment with no icon at all.
             pm.setComponentEnabledSetting(ComponentName(app, want), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)

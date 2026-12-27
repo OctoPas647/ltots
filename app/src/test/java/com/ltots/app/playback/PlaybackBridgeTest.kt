@@ -470,7 +470,17 @@ class PlaybackBridgeTest {
     private fun playing(on: Boolean, direct: Boolean = false) =
         AudioEngine.mirror(AudioEngine.PlayState(direct, on, null, false, false, false, StreamInfo()))
 
-    private fun idle(ms: Long) = ShadowLooper.idleMainLooper(ms, java.util.concurrent.TimeUnit.MILLISECONDS)
+    /** Time goes by, for the main thread and the one that works out the live spectrum. */
+    private fun idle(ms: Long) {
+        var left = ms
+        while (left > 0) {
+            val step = minOf(left, 4L)
+            ShadowLooper.idleMainLooper(step, java.util.concurrent.TimeUnit.MILLISECONDS)
+            Thread.getAllStackTraces().keys.filterIsInstance<android.os.HandlerThread>().filter { it.name == "ltots-spectrum" && it.isAlive }
+                .forEach { t -> runCatching { org.robolectric.Shadows.shadowOf(t.looper).idle() } }
+            left -= step
+        }
+    }
 
     @Test fun spectrumOnlyWhileSomeoneLooks() {
         val s = host.spectrum
@@ -504,6 +514,20 @@ class PlaybackBridgeTest {
         val done = s.frames
         idle(500)
         assertEquals(done, s.frames)
+    }
+
+    /** The song goes past LToTS untouched: like with the audio chip, there's nothing to look at. */
+    @Test fun noSpectrumOfSoundThatPassesBy() {
+        val s = host.spectrum
+        val viz = MortalBinder()
+        s.subscribe(viz, SpectrumStream.Params(48, 60))
+        AudioEngine.mirror(AudioEngine.PlayState(false, true, null, false, false, false, StreamInfo(), passedBy = true))
+        idle(200)
+        assertEquals(0, s.frames)
+        playing(true)
+        idle(200)
+        assertTrue(s.frames > 0)
+        s.unsubscribe(viz)
     }
 
     /** The screen's process ends without a word: no FFT after that, and the audio thread stops copying at once. */

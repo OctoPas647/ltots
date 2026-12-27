@@ -85,7 +85,7 @@ internal fun ScreenOnSettings() {
         sub = "The drifting colours stop where they are until you touch the screen. With nothing moving, the glass isn't redrawn at all.",
         enabled = rests,
     )
-    val visChoices = listOf(0, 60, 30, 15)
+    val visChoices = listOf(0, 60, 45, 30, 15)
     Text("Resting: visualizer", color = if (rests) pal.text else pal.textFaint, style = MaterialTheme.typography.bodyMedium)
     SegmentedToggle(
         visChoices.map { if (it == 0) "Same" else "$it fps" }, visChoices.indexOf(settings.restVisualizerFps).coerceAtLeast(0), Modifier.padding(vertical = 8.dp),
@@ -125,7 +125,8 @@ internal fun ScreenOffSettings() {
     SectionTitle("App settings · screen off")
     Text(
         "With the screen off, LToTS can trade a little sound detail for battery. Changes happen between songs, " +
-            "so nothing cuts out mid-song, and everything is back to full quality as soon as you open LToTS.",
+            "so nothing cuts out mid-song (with Unrestricted EQ on they happen at once, a short gap: it would go on using the processor " +
+            "until the song ends), and everything is back to full quality as soon as you open LToTS.",
         color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp),
     )
 
@@ -135,7 +136,8 @@ internal fun ScreenOffSettings() {
     ) { i -> AudioEngine.updateSettings { it.copy(screenOffEq = ScreenOffEq.entries[i]) } }
     Text(
         when (settings.screenOffEq) {
-            ScreenOffEq.SAME -> "Your exact EQ. LToTS processes it (or pre-renders it, below), so the processor does more work."
+            ScreenOffEq.SAME -> "Your exact EQ. LToTS processes it (or pre-renders it, below), so the processor does more work. " +
+                (if (settings.batteryEq) "Only with Unrestricted EQ on: otherwise the phone's own EQ plays it with the screen on too." else "")
             ScreenOffEq.FIVE_BAND -> "The phone's own EQ plays a 5-band version of your curve, so the audio chip plays by itself and the " +
                 "processor sleeps. Broad shapes (more bass, brighter, a scooped middle) carry over; narrow cuts don't. " +
                 "If the phone's EQ can't be used, your exact EQ plays instead."

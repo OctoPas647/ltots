@@ -5,6 +5,7 @@ import android.net.Uri
 import com.ltots.app.data.Store
 import com.ltots.app.data.Track
 import com.ltots.app.lyrics.SongMatch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -85,17 +86,28 @@ object MelodyIndex {
             val list = entries().toMutableList()
             val have = list.filter { it.fromPhone }.map { key(it.title, it.artist) }.toHashSet()
             var added = 0
-            for (t in tracks) {
-                if (!keepGoing()) break
-                currentCoroutineContext().ensureActive()
-                val artist = t.artist.takeIf { it != Track.UNKNOWN } ?: ""
-                if (key(t.title, artist) in have) continue
-                val pcm = runCatching { ClipLoader.decode(context, t.uri, maxSeconds = 30, startSec = t.durationMs / 3000.0) }.getOrNull() ?: continue
-                val tune = Melody.contour(pcm)
-                if (Melody.voiced(tune) >= Melody.MIN_VOICED) { list += Entry(t.title, artist, tune, fromPhone = true); have += key(t.title, artist) }
-                if (++added % 25 == 0) write(list, lastChartUpdate())
+            var unsaved = 0
+            try {
+                for (t in tracks) {
+                    if (!keepGoing()) break
+                    currentCoroutineContext().ensureActive()
+                    val artist = t.artist.takeIf { it != Track.UNKNOWN } ?: ""
+                    if (key(t.title, artist) in have) continue
+                    val pcm = runCatching { ClipLoader.decode(context, t.uri, maxSeconds = 30, startSec = t.durationMs / 3000.0) }.getOrNull() ?: continue
+                    val tune = try {
+                        Melody.contourInBackground(pcm, keepGoing)
+                    } catch (e: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        break // told to stop, not cancelled
+                    }
+                    if (Melody.voiced(tune) >= Melody.MIN_VOICED) { list += Entry(t.title, artist, tune, fromPhone = true); have += key(t.title, artist) }
+                    unsaved++
+                    if (++added % 25 == 0) { write(list, lastChartUpdate()); unsaved = 0 }
+                }
+            } finally {
+                // Stopped or cancelled half-way too: what was heard isn't heard again.
+                if (unsaved > 0) write(list, lastChartUpdate())
             }
-            if (added > 0) write(list, lastChartUpdate())
         }
     }
 
@@ -107,7 +119,7 @@ object MelodyIndex {
         val found = runCatching { search(q) }.getOrDefault(emptyList()).take(max)
         val dir = File(context.cacheDir, "melody-now").apply { mkdirs() }
         try {
-            found.mapNotNull { (t, a, url) -> runCatching { hear(context, url, dir) }.getOrNull()?.let { Entry(t, a, it) } }
+            found.mapNotNull { (t, a, url) -> currentCoroutineContext().ensureActive(); runCatching { hear(context, url, dir) }.getOrNull()?.let { Entry(t, a, it) } }
         } finally { dir.deleteRecursively() }
     }
 
@@ -117,7 +129,7 @@ object MelodyIndex {
         try { c.inputStream.use { inp -> f.outputStream().use { inp.copyTo(it) } } } finally { c.disconnect() }
         val pcm = ClipLoader.decode(context, Uri.fromFile(f), maxSeconds = 30)
         f.delete()
-        return Melody.contour(pcm).takeIf { Melody.voiced(it) >= Melody.MIN_VOICED }
+        return Melody.contourInBackground(pcm).takeIf { Melody.voiced(it) >= Melody.MIN_VOICED }
     }
 
     private fun get(url: String): String {

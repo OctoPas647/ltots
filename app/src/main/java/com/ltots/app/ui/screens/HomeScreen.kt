@@ -123,12 +123,8 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
     LaunchedEffect(Unit) {
         YtmAccount.load()
         // The history file can be big: read off the main thread (it froze the first screen).
+        // (The download engine isn't unpacked for this page: the first download, or the Get tab, does that.)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ListenHistory.ensureLoaded() }
-        // Download buttons are on this page: get the download engine ready ahead of the first tap,
-        // but only once the page has settled (unpacking it right at start-up held up the first
-        // screens; a tap before then readies it by itself).
-        kotlinx.coroutines.delay(4_000)
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.ltots.app.download.Engine.ensureReady() }
     }
     LaunchedEffect(account) { Recommender.load(context) }
     // Popular music (charts, new albums, radios) for the chosen country.
@@ -150,7 +146,6 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
         radioSongs = null
         radio?.let { r -> radioSongs = runCatching { com.ltots.app.recs.Discover.radioSongs(r) }.getOrDefault(emptyList()) }
     }
-    LaunchedEffect(feed) { feed?.shelves?.firstOrNull()?.songs?.let { SongPreview.warmUp(it.map { r -> r.song }) } }
     LaunchedEffect(preview.error) { preview.error?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); SongPreview.clearError() } }
 
     // The phone's songs, for the parts that play straight away.

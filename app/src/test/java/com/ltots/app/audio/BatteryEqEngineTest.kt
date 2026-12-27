@@ -29,6 +29,8 @@ class BatteryEqEngineTest {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         Store.init(ctx)
         AudioEngine.init(ctx)
+        assertTrue("the phone's EQ is the default", com.ltots.app.data.AppSettings().batteryEq)
+        AudioEngine.updateSettings { it.copy(batteryEq = false) }
         player = AudioEngine.buildPlayer(ctx)
         settle()
         assertTrue("player has an audio session", player.audioSessionId > 0)

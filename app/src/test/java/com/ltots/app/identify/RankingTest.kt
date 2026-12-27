@@ -122,6 +122,33 @@ class RankingTest {
         assertTrue(Identifier.spanWindows(20 * ClipAudio.RATE, emptyList()).isEmpty())
     }
 
+    @Test fun aRecognisedSongKeepsItsRowWithoutYoutube() {
+        val id = sound("Love", "Artist A").copy(coverUrl = "cover", album = "Album")
+        val rows = Ranking.suggestions(listOf(id), mapOf(id.key to listOf(song("x", "Love Story", "Artist A"))))
+        assertEquals("Love", rows[0].title)
+        assertEquals(null, rows[0].song)
+        assertEquals("cover", rows[0].coverUrl)
+        assertEquals("x", rows[1].song?.videoId)
+        assertTrue(rows[1].confidence < rows[0].confidence)
+        assertTrue(Ranking.exact(id, song("y", "Artist A - Love (Official Video)", "Uploads")))
+        assertTrue(!Ranking.exact(id, song("z", "Love Story", "Artist A")))
+    }
+
+    @Test fun searchesUnderSeveralNames() {
+        val q = Ranking.queries(sound("Song (feat. B) [Remix]", "Artist A & B"))
+        assertTrue(q.toString(), q.containsAll(listOf("Artist A Song", "Song Artist A")))
+        assertTrue(q.none { "feat" in it || "Remix" in it })
+        assertEquals(q.size, q.distinct().size)
+    }
+
+    @Test fun catalogueEntries() {
+        val o = org.json.JSONObject("""{"results":[{"trackName":"Other","artistName":"Artist A"},{"trackName":"Song (feat. B)","artistName":"Artist A & B","collectionName":"Al","artworkUrl100":"https://a/100x100bb.jpg","previewUrl":"p","releaseDate":"2026-12-19T00:00:00Z"}]}""")
+        val e = SongCatalog.best(sound("Song", "Artist A"), SongCatalog.itunes(o))!!
+        assertEquals("https://a/600x600bb.jpg", e.coverUrl)
+        assertEquals("2026", e.year)
+        assertEquals(null, SongCatalog.deezer(org.json.JSONObject("""{"error":{"code":800}}""")))
+    }
+
     @Test fun lyricsCleanup() {
         val t = Lyricist.cleanup(listOf("♪ I got a feeling ♪", "Thanks for watching!", "I got a feeling", "that tonight's gonna be a good night"))
         assertEquals("I got a feeling / that tonight's gonna be a good night", t)

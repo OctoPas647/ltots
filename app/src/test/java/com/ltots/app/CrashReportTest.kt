@@ -47,6 +47,37 @@ class CrashReportTest {
         assertTrue(bare, "UI at the time" !in bare)
     }
 
+    /** Steps keep the moment they were taken, though the time is only written out for a report. */
+    @Test fun stepsSayWhenTheyHappened() {
+        CrashReport.clearUi()
+        val before = System.currentTimeMillis()
+        CrashReport.step("a step")
+        val after = System.currentTimeMillis()
+        Thread.sleep(50)
+        val line = CrashReport.uiSection().lines().single { "a step" in it }
+        val clock = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.ROOT)
+        assertTrue(line, (before..after).any { line == "  ${clock.format(java.util.Date(it))}  a step" })
+        CrashReport.clearUi()
+    }
+
+    /** Many threads leave steps while reports are written: no lost line, no garbled time. */
+    @Test fun stepsAndReportsFromManyThreads() {
+        CrashReport.clearUi()
+        val bad = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val good = Regex("""  \d\d:\d\d:\d\d\.\d{3}  t\d+ \d+""")
+        val threads = List(4) { t ->
+            Thread {
+                repeat(200) { i ->
+                    CrashReport.step("t$t $i")
+                    if (i % 10 == 0) bad += CrashReport.uiSection().lines().filter { Regex("""t\d+ \d+$""").containsMatchIn(it) && !good.matches(it) }
+                }
+            }.apply { start() }
+        }
+        threads.forEach { it.join() }
+        assertTrue(bad.toString(), bad.isEmpty())
+        CrashReport.clearUi()
+    }
+
     /** The handler stands in for Android's own, so the stack trace has to be in logcat because of it. */
     @Test fun aCrashIsInLogcatToo() {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()

@@ -1,6 +1,8 @@
 package com.ltots.app.ui.screens
 
+import android.content.Context
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
@@ -27,6 +30,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ltots.app.audio.AudioEngine
 import com.ltots.app.data.AppSettings
+import com.ltots.app.data.GenreFinder
+import com.ltots.app.data.SongKinds
 import com.ltots.app.data.LibraryFilter
 import com.ltots.app.data.LocalLibrary
 import com.ltots.app.data.Track
@@ -36,6 +41,11 @@ import com.ltots.app.moods.MoodIndex
 import com.ltots.app.prep.LibraryPrep
 import com.ltots.app.ui.components.Pill
 import com.ltots.app.ui.theme.LocalPalette
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * The Library's filter: only popular songs (hits, the user's most played, or both), and
@@ -107,6 +117,53 @@ private fun ToggleRow(title: String, sub: String, on: Boolean, onChange: (Boolea
 }
 
 /**
+ * Going through the library for things LToTS can't know by itself: only when asked to. It carries on
+ * while other pages are open, and ends with the app or when it's stopped.
+ */
+internal object LibraryScans {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + com.ltots.app.CrashReport.guard("library scan"))
+    private var genres: Job? = null
+    private var kinds: Job? = null
+
+    fun findGenres(tracks: List<Track>) {
+        if (genres?.isActive != true) genres = scope.launch { GenreFinder.find(tracks) }
+    }
+
+    fun findNonSongs(context: Context, tracks: List<Track>) {
+        val app = context.applicationContext
+        if (kinds?.isActive != true) kinds = scope.launch { SongKinds.classify(app, tracks) }
+    }
+
+    fun stop() { genres?.cancel(); kinds?.cancel() }
+}
+
+/**
+ * Above the songs, while there's something to find out: the genres of songs not looked up yet, and
+ * whether files nobody is sure about are songs at all. Nothing to do: it isn't there.
+ */
+@Composable
+internal fun LibraryScanBar(songs: List<Track>, all: List<Track>, noGenreYet: Int, ai: Boolean) {
+    val context = LocalContext.current
+    val pal = LocalPalette.current
+    val lookingUp by GenreFinder.busy.collectAsStateWithLifecycle()
+    val listening by SongKinds.progress.collectAsStateWithLifecycle()
+    val verdicts by SongKinds.verdicts.collectAsStateWithLifecycle()
+    val unsure = remember(all, verdicts, ai) { SongKinds.unheard(all, verdicts, ai).size }
+    if (noGenreYet == 0 && unsure == 0 && !lookingUp && listening == null) return
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 6.dp).horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val p = listening
+        if (lookingUp) Text("Looking up genres… $noGenreYet left", color = pal.textDim, style = MaterialTheme.typography.bodySmall)
+        else if (noGenreYet > 0) Pill("Find genres ($noGenreYet)", false, { LibraryScans.findGenres(songs) })
+        if (p != null) Text("Checking files… ${p.done} of ${p.total}", color = pal.textDim, style = MaterialTheme.typography.bodySmall)
+        else if (unsure > 0) Pill("Find non-songs ($unsure)", false, { LibraryScans.findNonSongs(context, all) })
+        if (lookingUp || p != null) Pill("Stop", false, { LibraryScans.stop() })
+    }
+}
+
+/**
  * Sets up and shows the mood listener behind AI albums and themes: download the model, listen
  * to the library (now, or while charging), and how far it has got.
  */
@@ -151,7 +208,7 @@ internal fun MoodsCard(compact: Boolean = false) {
             }
             missing > 0 -> {
                 Text(
-                    "$missing songs not listened to yet. It happens by itself while the phone charges, or now (uses some battery).",
+                    "$missing songs not listened to yet. Listening takes a while and uses some battery: best on the charger.",
                     color = pal.textDim, style = MaterialTheme.typography.bodySmall,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

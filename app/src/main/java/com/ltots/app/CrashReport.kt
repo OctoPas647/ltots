@@ -57,8 +57,8 @@ object CrashReport {
 
     private val state = java.util.concurrent.ConcurrentHashMap<String, String>()
     private const val TRAIL_SIZE = 30
-    private val trail = ArrayDeque<String>(TRAIL_SIZE)
-    private val clock = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.ROOT)
+    private class Step(val timeMs: Long, val text: String)
+    private val trail = ArrayDeque<Step>(TRAIL_SIZE)
 
     /** Guards [dirty] and [summaryDirty], and wakes the thread that saves them ([startPersister]). */
     private val saver = Object()
@@ -82,13 +82,16 @@ object CrashReport {
         saver.notifyAll()
     }
 
-    /** One step the person took or the UI went through ("tab HOME → LIBRARY (swipe)"); the last 30 are kept. */
+    /**
+     * One step the person took or the UI went through ("tab HOME → LIBRARY (swipe)"); the last 30
+     * are kept. Called on the main thread, so it only notes the time: writing it out (the first
+     * SimpleDateFormat loads the phone's locale data) is left to [uiSection].
+     */
     fun step(event: String) {
+        val at = System.currentTimeMillis()
         synchronized(trail) {
-            // SimpleDateFormat isn't thread-safe: only used under this lock.
-            val line = runCatching { clock.format(java.util.Date()) }.getOrDefault("?") + "  " + event
             if (trail.size == TRAIL_SIZE) trail.removeFirst()
-            trail.addLast(line)
+            trail.addLast(Step(at, event))
         }
         changed(summary = false)
     }
@@ -117,7 +120,9 @@ object CrashReport {
         keys.forEach { appendLine("  $it: ${state[it]}") }
         if (steps.isNotEmpty()) {
             appendLine("Last steps (oldest first):")
-            steps.forEach { appendLine("  $it") }
+            // Its own: SimpleDateFormat isn't thread-safe, and a crash can come while the trail is saved.
+            val clock = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.ROOT)
+            steps.forEach { appendLine("  ${clock.format(java.util.Date(it.timeMs))}  ${it.text}") }
         }
         appendLine()
     }
@@ -174,6 +179,9 @@ object CrashReport {
     private fun startPersister(app: Application) {
         Thread({
             val am = app.getSystemService(ActivityManager::class.java)
+            // Looked up once: getFilesDir takes a lock of the app's context that the main thread
+            // needs too, and this thread runs at the lowest priority.
+            val file = trailFile(app)
             try {
                 while (true) {
                     synchronized(saver) { while (!dirty && !summaryDirty) saver.wait() }
@@ -184,7 +192,7 @@ object CrashReport {
                         trailToo = dirty; dirty = false
                         summaryToo = summaryDirty; summaryDirty = false
                     }
-                    if (trailToo) runCatching { trailFile(app).writeText(uiSection()) }
+                    if (trailToo) runCatching { file.writeText(uiSection()) }
                     if (summaryToo) runCatching { am.setProcessStateSummary(summary().toByteArray()) }
                     saves++
                 }

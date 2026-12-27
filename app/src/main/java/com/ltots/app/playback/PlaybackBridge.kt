@@ -99,11 +99,11 @@ object PlaybackBridge {
     /** A piece of the state; [read] turns it into JSON, [changes] says when it may have changed. */
     enum class Section(internal val changes: () -> Flow<*>, internal val read: () -> JSONObject) {
         PLAY(
-            { with(AudioEngine) { merge(direct, isPlaying, songUri, batteryEqActive, screenOffModes, streamInfo) } },
+            { with(AudioEngine) { merge(direct, passedBy, isPlaying, songUri, batteryEqActive, screenOffModes, streamInfo) } },
             {
                 val s = AudioEngine.playState()
                 JSONObject().put("direct", s.direct).put("playing", s.playing).putOpt("uri", s.uri?.toString())
-                    .put("batteryEq", s.batteryEq).put("offModes", s.screenOffModes).put("bassBlocked", s.bassBlocked)
+                    .put("batteryEq", s.batteryEq).put("offModes", s.screenOffModes).put("bassBlocked", s.bassBlocked).put("passedBy", s.passedBy)
                     .put("info", JSONArray().put(s.info.sampleRate).put(s.info.channels).put(s.info.inputEncoding).put(s.info.outputEncoding))
             },
         ),
@@ -118,8 +118,8 @@ object PlaybackBridge {
             },
         ),
         OUTPUT(
-            { merge(AudioEngine.output.device, AudioEngine.output.bitPerfectStatus) },
-            { with(AudioEngine.output) { JSONObject().put("name", device.value.name).put("kind", device.value.kind.name).put("bitPerfect", bitPerfectStatus.value) } },
+            { merge(AudioEngine.output.device, AudioEngine.output.bitPerfectStatus, AudioEngine.output.delayMs) },
+            { with(AudioEngine.output) { JSONObject().put("name", device.value.name).put("kind", device.value.kind.name).put("bitPerfect", bitPerfectStatus.value).put("delay", delayMs.value) } },
         ),
         PHONE_EQ({ AudioEngine.phoneEq.status }, { phoneEqJson(AudioEngine.phoneEq.status.value) }),
         POWER({ PowerStats.session }, { JSONObject().putOpt("s", PowerStats.session.value?.let { PowerStats.json(it) }) }),
@@ -259,7 +259,7 @@ object PlaybackBridge {
                     AudioEngine.PlayState(
                         o.getBoolean("direct"), o.getBoolean("playing"), o.optString("uri").takeIf { it.isNotEmpty() }?.let(Uri::parse),
                         o.getBoolean("batteryEq"), o.getBoolean("offModes"), o.getBoolean("bassBlocked"),
-                        StreamInfo(i.getInt(0), i.getInt(1), i.getInt(2), i.getInt(3)),
+                        StreamInfo(i.getInt(0), i.getInt(1), i.getInt(2), i.getInt(3)), o.optBoolean("passedBy"),
                     )
                 )
             }
@@ -267,7 +267,7 @@ object PlaybackBridge {
                 if (o.has("key")) o.getString("key") else null, o.optJSONObject("profile")?.let { Json.profile(it) },
                 Json.eq(o.getJSONObject("eq")), o.getInt("cents"), o.getDouble("speed").toFloat(), o.getBoolean("tape"),
             )
-            Section.OUTPUT -> AudioEngine.output.show(o.getString("name"), OutputDevice.Kind.valueOf(o.getString("kind")), o.getString("bitPerfect"))
+            Section.OUTPUT -> AudioEngine.output.show(o.getString("name"), OutputDevice.Kind.valueOf(o.getString("kind")), o.getString("bitPerfect"), o.getInt("delay"))
             Section.PHONE_EQ -> AudioEngine.phoneEq.show(phoneEqOf(o))
             Section.POWER -> PowerStats.show(o.optJSONObject("s")?.let { PowerStats.parse(it) })
             Section.TIMER -> SleepTimer.show(if (o.has("ends")) SleepTimer.State(o.getLong("ends"), o.getBoolean("finishing"), o.getBoolean("fading")) else null)

@@ -55,9 +55,10 @@ class LookColoursTest {
         assertEquals(t, Json.theme(JSONObject(Json.theme(t).toString())))
     }
 
-    @Test fun oldThirtyFpsMovesTo120Once() {
+    @Test fun oldThirtyFpsMovesToTheDefaultOnce() {
         val old = JSONObject().put("vfps", 30).put("vfpsV", 2)
-        assertEquals(120, Json.theme(old).visualizerFps)
+        assertEquals(45, Json.theme(old).visualizerFps)
+        for (rate in listOf(0, 45, 60, 120)) assertEquals(rate, Json.theme(JSONObject().put("vfps", rate).put("vfpsV", 3)).visualizerFps)
         val picked = JSONObject(Json.theme(ThemeConfig(visualizerFps = 30)).toString())
         assertEquals(30, Json.theme(picked).visualizerFps)
     }

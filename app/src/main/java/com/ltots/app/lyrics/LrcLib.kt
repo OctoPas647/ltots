@@ -1,5 +1,9 @@
 package com.ltots.app.lyrics
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.FileNotFoundException
@@ -10,19 +14,24 @@ import java.net.URLEncoder
 /**
  * LRCLIB (lrclib.net): a free, open lyrics database with time-synced lyrics. No account or key.
  * Only the song's name, artist, album and length are sent.
+ *
+ * Every call waits for the network on [Dispatchers.IO], whoever makes it, and can be cancelled
+ * between requests and while waiting for a busy service.
  */
-class LrcLib(private val base: String = "https://lrclib.net/api") {
+class LrcLib(private val base: String = "https://lrclib.net/api", private val busyWaitMs: Long = 1_200) {
     class NetworkError(msg: String, cause: Throwable? = null) : Exception(msg, cause)
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     /** One retry when the service says it's busy. */
-    private fun fetch(url: String): String? = try {
-        fetchOnce(url)
+    private suspend fun fetch(url: String): String? = try {
+        request(url)
     } catch (e: Busy) {
-        Thread.sleep(1200)
-        try { fetchOnce(url) } catch (e2: Busy) { throw NetworkError(e2.message ?: "busy") }
+        delay(busyWaitMs)
+        try { request(url) } catch (e2: Busy) { throw NetworkError(e2.message ?: "busy") }
     }
+
+    private suspend fun request(url: String): String? = withContext(Dispatchers.IO) { fetchOnce(url) }
 
     private class Busy(msg: String) : Exception(msg)
 
@@ -62,7 +71,7 @@ class LrcLib(private val base: String = "https://lrclib.net/api") {
     )
 
     /** Exact lookup by name, artist and length. */
-    fun get(artist: String, title: String, album: String?, durationSec: Long?): Candidate? {
+    suspend fun get(artist: String, title: String, album: String?, durationSec: Long?): Candidate? {
         val url = buildString {
             append(base).append("/get?artist_name=").append(enc(artist)).append("&track_name=").append(enc(title))
             if (!album.isNullOrBlank()) append("&album_name=").append(enc(album))
@@ -72,7 +81,7 @@ class LrcLib(private val base: String = "https://lrclib.net/api") {
     }
 
     /** Free search; results are checked by [SongMatch] before use. */
-    fun search(artist: String?, title: String): List<Candidate> {
+    suspend fun search(artist: String?, title: String): List<Candidate> {
         val url = if (artist != null) "$base/search?track_name=${enc(title)}&artist_name=${enc(artist)}"
         else "$base/search?q=${enc(title)}"
         val body = fetch(url) ?: return emptyList()
@@ -84,32 +93,45 @@ class LrcLib(private val base: String = "https://lrclib.net/api") {
      * Finds lyrics for [q]: exact lookups first, then searches. A synced result is preferred;
      * plain lyrics are used only when no trustworthy synced version is available.
      */
-    fun find(q: SongQuery): Pair<Candidate, String>? {
+    suspend fun find(q: SongQuery): Pair<Candidate, String>? {
         return findStrict(q)
     }
 
     /**
      * For edits and re-uploads ("Rather Be (But it hits different)" by some channel): searches
      * by the song's own name alone and accepts an exact name match even when the length and
-     * artist differ. The caller must not trust its timings for this file.
+     * artist differ. The caller must not trust its timings for this file. Throws [NetworkError]
+     * when it never got through at all.
      */
-    fun findLoose(q: SongQuery): Pair<Candidate, String>? {
+    suspend fun findLoose(q: SongQuery): Pair<Candidate, String>? {
         val base = SongMatch.baseTitle(q.title)
         val dash = Regex("""\s+[-–—]\s+""").split(base, limit = 2)
         val titles = LinkedHashSet<String>().apply { if (dash.size == 2) add(SongMatch.baseTitle(dash[1])); add(base) }
         val artist = q.artist?.takeIf { it.isNotBlank() && !it.equals("<unknown>", true) }?.let(SongMatch::mainArtist)
+        var reached = false
+        var lastError: NetworkError? = null
         for (t in titles) {
             val runs = listOfNotNull(artist?.let { it to t }, (if (dash.size == 2) SongMatch.mainArtist(dash[0]) to t else null), null to t)
             for ((a, title) in runs) {
-                val results = runCatching { search(a, title) }.getOrNull() ?: continue
+                val results = try {
+                    search(a, title).also { reached = true }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: NetworkError) {
+                    lastError = e
+                    continue
+                } catch (e: Exception) {
+                    continue // an answer that makes no sense
+                }
                 val c = SongMatch.pickLoose(q, a ?: artist, title, results) ?: continue
                 return c to "${c.artist} — ${c.title}"
             }
         }
+        if (!reached) lastError?.let { throw it }
         return null
     }
 
-    private fun findStrict(q: SongQuery): Pair<Candidate, String>? {
+    private suspend fun findStrict(q: SongQuery): Pair<Candidate, String>? {
         val secs = (q.durationMs / 1000).takeIf { it > 0 }
         val tries = SongMatch.interpretations(q)
         var reached = false
@@ -117,7 +139,7 @@ class LrcLib(private val base: String = "https://lrclib.net/api") {
         var best: Pair<Candidate, String>? = null
         var bestScore = 0.0
 
-        fun <T> attempt(block: () -> T): T? = try {
+        suspend fun <T> attempt(block: suspend () -> T): T? = try {
             block().also { reached = true }
         } catch (e: NetworkError) {
             lastError = e; null

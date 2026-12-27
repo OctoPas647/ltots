@@ -3,6 +3,7 @@ package com.ltots.app.playback
 import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
@@ -12,6 +13,7 @@ import android.os.SystemClock
 import androidx.media3.common.util.UnstableApi
 import com.ltots.app.audio.Analyzer
 import com.ltots.app.audio.AudioEngine
+import com.ltots.app.audio.NativeDsp
 import com.ltots.app.audio.Spectrum
 import com.ltots.app.audio.SpectrumFrame
 import kotlinx.coroutines.CoroutineScope
@@ -29,10 +31,13 @@ import kotlinx.coroutines.launch
  * It only exists while someone looks: a visualizer that opens subscribes with a binder of its
  * own, and closing it, leaving LToTS or Android ending the screen's process (the binder's
  * [IBinder.DeathRecipient]) unsubscribes it. The audio thread then stops copying samples and no
- * FFT runs. In between, nothing runs while the music is paused, the audio chip plays by itself
- * (there's no signal to show) or the screen is off.
+ * FFT runs. In between, nothing runs while the music is paused, the sound doesn't pass through
+ * LToTS (the audio chip plays by itself, or there's nothing to do to it) or the screen is off.
  *
- * Main thread (the player's position is read there), except [Watcher.binderDied].
+ * The frames are worked out on a thread of their own, on the efficiency cores, so the player's
+ * (main) thread is never held up by them. It never asks the player anything either: where the
+ * song is comes from [AudioEngine.visualClockMs]. Everything else here is on the main thread,
+ * except [Watcher.binderDied].
  */
 @UnstableApi
 internal class SpectrumStream {
@@ -50,50 +55,53 @@ internal class SpectrumStream {
     private val main = Handler(Looper.getMainLooper())
     private val watchers = LinkedHashMap<IBinder, Watcher>()
     private var follow: Job? = null
-    private var running = false
+    @Volatile private var running = false
+    /** Where the frames are made; there only while someone watches. */
+    private var worker: HandlerThread? = null
+    private var workHandler: Handler? = null
 
     val watching: Int get() = watchers.size
     /** Frames worked out so far (tests: none without a watcher). */
-    var frames = 0L
+    @Volatile var frames = 0L
         private set
 
-    private inner class Watcher(val sink: IBinder, var params: Params) : IBinder.DeathRecipient, Runnable {
+    private inner class Watcher(val sink: IBinder, @Volatile var params: Params, private val work: Handler) : IBinder.DeathRecipient, Runnable {
+        // Only touched on the worker thread, from its first frame on.
         private var analyzer = Analyzer(AudioEngine.tap, params.bands)
         private val release = AudioEngine.tap.watch()
         private var dueMs = 0.0
+        @Volatile private var closed = false
 
-        fun change(p: Params) {
-            if (p.bands != params.bands) analyzer = Analyzer(AudioEngine.tap, p.bands)
-            params = p
-        }
+        fun change(p: Params) { params = p }
 
         fun start() {
-            main.removeCallbacks(this)
-            dueMs = SystemClock.uptimeMillis().toDouble()
-            main.post(this)
+            work.removeCallbacks(this)
+            work.post(this)
         }
 
-        fun stop() = main.removeCallbacks(this)
+        fun stop() = work.removeCallbacks(this)
 
         override fun run() {
-            if (!running || watchers[sink] !== this) return
+            if (!running || closed) return
             val p = params
-            val f = analyzer.update(AudioEngine.positionMs * 1000L, true, pre = p.pre, wave = p.wave)
-            frames++
+            if (p.bands != analyzer.bands) analyzer = Analyzer(AudioEngine.tap, p.bands)
+            val f = analyzer.update(AudioEngine.visualClockMs() * 1000L, true, pre = p.pre, wave = p.wave)
+            synchronized(this@SpectrumStream) { frames++ }
             val data = Parcel.obtain()
             try {
                 write(data, f, p.pre, p.wave)
                 // One way: a screen that's busy (or stuck) never holds up the player's thread.
                 sink.transact(FRAME, data, null, IBinder.FLAG_ONEWAY)
             } catch (_: RemoteException) {
-                unsubscribe(sink)
+                main.post { if (watchers[sink] === this) unsubscribe(sink) }
                 return
             } finally {
                 data.recycle()
             }
             val now = SystemClock.uptimeMillis()
             dueMs = maxOf(dueMs + 1000.0 / p.fps, now.toDouble())
-            main.postAtTime(this, dueMs.toLong().coerceAtLeast(now + 1))
+            if (closed || !running) return
+            work.postAtTime(this, dueMs.toLong().coerceAtLeast(now + 1))
         }
 
         /** The screen's process ended. The audio thread stops copying right here, on the binder's thread. */
@@ -103,6 +111,7 @@ internal class SpectrumStream {
         }
 
         fun close() {
+            closed = true
             stop()
             release()
             runCatching { sink.unlinkToDeath(this, 0) }
@@ -112,17 +121,21 @@ internal class SpectrumStream {
     /** [sink] gets frames from now on (or, already subscribed, other ones). */
     fun subscribe(sink: IBinder, params: Params) {
         watchers[sink]?.let { it.change(params); return }
-        val w = Watcher(sink, params)
+        val w = Watcher(sink, params, workHandler ?: startWorker())
         try {
             sink.linkToDeath(w, 0)
         } catch (_: RemoteException) {
             w.close() // gone already
+            if (watchers.isEmpty()) stopWorker()
             return
         }
         watchers[sink] = w
         if (running) w.start()
         if (follow == null) follow = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
-            combine(AudioEngine.isPlaying, AudioEngine.direct, ScreenState.screenOn) { playing, direct, on -> playing && !direct && on }
+            combine(AudioEngine.isPlaying, AudioEngine.direct, AudioEngine.passedBy, ScreenState.screenOn) { _, _, _, _ ->
+                // (As they are now, all together: one that just changed may not have come through here yet.)
+                AudioEngine.isPlaying.value && !AudioEngine.direct.value && !AudioEngine.passedBy.value && ScreenState.screenOn.value
+            }
                 .distinctUntilChanged().collect { setRunning(it) }
         }
     }
@@ -132,6 +145,32 @@ internal class SpectrumStream {
         if (watchers.isEmpty()) {
             follow?.cancel(); follow = null
             running = false
+            main.removeCallbacks(clockTick)
+            stopWorker()
+        }
+    }
+
+    private fun startWorker(): Handler {
+        val t = object : HandlerThread("ltots-spectrum") {
+            // Not a hurry, but it has to keep up: an ordinary priority, on the small cores.
+            override fun onLooperPrepared() = NativeDsp.markCurrentThread(NativeDsp.THREAD_BACKGROUND)
+        }
+        t.start()
+        worker = t
+        return Handler(t.looper).also { workHandler = it }
+    }
+
+    private fun stopWorker() {
+        worker?.quitSafely()
+        worker = null
+        workHandler = null
+    }
+
+    /** The player's own clock and the phone's may drift apart by a hair: now and then they're put side by side. */
+    private val clockTick = object : Runnable {
+        override fun run() {
+            AudioEngine.syncClock()
+            main.postDelayed(this, CLOCK_MS)
         }
     }
 
@@ -139,11 +178,14 @@ internal class SpectrumStream {
 
     private fun setRunning(on: Boolean) {
         running = on
+        main.removeCallbacks(clockTick)
+        if (on) clockTick.run()
         for (w in watchers.values) if (on) w.start() else w.stop()
     }
 
     companion object {
         const val FRAME = IBinder.FIRST_CALL_TRANSACTION
+        private const val CLOCK_MS = 1_000L
 
         fun write(p: Parcel, f: SpectrumFrame, pre: Boolean, wave: Boolean) {
             p.writeInt((if (pre) 1 else 0) or (if (wave) 2 else 0))

@@ -18,7 +18,9 @@ import kotlin.math.pow
  *    ~20 ms so dragging a band never clicks;
  *  - knows which song it is processing (from Media3's stream metadata) and uses that song's
  *    own EQ from its first sample;
- *  - copies the signal before and after the EQ to the analyzer for the live view.
+ *  - copies the signal before and after the EQ to the analyzer for the live view;
+ *  - with nothing to change it only converts the samples (no trip through 64-bit), or isn't in the
+ *    path at all ([LToTSProcessorChain]).
  */
 @UnstableApi
 class EqProcessor(
@@ -64,11 +66,18 @@ class EqProcessor(
      */
     var drivesCores = false
 
+    /** Whether this stage can be left out of the path (set by [LToTSProcessorChain]; null: it's always in). */
+    internal var mayBypass: (() -> Boolean)? = null
+
+    /** A live view is open: the sound has to come past here for it. */
+    internal val watched: Boolean get() = analyzerTap.watching
+
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         val enc = inputAudioFormat.encoding
         if (enc != C.ENCODING_PCM_16BIT && enc != C.ENCODING_PCM_FLOAT &&
             enc != C.ENCODING_PCM_24BIT && enc != C.ENCODING_PCM_32BIT
         ) throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        if (mayBypass?.invoke() == true) return AudioFormat.NOT_SET
         return AudioFormat(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, C.ENCODING_PCM_FLOAT)
     }
 
@@ -83,6 +92,19 @@ class EqProcessor(
         // memory so the join stays seamless. A seek or format change starts clean.
         val gapless = newId != mediaId && streamMetadata.positionOffsetUs == 0L && !formatChanged
         mediaId = newId
+        if (!isActive) {
+            // Left out of the path: nothing comes through here. Only what the Sound page and the USB
+            // routing go by is noted, and the player's thread is put on its cores.
+            plan = null
+            fadingFrom = null
+            seenVersion = -1
+            if (fmt != AudioFormat.NOT_SET) {
+                analyzerTap.onFormat(sampleRate, channels, inEncoding, inEncoding)
+                analyzerTap.onFlush(streamMetadata.positionOffsetUs)
+            }
+            if (drivesCores) EfficiencyCores.onAudioThread()
+            return
+        }
         val newPlan = buildPlan(source.eqFor(mediaId), previous = if (gapless) plan else null)
         if (!gapless) newPlan.sections.forEach { it.reset() }
         plan = newPlan
@@ -149,8 +171,13 @@ class EqProcessor(
         }
         val frames = inputBuffer.remaining() / (inBytes * ch)
         val n = frames * ch
-        if (scratch.size < n) scratch = DoubleArray(n)
         if (outScratch.size < n) outScratch = FloatArray(n)
+        if (fadingFrom == null && plan!!.let { it.sections.isEmpty() && it.gain == 1.0 }) {
+            passOn(inputBuffer, n, frames)
+            if (timed) EfficiencyCores.onBlockDone(System.nanoTime() - started, frames * 1_000_000_000L / sampleRate)
+            return
+        }
+        if (scratch.size < n) scratch = DoubleArray(n)
         val x = scratch
         readAll(inputBuffer, x, n)
         // Skip any stray partial frame so the buffer is fully consumed.
@@ -217,6 +244,29 @@ class EqProcessor(
         if (timed) EfficiencyCores.onBlockDone(System.nanoTime() - started, frames * 1_000_000_000L / sampleRate)
     }
 
+    /** Nothing to change: the samples as they are, only as 32-bit float (which holds them exactly). */
+    private fun passOn(input: ByteBuffer, n: Int, frames: Int) {
+        val o = outScratch
+        readFloats(input, o, n)
+        input.position(input.limit())
+        val tap = analyzerTap
+        if (tap.watching) {
+            tap.prepareWrite()
+            val ch = channels
+            var i = 0
+            for (f in 0 until frames) {
+                var m = 0f
+                for (c in 0 until ch) m += o[i++]
+                m /= ch
+                tap.write(m, m)
+            }
+        }
+        tap.commit(frames)
+        val out = replaceOutputBuffer(n * 4).order(ByteOrder.nativeOrder())
+        out.asFloatBuffer().put(o, 0, n)
+        out.position(0).limit(n * 4)
+    }
+
     /**
      * Gain, then every filter section in turn, sample by sample. (Running all the sections
      * on one sample before moving on lets the processor overlap their work; it measured faster
@@ -249,6 +299,39 @@ class EqProcessor(
                 for (s in secs.indices) y = secs[s].process(y, c)
                 x[i] = y
                 i++
+            }
+        }
+    }
+
+    /** Like [readAll], straight to 32-bit float. */
+    private fun readFloats(b: ByteBuffer, x: FloatArray, n: Int) {
+        b.order(ByteOrder.LITTLE_ENDIAN)
+        when (inEncoding) {
+            C.ENCODING_PCM_16BIT -> {
+                if (shorts.size < n) shorts = ShortArray(n)
+                b.asShortBuffer().get(shorts, 0, n)
+                val s = shorts
+                for (i in 0 until n) x[i] = s[i] / 32768f
+            }
+            C.ENCODING_PCM_FLOAT -> {
+                b.asFloatBuffer().get(x, 0, n)
+                for (i in 0 until n) if (!x[i].isFinite()) x[i] = 0f
+            }
+            C.ENCODING_PCM_24BIT -> {
+                var pos = b.position()
+                for (i in 0 until n) {
+                    val lo = b.get(pos).toInt() and 0xFF
+                    val mid = b.get(pos + 1).toInt() and 0xFF
+                    val hi = b.get(pos + 2).toInt()
+                    x[i] = ((hi shl 16) or (mid shl 8) or lo) / 8388608f
+                    pos += 3
+                }
+            }
+            else -> {
+                if (ints.size < n) ints = IntArray(n)
+                b.asIntBuffer().get(ints, 0, n)
+                val s = ints
+                for (i in 0 until n) x[i] = s[i] / 2147483648f
             }
         }
     }

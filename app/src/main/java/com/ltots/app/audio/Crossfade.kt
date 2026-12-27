@@ -177,7 +177,7 @@ object Crossfade {
 
     internal fun buildGhost(context: Context): ExoPlayer {
         // Its own copy of the chain: the sound stays the same, and the main chain isn't touched.
-        val chain = LToTSProcessorChain(EqProcessor(AnalyzerTap(), AudioEngine), TimePitchProcessor(AudioEngine), OutputStage())
+        val chain = LToTSProcessorChain(EqProcessor(AnalyzerTap.unwatched(), AudioEngine), TimePitchProcessor(AudioEngine), OutputStage())
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
                 DefaultAudioSink.Builder(context).setAudioProcessorChain(chain)

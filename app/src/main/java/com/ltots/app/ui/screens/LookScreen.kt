@@ -76,6 +76,7 @@ import com.ltots.app.ui.theme.ThemeState
 import com.ltots.app.ui.theme.toArgbLong
 import com.ltots.app.ui.theme.toColor
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val swatches = listOf(
     0xFF8B6CFF, 0xFF5B3DF5, 0xFF3FD5FF, 0xFF00C8A0, 0xFF6CFFB0, 0xFFC6FF3D,
@@ -341,7 +342,7 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                         cfg.iconMode -> "Works with the cover: pick Around the cover or Behind the cover above."
                         cfg.visualizerFps == 0 -> "Needs the visualizer (Refresh rate below isn't Off): it listens through it."
                         else -> "The cover pumps on every beat, hardest on drops and big moments, like remix videos. " +
-                            "Each song's beats are worked out before it plays (the next songs in the queue as soon as one starts, the whole library while charging), " +
+                            "The song's beats are worked out while this is on screen (a moment, once per song), " +
                             "so it lands exactly on the beat — also while the phone's audio chip plays the song by itself."
                     },
                 )
@@ -425,17 +426,19 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                 Spacer(Modifier.height(8.dp))
                 Text("Refresh rate", color = LocalPalette.current.textDim, style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(30 to "30 fps", 60 to "60 fps", 120 to "120 fps", 0 to "Off").forEach { (f, l) ->
+                FlowPills {
+                    listOf(30 to "30 fps", 45 to "45 fps", 60 to "60 fps", 120 to "120 fps", 0 to "Off").forEach { (f, l) ->
                         Pill(l, cfg.visualizerFps == f, { set { it.copy(visualizerFps = f) } })
                     }
                 }
                 Text(
-                    "120 fps matches a 120 Hz screen. Lower uses a little less battery; Battery Saver caps it at 30. " +
+                    "45 looks smooth and is easy on the battery; 120 is only worth it on a 120 Hz screen and costs the most. Battery Saver caps it at 30. " +
                         "The visualizer stops completely with the screen off and sleeps while nothing is playing.",
                     color = LocalPalette.current.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp),
                 )
                 Spacer(Modifier.height(10.dp))
+                VisualSyncSlider()
+                Spacer(Modifier.height(4.dp))
                 Text("Detail", color = LocalPalette.current.textDim, style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -713,7 +716,7 @@ internal fun LookDot(t: ThemeConfig) {
 
 /**
  * The beat AI (Beat This!): finds beats more reliably than the classic tracker — through quiet
- * parts, breakdowns and tricky rhythms. Runs on the phone, before songs play.
+ * parts, breakdowns and tricky rhythms. Runs on the phone, for one song at a time, when asked to.
  */
 @Composable
 private fun BeatAiSetting() {
@@ -727,9 +730,9 @@ private fun BeatAiSetting() {
     Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Beat AI", color = pal.text)
         Text(
-            if (installed) "On: an on-device AI (Beat This!) finds the beats of each song before it plays — steady through breakdowns, quiet intros and tricky rhythms."
+            if (installed) "An on-device AI (Beat This!) that's steady through breakdowns, quiet intros and tricky rhythms. It takes the processor for a while, so it only hears the songs you ask it to; what it finds is kept."
             else "Without it, a classic beat tracker finds the beats (fast, good on steady music). The beat AI (Beat This!, $mb MB, works offline) " +
-                "keeps the beat through breakdowns, quiet parts and tricky rhythms. It runs before songs play: the next songs as soon as one starts, the rest while charging.",
+                "keeps the beat through breakdowns, quiet parts and tricky rhythms, for the songs you ask it to hear.",
             color = pal.textFaint, style = MaterialTheme.typography.bodySmall,
         )
         when {
@@ -737,20 +740,46 @@ private fun BeatAiSetting() {
             !installed -> Pill("Download beat AI ($mb MB)", true, {
                 val app = context.applicationContext
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + com.ltots.app.CrashReport.guard("beat AI download")).launch {
-                    val ok = runCatching { for (m in parts) com.ltots.app.identify.AiModels.download(m) }.isSuccess
-                    if (ok) {
-                        // The queue is the player's: read it on the main thread.
-                        val next = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                            com.ltots.app.audio.AudioEngine.upcomingUris(3)
-                        }
-                        com.ltots.app.audio.BeatIndex.request(app, next)
-                    }
+                    runCatching { for (m in parts) com.ltots.app.identify.AiModels.download(m) }
                 }
             })
-            else -> Pill("Remove beat AI", false, { parts.forEach { com.ltots.app.identify.AiModels.remove(it) } })
+            else -> FlowPills {
+                val song by com.ltots.app.audio.AudioEngine.songUri.collectAsStateWithLifecycle()
+                val busy by com.ltots.app.audio.BeatIndex.aiBusy.collectAsStateWithLifecycle()
+                val ready by com.ltots.app.audio.BeatIndex.ready.collectAsStateWithLifecycle()
+                val done = remember(song, ready) { song?.let { com.ltots.app.audio.BeatIndex.peek(it)?.byAi } == true }
+                Pill(
+                    when { busy != null -> "Listening…"; done -> "Done for this song"; else -> "Find this song's beats with AI" }, false,
+                    { song?.let { com.ltots.app.audio.BeatIndex.request(context, it, useAi = true) } },
+                    enabled = song != null && busy == null && !done,
+                )
+                Pill("Remove beat AI", false, { parts.forEach { com.ltots.app.identify.AiModels.remove(it) } })
+            }
         }
         models.error?.takeIf { e -> parts.any { e.startsWith(it.title) } }?.let { Text(it, color = pal.textFaint, style = MaterialTheme.typography.bodySmall) }
     }
+}
+
+/** Visual sync offset: moves everything drawn to the music a little later or sooner. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+internal fun VisualSyncSlider() {
+    val pal = LocalPalette.current
+    val settings by com.ltots.app.audio.AudioEngine.settings.collectAsStateWithLifecycle()
+    val delay by com.ltots.app.audio.AudioEngine.output.delayMs.collectAsStateWithLifecycle()
+    val now = settings.visualSyncOffsetMs
+    val max = com.ltots.app.data.MAX_VISUAL_SYNC_MS
+    fun set(ms: Int) = com.ltots.app.audio.AudioEngine.updateSettings { it.copy(visualSyncOffsetMs = ms) }
+    LabeledSlider(
+        "Visual sync offset", now.toFloat(), { v -> set((v / 5f).roundToInt() * 5) }, -max.toFloat()..max.toFloat(),
+        if (now == 0) "0 ms" else "%+d ms".format(Locale.ROOT, now),
+        onReset = { set(0) }, isDefault = now == 0,
+    )
+    Text(
+        "The visualizer and the beat wait for the sound by themselves (about $delay ms on what you're listening through now). " +
+            "If they still move before you hear it, drag right; if they're late, drag left.",
+        color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp),
+    )
 }
 
 /** Pages: swiping left and right between the tabs, or only moving with the bar. */

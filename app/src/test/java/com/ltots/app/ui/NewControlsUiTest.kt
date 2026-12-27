@@ -341,7 +341,7 @@ class NewControlsUiTest {
         shot("13b_look_glass_amoled")
     }
 
-    /** Battery EQ: the switch, its live status, and the phone's simplified curve on the EQ graph. */
+    /** Unrestricted EQ: off by default (the phone's EQ plays a simplified curve, shown on the graph), and on. */
     @Config(qualifiers = "w411dp-h2300dp-xxhdpi")
     @Test fun batteryEq() {
         rule.mainClock.autoAdvance = false
@@ -349,20 +349,26 @@ class NewControlsUiTest {
         tab("EQ")
         click("Genres"); click("Rock")
         tab("Profile")
-        click("Battery EQ (experimental)")
+        rule.onNodeWithText("Unrestricted EQ").assertExists()
         idle(1000)
         assertTrue(AudioEngine.settings.value.batteryEq)
         assertTrue("the phone's EQ is doing the work: ${AudioEngine.phoneEq.status.value}", AudioEngine.batteryEqActive.value)
         rule.onNodeWithText("Play a song to see whether it works on this phone.").assertExists()
         shot("16_profile_battery_eq")
         tab("EQ")
-        rule.onNodeWithText("Battery EQ is on", substring = true).assertExists()
+        rule.onNodeWithText("plays the dashed line", substring = true).assertExists()
         shot("17_eq_battery_curve")
-        // Off again: LToTS's own EQ is back.
-        tab("Profile")
-        click("Battery EQ (experimental)")
+        // Unrestricted: LToTS's own EQ, every band. It can be switched right here.
+        click("Unrestricted EQ")
         idle(1000)
+        assertTrue(!AudioEngine.settings.value.batteryEq)
         assertTrue(!AudioEngine.batteryEqActive.value)
+        rule.onNodeWithText("Every band plays exactly as drawn", substring = true).assertExists()
+        // And back, on the Profile tab.
+        tab("Profile")
+        click("Unrestricted EQ")
+        idle(1000)
+        assertTrue(AudioEngine.batteryEqActive.value)
     }
 
     /** Profile: screen-off EQ / pitch choices, pre-render, the sleep timer's settings and the battery card switch. */

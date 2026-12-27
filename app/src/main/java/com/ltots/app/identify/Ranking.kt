@@ -2,6 +2,14 @@ package com.ltots.app.identify
 
 import com.ltots.app.lyrics.SongMatch
 import com.ltots.app.ytm.YtSong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import kotlin.math.abs
 import kotlin.math.exp
 
@@ -25,7 +33,11 @@ data class Identity(
     val ytSong: YtSong? = null,
     /** Where in the clip its sound was recognised (seconds), for clips with several songs. */
     val heardAt: List<Double> = emptyList(),
+    /** The recording's international code, when Shazam says it: finds it in any catalogue. */
+    val isrc: String? = null,
 ) {
+    /** Recognised by its sound: this is the song, whether YouTube Music has it or not. */
+    val recognised: Boolean get() = clues.any { it.kind == Clue.Kind.SOUND || it.kind == Clue.Kind.SOUND_AI || it.kind == Clue.Kind.SOUND_SPEED }
     val key: String get() = Ranking.key(title, artist)
     val score: Double get() = Ranking.score(clues)
 }
@@ -103,6 +115,7 @@ object Ranking {
                 previewUrl = prev.previewUrl ?: i.previewUrl,
                 speed = prev.speed ?: i.speed,
                 ytSong = prev.ytSong ?: i.ytSong,
+                isrc = prev.isrc ?: i.isrc,
                 clues = prev.clues + i.clues,
                 heardAt = (prev.heardAt + i.heardAt).distinct().sorted(),
             )
@@ -129,8 +142,39 @@ object Ranking {
     }
 
     /**
+     * Whether [s] is really this song: a song that only [fit]s may be another one by the same
+     * artist ("Love Story" for "Love"), which matters for a release YouTube Music doesn't have yet.
+     */
+    fun exact(id: Identity, s: YtSong): Boolean {
+        if (fit(id, s) <= 0.0) return false
+        val want = baseTitle(id.title)
+        if (SongMatch.titleMatch(want, baseTitle(s.title)) >= 0.9) return true
+        val name = SongMatch.norm(SongMatch.baseTitle(id.title))
+        if (name.isEmpty()) return false
+        // Uploads: "Artist - Song", "Song (Artist) - Background Music".
+        return name == SongMatch.norm(SongMatch.baseTitle(s.title)) ||
+            s.title.split(titleParts).any { SongMatch.norm(it) == name }
+    }
+
+    private val titleParts = Regex("""[()\[\]|:]|\s[-–—]\s""")
+
+    /** What to search YouTube Music for, best first: a brand-new song often answers to only one of these. */
+    fun queries(id: Identity): List<String> {
+        val title = baseTitle(id.title)
+        val artist = SongMatch.mainArtist(id.artist)
+        return listOf(
+            "$title ${id.artist}",
+            "$artist $title",
+            "$title $artist",
+            "$artist ${SongMatch.baseTitle(id.title)}",
+        ).map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+    }
+
+    /**
      * Turns identities plus what YouTube Music found for each into the ranked list.
-     * [found] maps an identity key to YouTube Music search results for it.
+     * [found] maps an identity key to YouTube Music search results for it. A song recognised by
+     * its sound always gets its row, under its own name and cover, also when YouTube Music
+     * doesn't have it (yet).
      */
     fun suggestions(identities: List<Identity>, found: Map<String, List<YtSong>>, maxRows: Int = 12): List<Suggestion> {
         val parts = parts(identities)
@@ -143,11 +187,12 @@ object Ranking {
             val ranked = results.map { it to fit(id, it) }.filter { it.second > 0 }.sortedByDescending { it.second }
             val wantVersion = speedVersion(id.speed) ?: versionOf(id.title)
             // The main row: the version the clip actually plays, when YouTube Music has it; else the original.
+            val fits = if (id.recognised) ranked.filter { exact(id, it.first) } else ranked
             val main = id.ytSong
-                ?: ranked.firstOrNull { versionOf(it.first.title) == wantVersion && !it.first.isVideo }?.first
-                ?: ranked.firstOrNull { versionOf(it.first.title) == wantVersion }?.first
-                ?: ranked.firstOrNull { versionOf(it.first.title) == null && !it.first.isVideo }?.first
-                ?: ranked.firstOrNull()?.first
+                ?: fits.firstOrNull { versionOf(it.first.title) == wantVersion && !it.first.isVideo }?.first
+                ?: fits.firstOrNull { versionOf(it.first.title) == wantVersion }?.first
+                ?: fits.firstOrNull { versionOf(it.first.title) == null && !it.first.isVideo }?.first
+                ?: fits.firstOrNull()?.first
             if (main == null || seen.add(main.videoId)) {
                 rows += Suggestion(
                     title = main?.title ?: id.title,
@@ -157,7 +202,7 @@ object Ranking {
                     song = main,
                     confidence = conf,
                     reasons = reasons,
-                    version = main?.let { versionOf(it.title) },
+                    version = versionOf(main?.title ?: id.title),
                     previewUrl = id.previewUrl,
                     identityKey = id.key,
                     part = parts[id.key],
@@ -171,6 +216,7 @@ object Ranking {
                 if (!seen.add(s.videoId)) continue
                 val v = versionOf(s.title)
                 val factor = when {
+                    main == null -> 0.4 // only a similar name
                     v == wantVersion -> 0.85
                     v == null && !s.isVideo -> 0.75 // the original of a sped-up edit
                     v == null -> 0.55 // music video
@@ -179,8 +225,12 @@ object Ranking {
                 rows += Suggestion(
                     title = s.title, artist = s.artistText.ifBlank { id.artist }, album = s.album?.name,
                     coverUrl = s.thumbUrl ?: id.coverUrl, song = s, confidence = conf * factor,
-                    reasons = listOf(if (s.isVideo) "Music video of this song" else "Another version of this song"),
-                    version = v ?: if (s.isVideo) "Video" else "Original",
+                    reasons = listOf(when {
+                        main == null -> "Similar name on YouTube Music"
+                        s.isVideo -> "Music video of this song"
+                        else -> "Another version of this song"
+                    }),
+                    version = v ?: if (s.isVideo) "Video" else "Original".takeIf { main != null },
                     identityKey = id.key,
                 )
                 alts++
@@ -218,5 +268,63 @@ object Ranking {
         speed == null || abs(speed - 1.0) < 0.06 -> null
         speed > 1 -> "Sped up"
         else -> "Slowed"
+    }
+}
+
+/**
+ * The open iTunes and Deezer catalogues, which have a new release the day it's out: the cover,
+ * album and preview of a song YouTube Music doesn't know, and the name it goes by there. Only the
+ * song's name and artist (or its ISRC) are sent.
+ */
+object SongCatalog {
+    data class Entry(val title: String, val artist: String, val album: String?, val coverUrl: String?, val previewUrl: String?, val year: String?)
+
+    /** The song, or null when neither has it. Never throws for lack of network. */
+    suspend fun find(id: Identity): Entry? = withContext(Dispatchers.IO) {
+        val country = Shazam.region().second
+        val term = "${SongMatch.mainArtist(id.artist)} ${Ranking.baseTitle(id.title)}"
+        id.isrc?.let { code -> attempt { deezer(JSONObject(get("https://api.deezer.com/track/isrc:${enc(code)}"))) } }
+            ?: attempt { best(id, itunes(JSONObject(get("https://itunes.apple.com/search?term=${enc(term)}&entity=song&limit=8&country=$country")))) }
+            ?: attempt {
+                val r = JSONObject(get("https://api.deezer.com/search?limit=8&q=${enc(term)}")).optJSONArray("data")
+                best(id, (0 until (r?.length() ?: 0)).mapNotNull { deezer(r!!.getJSONObject(it)) })
+            }
+    }
+
+    private suspend fun attempt(block: () -> Entry?): Entry? {
+        currentCoroutineContext().ensureActive()
+        return runCatching(block).getOrNull()
+    }
+
+    /** The same song by the same artist, or nothing. */
+    internal fun best(id: Identity, found: List<Entry>): Entry? = found.firstOrNull {
+        SongMatch.titleMatch(Ranking.baseTitle(id.title), Ranking.baseTitle(it.title)) >= 0.9 && SongMatch.artistMatch(id.artist, it.artist) >= 0.8
+    }
+
+    internal fun itunes(o: JSONObject): List<Entry> {
+        val r = o.optJSONArray("results") ?: return emptyList()
+        return (0 until r.length()).mapNotNull { r.optJSONObject(it) }.filter { it.optString("trackName").isNotBlank() }.map {
+            Entry(
+                it.optString("trackName"), it.optString("artistName"), it.optString("collectionName").ifBlank { null },
+                it.optString("artworkUrl100").ifBlank { null }?.replace("100x100", "600x600"),
+                it.optString("previewUrl").ifBlank { null }, it.optString("releaseDate").take(4).ifBlank { null },
+            )
+        }
+    }
+
+    internal fun deezer(o: JSONObject): Entry? {
+        val title = o.optString("title").ifBlank { return null } // an error has none
+        val album = o.optJSONObject("album")
+        return Entry(
+            title, o.optJSONObject("artist")?.optString("name").orEmpty(), album?.optString("title")?.ifBlank { null },
+            album?.optString("cover_big")?.ifBlank { null }, o.optString("preview").ifBlank { null }, o.optString("release_date").take(4).ifBlank { null },
+        )
+    }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    private fun get(url: String): String {
+        val c = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 6_000; readTimeout = 8_000 }
+        try { return c.inputStream.bufferedReader().use { it.readText() } } finally { c.disconnect() }
     }
 }

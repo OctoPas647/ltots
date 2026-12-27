@@ -1,5 +1,13 @@
 package com.ltots.app.identify
 
+import android.os.Process
+import com.ltots.app.audio.ThreadPins
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.ln
@@ -34,8 +42,32 @@ object Melody {
     const val CONFIDENT = 2.5
     const val POSSIBLE = 1.9
 
-    /** The tune of [pcm] (16 kHz mono): semitones (MIDI numbers), NaN where nothing tuneful plays. */
-    fun contour(pcm: FloatArray): FloatArray {
+    /** Pitch tracking is billions of steps for a library: at background priority, on the efficiency cores. */
+    private val background by lazy {
+        Executors.newSingleThreadExecutor { r ->
+            Thread({
+                runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+                r.run()
+            }, "LToTS-melody").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
+    }
+
+    /**
+     * [contour] on a background-priority thread. Cancelling the caller, or [keepGoing] turning
+     * false, stops it within a frame (20 ms of sound) by throwing [CancellationException].
+     */
+    suspend fun contourInBackground(pcm: FloatArray, keepGoing: () -> Boolean = { true }): FloatArray =
+        withContext(background) {
+            val ctx = currentCoroutineContext()
+            // (Off the efficiency cores again before handing over, see [ThreadPins].)
+            ThreadPins.background { contour(pcm) { !ctx.isActive || !keepGoing() } }
+        }
+
+    /**
+     * The tune of [pcm] (16 kHz mono): semitones (MIDI numbers), NaN where nothing tuneful plays.
+     * Asks [isCancelled] at every frame and throws [CancellationException] once it says so.
+     */
+    fun contour(pcm: FloatArray, isCancelled: () -> Boolean = { false }): FloatArray {
         val x = bandPass(pcm)
         val frames = max(0, (x.size - WIN - (RATE / FMIN).toInt() - 2) / HOP)
         if (frames == 0) return FloatArray(0)
@@ -47,6 +79,7 @@ object Melody {
         val dn = DoubleArray(tauMax + 2)
         val midi = FloatArray(frames) { Float.NaN }
         for (f in 0 until frames) {
+            if (isCancelled()) throw CancellationException("tune tracking stopped")
             if (rms[f] < 0.08 * loud) continue
             val s = f * HOP
             // YIN: difference function, cumulative-mean normalised.

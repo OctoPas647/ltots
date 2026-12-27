@@ -387,9 +387,11 @@
                 android:value="androidx.startup"
                 tools:node="remove" />
         </provider>
-        <!-- Sees a song playing in YouTube (notification access) and offers to continue it in LToTS. -->
+        <!-- Sees a song playing in YouTube (notification access) and offers to continue it in LToTS.
+             Off until "Continue YouTube songs" is switched on (YouTubeWatch.setListener). -->
         <service
             android:name=".watch.YouTubeListener"
+            android:enabled="false"
             android:exported="true"
             android:label="LToTS: continue YouTube songs"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

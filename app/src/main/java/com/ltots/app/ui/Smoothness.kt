@@ -14,8 +14,13 @@ import com.ltots.app.data.EffectsMode
 import com.ltots.app.data.Store
 import com.ltots.app.ui.theme.LocalThemeConfig
 import com.ltots.app.ui.theme.ThemeState
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 /** The effects level in use right now (see [Effects]); provided by the app root. */
 val LocalEffects = staticCompositionLocalOf { Effects.FULL }
@@ -25,6 +30,9 @@ val LocalEffects = staticCompositionLocalOf { Effects.FULL }
  * keep missing their deadline (the app visibly stutters), the effects step down one level and
  * stay there; the result is remembered for this phone. The same glass costs some phones much
  * more than others (screen resolution, graphics drivers), so this adapts to whichever it runs on.
+ *
+ * Having every frame timed isn't free, so it's only done while someone needs it: Automatic until it
+ * has seen enough ([JankMeter.settled]), Profile › Performance and the FPS counter while they're on.
  */
 object Smoothness {
     private val _auto = MutableStateFlow(Effects.FULL)
@@ -60,6 +68,7 @@ object Smoothness {
     fun recheck() {
         _auto.value = Effects.FULL
         meter.reset()
+        settled.value = false
         Store.saveSmoothness(Effects.FULL.name)
     }
 
@@ -71,15 +80,39 @@ object Smoothness {
             _auto.value = next
             Store.saveSmoothness(next.name)
         }
+        // Nothing lighter to go to: there's nothing left to find out.
+        if (next == Effects.LIGHT) settled.value = true
     }
 
     private val meter = JankMeter()
-    private var thread: HandlerThread? = null
+    /** Automatic has seen enough since the app started. */
+    private val settled = MutableStateFlow(false)
 
-    /** Starts measuring the frames of [activity]'s window; returns the function that stops it. */
+    /**
+     * Times the frames of [activity]'s window whenever someone needs to know (see above), until the
+     * returned function is called. With nobody asking there's no listener and no thread.
+     */
     fun watch(activity: Activity): () -> Unit {
+        val scope = MainScope()
+        var stop: (() -> Unit)? = null
+        scope.launch {
+            combine(PerfLog.enabled, PerfLog.overlay, ThemeState.config, settled) { log, counter, cfg, done ->
+                log || counter || (cfg.effects == EffectsMode.AUTO && !done)
+            }.distinctUntilChanged().collect { wanted ->
+                stop?.invoke()
+                stop = if (wanted) listen(activity) else null
+            }
+        }
+        return {
+            scope.cancel()
+            stop?.invoke()
+            stop = null
+        }
+    }
+
+    private fun listen(activity: Activity): () -> Unit {
         val window: Window = activity.window
-        val t = thread ?: HandlerThread("ltots-frame-metrics").also { it.start(); thread = it }
+        val t = HandlerThread("ltots-frame-metrics").also { it.start() }
         val listener = Window.OnFrameMetricsAvailableListener { _, m, _ ->
             if (m.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 1L) return@OnFrameMetricsAvailableListener
             val total = m.getMetric(FrameMetrics.TOTAL_DURATION)
@@ -88,10 +121,14 @@ object Smoothness {
             PerfLog.frame(total, deadline)
             val slow = meter.add(System.nanoTime(), total, deadline)
             if (slow) activity.runOnUiThread { tooSlow() }
+            else if (meter.settled) settled.value = true
         }
-        meter.reset()
+        meter.resume()
         runCatching { window.addOnFrameMetricsAvailableListener(listener, Handler(t.looper)) }
-        return { runCatching { window.removeOnFrameMetricsAvailableListener(listener) } }
+        return {
+            runCatching { window.removeOnFrameMetricsAvailableListener(listener) }
+            t.quitSafely()
+        }
     }
 }
 
@@ -118,9 +155,17 @@ class JankMeter(
     private var late = 0
     private var badWindows = 0
     private var quietUntil = 0L
+    private var goodWindows = 0
+
+    /** Smooth for long enough (some minutes of moving pictures) that measuring on tells nothing new. */
+    val settled: Boolean @Synchronized get() = goodWindows >= SETTLED_WINDOWS
 
     @Synchronized
-    fun reset() { frames = 0; late = 0; badWindows = 0; quietUntil = 0L }
+    fun reset() { frames = 0; late = 0; badWindows = 0; quietUntil = 0L; goodWindows = 0 }
+
+    /** The app comes back to the screen: its first moments don't count, what was seen before does. */
+    @Synchronized
+    fun resume() { frames = 0; late = 0; badWindows = 0; quietUntil = 0L }
 
     /** Adds one frame; returns true when the app should get lighter. */
     @Synchronized
@@ -133,11 +178,18 @@ class JankMeter(
         val bad = late >= window * ratio
         frames = 0; late = 0
         badWindows = if (bad) badWindows + 1 else 0
+        // (Trouble now and then: keep looking.)
+        goodWindows = if (bad) 0 else goodWindows + 1
         if (badWindows >= windowsNeeded) {
             badWindows = 0
             quietUntil = nowNs + settleNs
             return true
         }
         return false
+    }
+
+    private companion object {
+        /** 60 windows of 120 frames: about two minutes at 60 fps. */
+        const val SETTLED_WINDOWS = 60
     }
 }

@@ -34,10 +34,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         PlayerConnection.connect(this)
-        // Rooms: a phone left waiting for rooms carries on doing so. Off the main thread: it opens
-        // sockets, reads keys and starts network discovery, which must never hold up the screen.
+        // Rooms: only a phone the user left waiting for rooms carries on doing so. Off the main thread: it
+        // opens sockets, reads keys and starts network discovery, which must never hold up the screen.
         val appCtx = applicationContext
-        Thread({
+        if (com.ltots.app.rooms.Rooms.leftAvailable(appCtx)) Thread({
             runCatching {
                 com.ltots.app.rooms.Rooms.resume(appCtx)
             }.onFailure { CrashReport.handled("Rooms.init", it) }

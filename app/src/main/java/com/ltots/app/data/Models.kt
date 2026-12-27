@@ -180,9 +180,9 @@ data class ThemeConfig(
     val darkMode: Boolean = true,
     val spectrumStyle: SpectrumStyle = SpectrumStyle.CURVE,
     val spectrumOpacity: Float = 0.85f,
-    val showPreEqGhost: Boolean = true,
+    val showPreEqGhost: Boolean = false,
     /** Visualizer refresh rate in frames per second (0 = off). Lower uses less battery. */
-    val visualizerFps: Int = 120,
+    val visualizerFps: Int = 45,
     /** Playing tab: the visualizer wraps around the (smaller) cover; off = behind the cover. */
     val spectrumAroundCover: Boolean = true,
     val ringLayout: RingLayout = RingLayout.LOOP,
@@ -190,7 +190,7 @@ data class ThemeConfig(
     /** How finely the live spectrum splits the sound (number of bars). */
     val analyzerBands: Int = 96,
     /** Run the app at the screen's highest refresh rate (120 Hz) instead of letting the phone pick. */
-    val maxRefresh: Boolean = true,
+    val maxRefresh: Boolean = false,
     /** Smoothness: how much glass and motion to draw (Automatic adapts to how fast this phone is). */
     val effects: EffectsMode = EffectsMode.AUTO,
     /** AMOLED: pure #000 background — no colour blobs or artwork glow, so black pixels stay off. */
@@ -310,14 +310,15 @@ data class AppSettings(
      */
     val directPlayback: Boolean = true,
     /**
-     * Battery EQ (experimental): play a simplified version of the EQ on the phone's own built-in
-     * EQ, so the audio chip can keep playing by itself with an EQ on, on phones that allow it.
+     * The EQ is played by the phone's own built-in EQ (fitted to its few bands), so the audio chip
+     * can keep playing by itself with an EQ on, on phones that allow it. The settings show it the
+     * other way round: off is "Unrestricted EQ", every band exactly as set, worked out by LToTS.
      */
-    val batteryEq: Boolean = false,
+    val batteryEq: Boolean = true,
     /** Order of the Songs list, and so of what plays next (the Library page can pick another for now). */
     val songSort: SongSort = SongSort.TITLE,
-    /** Time plain lyrics with the on-device AI by itself (the playing song, and the library while charging). */
-    val aiLyrics: Boolean = true,
+    /** Time plain lyrics with the on-device AI by itself (the playing song, and in "Prepare now"). */
+    val aiLyrics: Boolean = false,
     /** Artists left out of the Songs list, mixes and what plays next (main-artist names as shown). */
     val hiddenArtists: List<String> = emptyList(),
     /** Only songs that are well-known worldwide (by their popularity on Deezer). */
@@ -332,9 +333,10 @@ data class AppSettings(
     val screenOffPitch: ScreenOffPitch = ScreenOffPitch.LIGHTER,
     /**
      * Screen off: sound that still needs LToTS's processing is worked out ahead, a song at a
-     * time, into a file the audio chip plays by itself, so the processor sleeps.
+     * time, into a file the audio chip plays by itself, so the processor sleeps. Off unless asked for:
+     * making the file takes the processor (and a wake lock) for a while.
      */
-    val preRender: Boolean = true,
+    val preRender: Boolean = false,
     /** Sleep timer: lengths offered, in minutes. */
     val sleepPresets: List<Int> = listOf(15, 30, 45, 60, 90),
     /** Sleep timer: the length the notification's moon button starts. */
@@ -357,9 +359,14 @@ data class AppSettings(
     /** Resting: the moving background stands still. */
     val restBackground: Boolean = true,
     /** Resting: the visualizer runs at most this fast (0 = as fast as always). */
-    val restVisualizerFps: Int = 60,
+    val restVisualizerFps: Int = 30,
     /** The moving background's frame rate (0 = every frame the screen shows). It drifts slowly, so 30 looks the same. */
     val backgroundFps: Int = 30,
+    /**
+     * Fine-tuning by eye and ear, in ms: more than 0 shows the visualizer and the cover's beat later,
+     * less than 0 sooner. On top of the output's own delay, which is worked out by itself.
+     */
+    val visualSyncOffsetMs: Int = 0,
     /** Home > Rolls: the deal on show; the re-roll button picks a new one. */
     val rollSeed: Long = 1L,
     /** Wrapped: how kindly the stats are put, what counts as falling asleep, and which slides show. */
@@ -369,6 +376,9 @@ data class AppSettings(
     /** How firm pages, bars and buttons move. */
     val motion: MotionFeel = MotionFeel.FIRM,
 )
+
+/** How far [AppSettings.visualSyncOffsetMs] goes either way. */
+const val MAX_VISUAL_SYNC_MS = 250
 
 /** How firm the app's springs are (see Springs.firmness). */
 enum class MotionFeel(val label: String, val firmness: Float) {
@@ -400,6 +410,9 @@ enum class ScreenOffPitch(val label: String) {
 
 /** Hand-written JSON (de)serialisation — no reflection, so it survives R8 untouched. */
 object Json {
+    /** The visualizer's refresh rates there are to pick from (0 = off). */
+    private val VISUALIZER_RATES = listOf(0, 30, 45, 60, 120)
+
     // An EQ and a song's sound are written the same way on every platform: see SoundJson.
     fun eq(e: EqState): JSONObject = SoundJson.eq(e).toOrgJson()
     fun eq(o: JSONObject): EqState = SoundJson.eq(o.toJsonObject())
@@ -459,10 +472,10 @@ object Json {
             spectrumStyle = runCatching { SpectrumStyle.valueOf(o.optString("specStyle")) }.getOrDefault(d.spectrumStyle),
             spectrumOpacity = o.optDouble("specOpacity", d.spectrumOpacity.toDouble()).toFloat(),
             showPreEqGhost = o.optBoolean("ghost", d.showPreEqGhost),
-            visualizerFps = o.optInt("vfps", d.visualizerFps).let { if (it in listOf(0, 30, 60, 120)) it else d.visualizerFps }
-                // 30 fps was the default before the app aimed for 120: saves from then move up once
-                // (a rate picked after this is kept).
-                .let { if (it == 30 && o.optInt("vfpsV", 0) < 3) 120 else it },
+            visualizerFps = o.optInt("vfps", d.visualizerFps).let { if (it in VISUALIZER_RATES) it else d.visualizerFps }
+                // 30 fps was the default once: saves from then move to today's (a rate picked after
+                // that is kept).
+                .let { if (it == 30 && o.optInt("vfpsV", 0) < 3) d.visualizerFps else it },
             analyzerBands = o.optInt("bands", d.analyzerBands).let { if (it in listOf(48, 96, 160)) it else d.analyzerBands },
             maxRefresh = o.optBoolean("maxHz", d.maxRefresh),
             spectrumAroundCover = o.optBoolean("wrap", d.spectrumAroundCover),
@@ -538,7 +551,7 @@ object Json {
         put("sleepFinish", s.sleepFinishSong)
         put("batteryStats", s.batteryStats)
         put("restAfter", s.restAfterSeconds); put("restBg", s.restBackground)
-        put("restVisFps", s.restVisualizerFps); put("bgFps", s.backgroundFps)
+        put("restVisFps", s.restVisualizerFps); put("bgFps", s.backgroundFps); put("visSync", s.visualSyncOffsetMs)
         put("motion", s.motion.name)
         put("rollSeed", s.rollSeed)
         put("wTone", s.wrappedTone.name); put("wSleep", s.sleepRule.name); put("wSlides", s.wrappedSlides.name)
@@ -556,16 +569,16 @@ object Json {
         globalSpeed = o.optDouble("gSpeed", 1.0).toFloat(),
         globalTape = o.optBoolean("gTape", false),
         directPlayback = o.optBoolean("direct", true),
-        batteryEq = o.optBoolean("batteryEq", false),
+        batteryEq = o.optBoolean("batteryEq", true),
         songSort = runCatching { SongSort.valueOf(o.optString("sort")) }.getOrDefault(SongSort.TITLE),
-        aiLyrics = o.optBoolean("aiLyrics", true),
+        aiLyrics = o.optBoolean("aiLyrics", false),
         hiddenArtists = o.optJSONArray("hiddenArtists")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
         onlyHits = o.optBoolean("onlyHits", false),
         onlyMostPlayed = o.optBoolean("onlyMostPlayed", false),
         chartsRegion = o.optString("region", "ZZ").ifBlank { "ZZ" },
         screenOffEq = runCatching { ScreenOffEq.valueOf(o.optString("offEq")) }.getOrDefault(ScreenOffEq.FIVE_BAND),
         screenOffPitch = runCatching { ScreenOffPitch.valueOf(o.optString("offPitch")) }.getOrDefault(ScreenOffPitch.LIGHTER),
-        preRender = o.optBoolean("preRender", true),
+        preRender = o.optBoolean("preRender", false),
         sleepPresets = o.optJSONArray("sleepPresets")?.let { a -> List(a.length()) { a.optInt(it) }.filter { it in 1..600 }.distinct().sorted() }
             ?.takeIf { it.isNotEmpty() } ?: listOf(15, 30, 45, 60, 90),
         sleepMinutes = o.optInt("sleepMin", 30).coerceIn(1, 600),
@@ -577,8 +590,9 @@ object Json {
         batteryStats = o.optBoolean("batteryStats", true),
         restAfterSeconds = o.optInt("restAfter", 10).coerceIn(0, 600),
         restBackground = o.optBoolean("restBg", true),
-        restVisualizerFps = o.optInt("restVisFps", 60).coerceIn(0, 240),
+        restVisualizerFps = o.optInt("restVisFps", 30).coerceIn(0, 240),
         backgroundFps = o.optInt("bgFps", 30).coerceIn(0, 240),
+        visualSyncOffsetMs = o.optInt("visSync", 0).coerceIn(-MAX_VISUAL_SYNC_MS, MAX_VISUAL_SYNC_MS),
         motion = runCatching { MotionFeel.valueOf(o.optString("motion")) }.getOrDefault(MotionFeel.FIRM),
         rollSeed = o.optLong("rollSeed", 1L),
         wrappedTone = runCatching { WrappedTone.valueOf(o.optString("wTone")) }.getOrDefault(WrappedTone.SNARKY),

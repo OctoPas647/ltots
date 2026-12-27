@@ -43,6 +43,8 @@ class ScreenOffTest {
         ScreenState.setScreenOnForTest(true)
         AudioEngine.init(ctx)
         AudioEngine.setAppInFront(true)
+        // Unrestricted EQ (LToTS's own) and pre-rendering, which these are mostly about, are off by default.
+        AudioEngine.updateSettings { AppSettings(batteryEq = false, preRender = true) }
         player = AudioEngine.buildPlayer(ctx)
         settle()
     }
@@ -111,6 +113,29 @@ class ScreenOffTest {
 
         // Screen back on (still on the lock screen, paused): LToTS's own EQ again.
         screen(true)
+        assertFalse(AudioEngine.batteryEqActive.value)
+        assertTrue(AudioEngine.eqFor(null).enabled)
+    }
+
+    /** The screen goes off in the middle of a song: Unrestricted EQ doesn't use the processor until the song ends. */
+    @Test fun unrestrictedEqGivesWayMidSong() {
+        val f = File(ctx.cacheDir, "mid.wav"); RealPlayerTest.writeWav(f, 60)
+        AudioEngine.updateEq { rock }
+        player.setMediaItem(MediaItem.Builder().setMediaId("song:mid").setUri(android.net.Uri.fromFile(f)).build())
+        player.prepare(); player.play()
+        val end = System.currentTimeMillis() + 10_000
+        while (!player.isPlaying && System.currentTimeMillis() < end) { Thread.sleep(10); ShadowLooper.idleMainLooper() }
+        assertTrue("playing", player.isPlaying)
+        assertTrue(AudioEngine.eqFor(null).enabled)
+
+        // LToTS is still in front as far as Android has said (it stops the activity a moment later).
+        ScreenState.setScreenOnForTest(false)
+        AudioEngine.onScreen(false)
+        assertTrue("at once: ${AudioEngine.phoneEq.status.value}", AudioEngine.batteryEqActive.value)
+        assertFalse(AudioEngine.eqFor(null).enabled)
+        // And back, with LToTS in front all along.
+        ScreenState.setScreenOnForTest(true)
+        AudioEngine.onScreen(true)
         assertFalse(AudioEngine.batteryEqActive.value)
         assertTrue(AudioEngine.eqFor(null).enabled)
     }
@@ -272,6 +297,10 @@ class ScreenOffTest {
         val old = Json.settings(org.json.JSONObject("{}"))
         assertEquals(ScreenOffEq.FIVE_BAND, old.screenOffEq)
         assertEquals(ScreenOffPitch.LIGHTER, old.screenOffPitch)
-        assertTrue(old.preRender)
+        assertFalse(old.preRender)
+        assertTrue("the phone's EQ unless asked otherwise", old.batteryEq)
+        assertFalse(old.aiLyrics)
+        assertEquals(30, old.restVisualizerFps)
+        assertEquals(0, old.visualSyncOffsetMs)
     }
 }

@@ -20,6 +20,18 @@ data class OutputDevice(
 ) {
     enum class Kind { SPEAKER, BLUETOOTH_CLASSIC, BLUETOOTH_LE, USB, WIRED, OTHER }
 
+    /**
+     * About how long after leaving the phone's mixer the sound is heard on this kind of output, ms.
+     * Bluetooth earbuds keep a buffer of their own that's most of it.
+     */
+    val typicalDelayMs: Int
+        get() = when (kind) {
+            Kind.BLUETOOTH_CLASSIC -> 200
+            Kind.BLUETOOTH_LE -> 120
+            Kind.SPEAKER, Kind.OTHER -> 30
+            Kind.WIRED, Kind.USB -> 20
+        }
+
     val kindLabel: String
         get() = when (kind) {
             Kind.SPEAKER -> "Speaker"
@@ -56,6 +68,20 @@ class OutputMonitor(context: Context, private val mirror: Boolean = false) {
     private val _bitPerfectStatus = MutableStateFlow("Off")
     val bitPerfectStatus: StateFlow<String> = _bitPerfectStatus
 
+    private val _delayMs = MutableStateFlow(OutputDevice().typicalDelayMs)
+    /**
+     * How much later than the player's position says the sound is heard, ms: what this kind of output
+     * usually takes, less what Android already told the player about ([measure]). The visualizer and
+     * the cover's beat wait this long, so they move with what's heard.
+     */
+    val delayMs: StateFlow<Int> = _delayMs
+
+    /** [known]: the output delay the player's position already has in it (null: it can't tell). */
+    fun measure(known: Int?) {
+        if (mirror) return
+        _delayMs.value = remainingDelayMs(_device.value, known)
+    }
+
     /** Called on device changes so the engine can re-apply bit-perfect routing. */
     var onDeviceChanged: (() -> Unit)? = null
 
@@ -71,7 +97,8 @@ class OutputMonitor(context: Context, private val mirror: Boolean = false) {
         }
     }
 
-    internal fun show(name: String, kind: OutputDevice.Kind, bitPerfect: String) {
+    internal fun show(name: String, kind: OutputDevice.Kind, bitPerfect: String, delayMs: Int = OutputDevice(kind = kind).typicalDelayMs) {
+        _delayMs.value = delayMs
         _device.value = OutputDevice(name, kind)
         _bitPerfectStatus.value = bitPerfect
     }
@@ -81,6 +108,8 @@ class OutputMonitor(context: Context, private val mirror: Boolean = false) {
         val d = runCatching { currentDevice() }.getOrDefault(OutputDevice())
         if (d.info?.id != _device.value.info?.id || d.kind != _device.value.kind) {
             _device.value = d
+            // Until the new output has played long enough to be measured.
+            measure(null)
             onDeviceChanged?.invoke()
         }
     }
@@ -181,5 +210,9 @@ class OutputMonitor(context: Context, private val mirror: Boolean = false) {
         bitPerfectDevice = null
         bitPerfectRate = 0
         return true
+    }
+
+    companion object {
+        internal fun remainingDelayMs(d: OutputDevice, known: Int?): Int = (d.typicalDelayMs - (known ?: 0)).coerceAtLeast(0)
     }
 }

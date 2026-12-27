@@ -46,8 +46,11 @@ class IconRing private constructor(
     companion object {
         /** Share of the safe area the icon's shape takes; the rest is room for the bars round it. */
         const val ICON_FRACTION = 0.72f
-        /** The most points along all outlines (keeps every frame cheap on long outlines). */
-        const val MAX_POINTS = 1200
+        /**
+         * The most points along all outlines. Each is one or two pieces of the shape drawn in every
+         * frame, so a long outline gets them further apart rather than more of them.
+         */
+        const val MAX_POINTS = 480
         /** Bars stop this share of the way to where the white space is shared with another wall. */
         private const val SHARE = 0.85f
         /** …and at this share of the distance where neighbouring bars would converge. */

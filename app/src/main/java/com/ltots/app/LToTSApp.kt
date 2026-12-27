@@ -33,6 +33,8 @@ open class LToTSApp : Application(), androidx.work.Configuration.Provider {
             AudioEngine.init(this)
             return
         }
+        // Once, for phones that had LToTS before the battery-first defaults: before anything reads them.
+        com.ltots.app.data.PowerMigration.runOnce(this)
         // The screen's process only mirrors the player (in the desktop tests it's both).
         AudioEngine.init(this, remote = AppProcess.remoteAudio)
         if (AudioEngine.remote) com.ltots.app.playback.PlaybackBridge.startClient(this)
@@ -56,6 +58,7 @@ open class LToTSApp : Application(), androidx.work.Configuration.Provider {
             libraryReady = true
             val app = context.applicationContext
             com.ltots.app.audio.WaveIndex.init(app)
+            com.ltots.app.audio.SpectrumIndex.init(app)
             com.ltots.app.audio.BeatIndex.init(app)
             com.ltots.app.lyrics.Lyrics.init(app)
             com.ltots.app.lyrics.AiSync.init(app)
@@ -81,11 +84,9 @@ open class LToTSApp : Application(), androidx.work.Configuration.Provider {
             // their service start.
             com.ltots.app.download.DownloadManager.init(app)
             com.ltots.app.ui.IconColor.init(app)
-            // Waveforms (while charging) and lyrics (when online) for the whole library. Not in the
-            // desktop UI tests: there the background-job service keeps the simulated phone from
-            // ever going idle.
+            com.ltots.app.watch.YouTubeWatch.syncListener(app)
+            // Nothing is prepared for the whole library by itself: that's "Prepare now" in Sound.
             if (android.os.Build.FINGERPRINT != "robolectric") {
-                com.ltots.app.prep.LibraryPrep.schedule(app)
                 // The history and the listening numbers are read from storage here, in the background,
                 // so the first screen that shows them (Home) doesn't stop to read them itself.
                 Thread({

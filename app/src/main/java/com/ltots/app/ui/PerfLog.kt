@@ -12,10 +12,9 @@ import java.util.Locale
 
 /**
  * Profile › Performance: how smoothly each part of LToTS draws on this phone, so the stutter
- * work can go where it's needed. Android already times every frame for Smoothness › Automatic
- * (see [Smoothness.watch]); this files the same timings under the tab or page on screen and
- * what it was doing (switching, scrolling, anything else). Nothing extra is measured or drawn,
- * so it costs next to nothing.
+ * work can go where it's needed. Off unless switched on. It files the frame timings of
+ * [Smoothness.watch] under the tab or page on screen and what it was doing (switching, scrolling,
+ * anything else).
  *
  * Frames only arrive while LToTS is open and the screen is on. One small text file per day in
  * `perf/`, kept for 7 days. The FPS counter on screen ([PerfOverlay]) is a separate switch.
@@ -25,8 +24,8 @@ object PerfLog {
     private const val FLUSH_NS = 30_000_000_000L
     private const val LIVE_NS = 500_000_000L
 
-    private val _enabled = MutableStateFlow(true)
-    /** Tracking on (the default) or off. */
+    private val _enabled = MutableStateFlow(false)
+    /** Tracking on, or off (the default). */
     val enabled: StateFlow<Boolean> = _enabled
 
     private val _saved = MutableStateFlow(0)
@@ -65,7 +64,7 @@ object PerfLog {
         dir = d
         runCatching {
             val s = File(d, "settings.txt").takeIf { it.exists() }?.readLines().orEmpty()
-            _enabled.value = s.none { it == "enabled=0" }
+            _enabled.value = s.any { it == "enabled=1" }
             _overlay.value = s.any { it == "overlay=1" }
         }
         recorder.version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
@@ -79,7 +78,15 @@ object PerfLog {
 
     private fun saveSettings() {
         val d = dir ?: return
-        Store.writeLater(File(d, "settings.txt")) { "enabled=${if (_enabled.value) 1 else 0}\noverlay=${if (_overlay.value) 1 else 0}\n" }
+        Store.writeLater(File(d, "settings.txt")) { settingsText(_enabled.value, _overlay.value) }
+    }
+
+    private fun settingsText(enabled: Boolean, overlay: Boolean) = "enabled=${if (enabled) 1 else 0}\noverlay=${if (overlay) 1 else 0}\n"
+
+    /** Switches tracking off in what's saved, before [init] reads it (see PowerMigration). */
+    internal fun switchOffSaved() {
+        val f = File(File(Store.rootDir, "perf"), "settings.txt")
+        if (f.exists()) Store.writeFileNow(f, settingsText(enabled = false, overlay = f.readLines().any { it == "overlay=1" }))
     }
 
     // ---- what the app is doing (main thread) ----------------------------------------------

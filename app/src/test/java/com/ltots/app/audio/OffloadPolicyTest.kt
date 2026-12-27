@@ -57,6 +57,8 @@ class OffloadPolicyTest {
         AudioEngine.init(ctx)
         AudioEngine.setAppInFront(true)
         player = AudioEngine.buildPlayer(ctx)
+        // LToTS's own EQ and pre-rendering, both off by default.
+        AudioEngine.updateSettings { AppSettings(batteryEq = false, preRender = true) }
         AudioEngine.updateEq { EqState(enabled = false) }
         settle()
     }

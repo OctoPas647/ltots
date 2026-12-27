@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -76,11 +77,37 @@ object YouTubeWatch {
 
     private fun prefs(c: Context) = c.getSharedPreferences("youtube_watch", Context.MODE_PRIVATE)
 
-    fun enabled(context: Context): Boolean = prefs(context).getBoolean("on", true)
+    /** "Continue YouTube songs": off unless the user switched it on. */
+    fun enabled(context: Context): Boolean = prefs(context).getBoolean("on", false)
 
     fun setEnabled(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("on", on).apply()
-        if (!on) cancelNote(context)
+        setListener(context, on)
+        if (!on) { cancelNote(context); onSessions(context, emptyList()) }
+    }
+
+    /**
+     * The listener's part in the app is switched off in the manifest: while it's there and has
+     * notification access, Android keeps it (and so LToTS) running all day and wakes it for every
+     * notification. It's only there for those who use it. After an update Android goes by the
+     * manifest's word only where nothing else was set, so this puts it right; it does nothing when
+     * it's right already.
+     */
+    fun syncListener(context: Context) = setListener(context, enabled(context))
+
+    private fun setListener(context: Context, on: Boolean) {
+        val cn = ComponentName(context, YouTubeListener::class.java)
+        val pm = context.packageManager
+        runCatching {
+            val isOn = pm.getComponentEnabledSetting(cn) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            if (isOn == on) return
+            pm.setComponentEnabledSetting(
+                cn, if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+                PackageManager.DONT_KILL_APP,
+            )
+            // Access given earlier still holds: Android is asked to start listening again.
+            if (on && hasAccess(context)) NotificationListenerService.requestRebind(cn)
+        }.onFailure { com.ltots.app.CrashReport.handled("YouTubeWatch.setListener", it) }
     }
 
     /** LToTS may read other apps' media sessions (notification access). */

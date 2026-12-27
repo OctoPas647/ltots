@@ -68,6 +68,7 @@ object ClipLoader {
      *     sticker), else a credit in the caption, else (YouTube) the video's title.
      */
     suspend fun fromLink(context: Context, rawUrl: String, onStatus: (String) -> Unit): ClipAudio {
+        IdentifyRetry.keptClip()?.let { return it }
         onStatus("Reading the link…")
         val url = Platforms.canonical(rawUrl)
         val platform = Platform.of(url)
@@ -145,6 +146,7 @@ object ClipLoader {
 
     /** A video or audio file picked from the phone. */
     suspend fun fromFile(context: Context, uri: Uri, name: String?): ClipAudio {
+        IdentifyRetry.keptClip()?.let { return it }
         val pcm = decode(context, uri)
         return ClipAudio(pcm, null, name ?: "Your file")
     }
@@ -161,7 +163,7 @@ object ClipLoader {
 
     /**
      * Decodes any audio/video file Android can play to mono at [outRate] (16 kHz unless asked),
-     * [maxSeconds] of it from [startSec] on, peak-normalised unless [normalized] is false.
+     * [maxSeconds] of it from [startSec] on, [normalize]d unless [normalized] is false.
      */
     suspend fun decode(
         context: Context,
@@ -257,13 +259,45 @@ object ClipLoader {
         }
     }
 
-    /** Peak to about -1 dBFS so quiet clips fingerprint as well as loud ones. */
+    /**
+     * Loud enough to fingerprint, whatever was recorded: the peak goes to about -1 dBFS, unless
+     * that peak is only a tap or a pop far above the music (which would then stay as quiet as it
+     * was). So the level goes by the 99th percentile when that asks for more, and what sticks out
+     * above is bent under full scale. One gain for everything else: no filter, no noise removal,
+     * which would move the spectral peaks Shazam looks for.
+     */
     fun normalize(x: FloatArray): FloatArray {
         var peak = 0f
         for (v in x) if (abs(v) > peak) peak = abs(v)
         if (peak < 1e-4f) return x
-        val g = 0.89f / peak
-        return FloatArray(x.size) { x[it] * g }
+        val loud = loudLevel(x)
+        // Music's peaks are two to three times its 99th percentile: then both say the same.
+        val g = maxOf(PEAK / peak, if (loud > 1e-4f) PEAK / 3f / loud else 0f)
+        return FloatArray(x.size) { softClip(x[it] * g) }
+    }
+
+    private const val PEAK = 0.89f
+
+    /** Unchanged up to [PEAK]; above it, ever closer to 1 without reaching it. */
+    private fun softClip(v: Float): Float {
+        val a = abs(v)
+        if (a <= PEAK) return v
+        val over = (a - PEAK) / (1f - PEAK)
+        val y = PEAK + (1f - PEAK) * (over / (1f + over))
+        return if (v < 0) -y else y
+    }
+
+    /** The level 99 % of [x] stays under (of a long clip: of a fair sample of it). */
+    private fun loudLevel(x: FloatArray): Float {
+        val most = 200_000
+        val a = if (x.size <= most) FloatArray(x.size) { abs(x[it]) } else {
+            // Spread over the clip but not evenly: even steps could fall in with a steady tone.
+            val step = x.size / most
+            val rnd = java.util.Random(1)
+            FloatArray(most) { abs(x[it * step + rnd.nextInt(step)]) }
+        }
+        a.sort()
+        return a[((a.size - 1) * 0.99).toInt()]
     }
 
     private class FloatList {
@@ -281,6 +315,8 @@ object ClipLoader {
 object MicListener {
     @SuppressLint("MissingPermission") // checked by the screen before calling
     suspend fun record(seconds: Int, onLevel: (Float) -> Unit): FloatArray {
+        // Another way of searching what was just recorded: the music may be over by now.
+        IdentifyRetry.keptClip()?.let { return it.pcm }
         val rate = ClipAudio.RATE
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val rec = AudioRecord(MediaRecorder.AudioSource.MIC,

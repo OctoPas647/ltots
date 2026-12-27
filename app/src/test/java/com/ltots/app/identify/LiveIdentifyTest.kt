@@ -84,7 +84,8 @@ class LiveIdentifyTest {
             val pcm = readWav(File(clips, file))
             var last: IdentifyProgress? = null
             val t0 = System.nanoTime()
-            val rows = Identifier(model, null) { last = it }.run(ClipAudio(pcm, null, file))
+            val rows = Identifier(model, null) { last = it }
+                .run(ClipAudio(pcm, null, file), if ("talk" in file) IdentifyMode.VOCAL_ISOLATION else IdentifyMode.RAW)
             println("LIVE pipeline $file in ${(System.nanoTime() - t0) / 1_000_000} ms")
             last?.let { p -> Step.entries.forEach { println("LIVE   ${it.label}: ${p.steps[it]} ${p.details[it] ?: ""}") } }
             rows.forEachIndexed { i, r -> println("LIVE   #${i + 1} ${(r.confidence * 100).toInt()}% ${r.title} — ${r.artist} [${r.version}] yt=${r.song?.videoId} ${r.reasons}") }

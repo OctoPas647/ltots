@@ -78,8 +78,7 @@ fun PerformanceCard() {
             )
             SwitchRow(
                 "Track smoothness", enabled, { PerfLog.setEnabled(it) },
-                sub = "Counts every frame while LToTS is open and the screen is on. Android already times each frame for " +
-                    "Smoothness, so this costs next to nothing.",
+                sub = "Counts every frame while LToTS is open and the screen is on. Off by default: switch it on for a while to see where it stutters.",
             )
             SwitchRow(
                 "FPS counter on screen", overlay, { PerfLog.setOverlay(it) },

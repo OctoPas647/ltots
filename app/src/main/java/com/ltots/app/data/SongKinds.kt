@@ -147,6 +147,15 @@ object SongKinds {
     }
 
     /**
+     * The files among [tracks] neither the rules nor an earlier listen could tell. ([ai]: also those
+     * only the simple check heard, now that the AI could.)
+     */
+    fun unheard(tracks: List<Track>, verdicts: Map<String, Verdict> = _verdicts.value, ai: Boolean = false): List<Track> =
+        tracks.filter { byRules(it).first == Kind.UNSURE }
+            .filter { t -> verdicts[t.fileKey].let { it == null || (ai && !it.byAi) } }
+            .distinctBy { it.fileKey }
+
+    /**
      * Listens to the unsure files among [tracks] that haven't been heard yet (each file once).
      * With the mood model downloaded, CLAP decides; files heard only by the simple check are
      * heard again by the AI once it's there.
@@ -155,9 +164,7 @@ object SongKinds {
         load()
         lock.withLock {
             val ai = AiModels.isInstalled(AiModels.Model.MOODS)
-            val todo = tracks.filter { byRules(it).first == Kind.UNSURE }
-                .filter { t -> _verdicts.value[t.fileKey].let { it == null || (ai && !it.byAi) } }
-                .distinctBy { it.fileKey }
+            val todo = unheard(tracks, ai = ai)
             if (todo.isEmpty()) return@withLock
             _progress.value = Progress(0, todo.size)
             val text = if (ai) MoodIndex.text(context).kinds else emptyList()

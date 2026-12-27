@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -132,7 +131,7 @@ fun CoverSpectrum(
         if (cfg.showPreEqGhost && !visual.preMirrorsPost) {
             drawRing(ring, f.pre, SpectrumStyle.CURVE, pal.text.copy(alpha = 0.25f * alpha), ghost = true, visual.ghostCurve, layout)
         }
-        drawRing(ring, f.post, cfg.spectrumStyle, pal.accent.copy(alpha = alpha), ghost = false, visual.curve, layout)
+        drawRing(ring, f.post, cfg.spectrumStyle, pal.accent.copy(alpha = alpha), ghost = false, visual.curve, layout, visual.brushes)
     }
 }
 
@@ -145,16 +144,15 @@ fun DrawScope.drawRing(
     ghost: Boolean,
     path: Path,
     layout: RingLayout = RingLayout.LOOP,
+    brushes: SpectrumBrushes = SpectrumBrushes(),
 ) {
     if (levels.isEmpty() || levels.all { it < 0.01f }) return
     val c = Offset(size.width / 2, size.height / 2)
     val inner = ring.coverSide / 2 + ring.gap
     val outer = inner + ring.maxLength
     // Brightest at the cover, fading outwards.
-    val brush = Brush.radialGradient(
-        0f to color, (inner / outer).coerceIn(0f, 1f) to color, 1f to color.copy(alpha = color.alpha * 0.25f),
-        center = c, radius = outer * 1.42f,
-    )
+    val edge = (inner / outer).coerceIn(0f, 1f)
+    val radius = outer * 1.42f
     path.reset()
     if (ghost || style == SpectrumStyle.CURVE) {
         // A smooth closed outline, "level" away from the cover all the way round.
@@ -162,10 +160,7 @@ fun DrawScope.drawRing(
         if (ghost) {
             drawPath(path, color, style = Stroke(width = 1.5.dp.toPx()))
         } else {
-            drawPath(path, Brush.radialGradient(
-                0f to color.copy(alpha = color.alpha * 0.4f), (inner / outer).coerceIn(0f, 1f) to color.copy(alpha = color.alpha * 0.32f),
-                1f to color.copy(alpha = 0f), center = c, radius = outer * 1.42f,
-            ))
+            drawPath(path, brushes.ringFill(color, c, edge, radius))
             drawPath(path, color, style = Stroke(width = 2.5.dp.toPx()))
         }
         return
@@ -174,5 +169,5 @@ fun DrawScope.drawRing(
     // out, so they pulse both ways.
     path.addOutlineStrokes(ring, levels, layout, mirror = style == SpectrumStyle.MIRROR)
     val width = (ring.spacing * 0.55f).coerceIn(1.5f, 6.dp.toPx())
-    drawPath(path, brush, style = Stroke(width = width, cap = StrokeCap.Round))
+    drawPath(path, brushes.ring(color, c, edge, radius), style = Stroke(width = width, cap = StrokeCap.Round))
 }

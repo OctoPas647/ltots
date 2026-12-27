@@ -15,6 +15,7 @@ import kotlin.math.log2
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -34,6 +35,11 @@ object BeatTracker {
     const val FPS = 50
     private const val N_FFT = 1024
     private const val BANDS = 40
+    /** A [Spectrum] frame's sound is centred this long after the frame's start. */
+    private const val CENTRE_S = N_FFT / 2f / RATE
+
+    /** The [Spectrum] frame that sounds at [t] seconds. */
+    internal fun frameAt(t: Float): Int = ((t - CENTRE_S) * FPS).roundToInt().coerceAtLeast(0)
 
     /** Spectrum of the song in [BANDS] log-spaced bands (30 Hz–11 kHz), log1p-compressed. */
     class Spectrum(val frames: Int, val bands: Array<FloatArray>, val bandHz: DoubleArray)
@@ -183,7 +189,7 @@ object BeatTracker {
             val d = FloatArray(after.size) { after[it] - before[it] }.sortedDescending()
             return d.take(max(1, d.size / 4)).average().toFloat()
         }
-        val frames = IntArray(times.size) { (times[it] * FPS).toInt() }
+        val frames = IntArray(times.size) { frameAt(times[it]) }
         // Drops: where the music gets much louder than the seconds before, compared with how it
         // usually moves in this song — the biggest rises only, each the peak of its own 8 s,
         // at most one every 16 beats. The drop beat and the next 3 hit hardest.
@@ -224,8 +230,7 @@ object BeatTracker {
     fun classic(pcm: FloatArray): BeatMap {
         val sp = spectrum(pcm)
         val beats = classicBeats(onsets(sp))
-        // A frame's sound is centred half a window after its start.
-        val times = FloatArray(beats.size) { beats[it] / FPS.toFloat() + N_FFT / 2f / RATE }
+        val times = FloatArray(beats.size) { beats[it] / FPS.toFloat() + CENTRE_S }
         // Downbeats: every 4th beat, starting where the lows hit hardest.
         val phase = (0 until 4).maxByOrNull { ph -> beats.indices.filter { it % 4 == ph }.sumOf { sp.bands[beats[it]].take(6).sum().toDouble() } } ?: 0
         return mapFrom(times, BooleanArray(beats.size) { it % 4 == phase }, sp, byAi = false)

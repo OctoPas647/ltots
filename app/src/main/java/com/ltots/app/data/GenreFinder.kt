@@ -51,6 +51,10 @@ object GenreFinder {
     /** True while songs are being looked up. */
     val busy: StateFlow<Boolean> = _busy
 
+    private val _missing = MutableStateFlow(0)
+    /** How many of the songs last shown the databases haven't been asked about yet. */
+    val missing: StateFlow<Int> = _missing
+
     private fun file() = File(Store.rootDir, "genres.json")
 
     /** Same song, same key — "(Sped Up)", "feat. X" and "(Official Video)" don't matter. */
@@ -65,11 +69,13 @@ object GenreFinder {
     fun apply(tracks: List<Track>, genres: Map<Long, String>): List<Track> =
         if (genres.isEmpty()) tracks else tracks.map { t -> genres[t.id]?.takeIf { it != t.genre }?.let { t.copy(genre = it) } ?: t }
 
-    /**
-     * Looks up every song in [tracks] the databases haven't been asked about yet, publishing
-     * the genres as they come in so the list sorts itself while it works.
-     */
-    suspend fun find(tracks: List<Track>) = withContext(Dispatchers.IO) {
+    /** Shows the genres found earlier for [tracks] (and the files' own tags): from the phone, nothing is looked up. */
+    suspend fun showKnown(tracks: List<Track>) = withContext(Dispatchers.IO) {
+        load()
+        publish(tracks)
+    }
+
+    private fun load() {
         synchronized(cache) {
             if (!loaded) {
                 loaded = true
@@ -82,6 +88,15 @@ object GenreFinder {
                 }
             }
         }
+    }
+
+    /**
+     * Looks up every song in [tracks] the databases haven't been asked about yet, publishing
+     * the genres as they come in so the list sorts itself while it works. One or two requests per
+     * song, so only when the user asks for it ([com.ltots.app.ui.screens.LibraryScans]).
+     */
+    suspend fun find(tracks: List<Track>) = withContext(Dispatchers.IO) {
+        load()
         publish(tracks)
         val missing = tracks.mapNotNull { t -> key(t)?.let { it to t } }
             .distinctBy { it.first }
@@ -129,6 +144,7 @@ object GenreFinder {
         val known = synchronized(cache) { HashMap(cache) }
         val r = synchronized(cache) { HashMap(ranks) }
         _genres.value = pick(tracks, known)
+        _missing.value = tracks.mapNotNullTo(HashSet()) { key(it) }.count { it !in known }
         _popularity.value = tracks.mapNotNull { t -> key(t)?.let { r[it] }?.let { t.id to it } }.toMap()
     }
 

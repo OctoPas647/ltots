@@ -85,6 +85,13 @@ class FinderUiTest {
         rule.onRoot().captureRoboImage("build/ui-shots/32_finder_results_steps.png")
     }
 
+    /** The AI steps are only listed when they ran. */
+    @Test fun unaskedAiStepsAreNotListed() {
+        show(FinderState.Working("https://vm.tiktok.com/ZMabc/", progress.copy(steps = progress.steps + (Step.SEPARATE to StepState.SKIPPED))))
+        rule.onNodeWithText(Step.MATCH.label).assertIsDisplayed()
+        rule.onNodeWithText(Step.SEPARATE.label).assertDoesNotExist()
+    }
+
     @Test fun severalLinksShowOneUnderTheOther() {
         show(FinderState.Working("https://vm.tiktok.com/first/", progress), FinderState.Waiting("https://vm.tiktok.com/second/"))
         rule.onNodeWithText("Finding the song…").assertIsDisplayed()

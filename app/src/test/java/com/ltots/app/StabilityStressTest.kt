@@ -115,6 +115,16 @@ class StabilityStressTest {
         assertTrue("nothing crashed", CrashLog.list(app).isEmpty())
     }
 
+    /**
+     * The song is there. Songs load in real time while the clock here is simulated: one that turned
+     * up after the clock was moved on would count as news, and the grace after a pause starts over.
+     * (The player also needs that clock to get there: a little at a time, far less than the grace.)
+     */
+    private fun loaded() {
+        waitFor("the song has loaded, not ${rig.player.playbackState}") { idle(20); rig.player.playbackState == Player.STATE_READY }
+        idle()
+    }
+
     /** "handled in …" steps of the next crash report that name [where]. */
     private fun handled(where: String) = CrashReport.uiSection().lines().filter { "handled in $where" in it }
 
@@ -135,6 +145,7 @@ class StabilityStressTest {
         assertTrue("the music plays on", rig.player.playWhenReady)
         assertFalse("not in the foreground", shadowOf(s).isStoppedBySelf)
         rig.player.pause()
+        loaded()
         idle(PlaybackService.PAUSE_GRACE_MS + 1_000)
         assertEquals(Player.STATE_IDLE, rig.player.playbackState)
         assertNotNull("and nothing is lost", rig.saved())
@@ -211,6 +222,7 @@ class StabilityStressTest {
 
     /** YouTube plays [title]; LToTS's notification offers to take over. */
     private fun youTubePlays(title: String) {
+        YouTubeWatch.setEnabled(app, true) // "Continue YouTube songs" is off by default
         val platform = android.media.session.MediaSession(app, "yt")
         val c = MediaController(app, platform.sessionToken)
         shadowOf(c).setPackageName("com.google.android.youtube")
@@ -592,6 +604,7 @@ class StabilityStressTest {
         assertFalse(rig.player.playWhenReady)
         assertNull(rig.player.playerError)
         assertFalse("the grace starts at the last pause", shadowOf(s).isStoppedBySelf)
+        loaded()
         idle(PlaybackService.PAUSE_GRACE_MS + 1_000)
         assertTrue(shadowOf(s).isStoppedBySelf)
         waitFor("no lock is left over") { EveryWakeLock.held.isEmpty() }

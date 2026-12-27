@@ -177,11 +177,17 @@ fun AppRoot() {
     // Smoothness: on a phone that can't keep up, the bars bend only the background (Balanced) or
     // nothing (Light), instead of re-rendering the whole page under them on every frame.
     val effects = rememberEffects()
-    val bendPage = effects == com.ltots.app.data.Effects.FULL
+    val full = effects == com.ltots.app.data.Effects.FULL
+    val cfg by ThemeState.config.collectAsStateWithLifecycle()
+    // Nor where the visualizer moves (the Playing tab, the EQ): it's part of the page, so each of
+    // its frames would have the bars blur and bend all of it again. There they sit on the
+    // background like the panels do.
+    val visualizerShown = cfg.visualizerFps > 0 &&
+        (overlay == Overlay.EQ || (overlay == null && tab == Tab.PLAYER && player.hasMedia && !historyOpen))
+    val bendPage = full && !visualizerShown
 
     // Swiping between tabs: a setting (Profile > Look > Pages), and always off with gesture
     // navigation, whose back gesture owns the screen's edges.
-    val cfg by ThemeState.config.collectAsStateWithLifecycle()
     val gestureNav = rememberGestureNav()
     val swipe = cfg.swipeTabs && !gestureNav
 
@@ -417,7 +423,7 @@ fun AppRoot() {
 
           CompositionLocalProvider(
               LocalBackdrop provides (if (bendPage) pageBackdrop else backdrop),
-              com.ltots.app.ui.glass.LocalGlassOverContent provides true,
+              com.ltots.app.ui.glass.LocalGlassOverContent provides (bendPage || !full),
           ) {
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()

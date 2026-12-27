@@ -99,7 +99,8 @@ fun Modifier.glass(
     // Balanced: bend without the blur. What's behind is the soft moving background (the bars
     // aren't over the page in Balanced), which looks nearly the same blurred or not.
     val withBlur = level == com.ltots.app.data.Effects.FULL
-    // In Full the bars bend the page itself; otherwise they sit on the background like the panels.
+    // In Full the bars bend the page itself (except over a moving visualizer: see AppRoot);
+    // otherwise they sit on the background like the panels.
     val bendsPage = overContent && withBlur
 
     // The glass library only redraws its glass when the glass is rebuilt, not when the values we

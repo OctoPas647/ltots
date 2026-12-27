@@ -123,10 +123,10 @@ fun SoundScreen(onBack: () -> Unit, onOpenRooms: () -> Unit = {}) {
                 if (direct) {
                     PathRow("Played by", "Phone's audio chip")
                     Text(
-                        (if (batteryEq) "Your EQ is played by the phone's own EQ (Battery EQ) and pitch and speed are original, so the audio chip "
+                        (if (batteryEq) "Your EQ is played by the phone's own EQ and pitch and speed are original, so the audio chip "
                         else "Nothing to process right now (EQ flat, original pitch and speed), so the audio chip ") +
                             "decodes and plays the file by itself while the processor sleeps. " +
-                            "The live spectrum rests until something needs processing.",
+                            "The visualizer follows the song's own spectrum, worked out once.",
                         color = pal.textDim, style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
                     )
@@ -142,7 +142,7 @@ fun SoundScreen(onBack: () -> Unit, onOpenRooms: () -> Unit = {}) {
 
         Spacer(Modifier.height(12.dp))
         Text(
-            "Power-saving playback, Battery EQ, bit-perfect USB and the pitch options are on the Profile tab, under App settings.",
+            "Power-saving playback, Unrestricted EQ, bit-perfect USB and the pitch options are on the Profile tab, under App settings.",
             color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp),
         )
         Spacer(Modifier.height(12.dp))
@@ -191,8 +191,8 @@ private fun LibraryPrepCard() {
             }
             Text(
                 "Every song's waveform is worked out once, so the EQ wave is drawn from it in perfect sync instead of " +
-                    "being analysed live. This runs by itself while the phone is charging; lyrics are looked up whenever " +
-                    "you're online. The song you're playing is always done on the spot." +
+                    "being analysed live. The song you're playing is always done on the spot. This does the whole library " +
+                    "in one go, waveforms and lyrics, only when you ask for it: it takes a while, best on the charger." +
                     if (running) " Preparing now…" else "",
                 color = pal.textDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
             )
@@ -213,10 +213,13 @@ internal fun PathRow(label: String, value: String) {
 internal fun appVersion(context: android.content.Context): String =
     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""
 
+internal const val UNRESTRICTED_EQ = "Unrestricted EQ"
+
 /**
- * Battery EQ (experimental): the EQ is played by the phone's own built-in EQ, so the audio chip
- * can keep playing by itself with an EQ on. Whether this phone allows that only shows while a
- * song plays, so the line under the switch says, live, whether it's working.
+ * Unrestricted EQ: every band exactly as set, worked out by LToTS on the processor. Off (the
+ * default), the phone's own built-in EQ plays a version of it, so the audio chip can keep playing by
+ * itself with an EQ on. Whether this phone allows that only shows while a song plays, so the line
+ * under the switch says, live, what's happening.
  */
 @Composable
 internal fun BatteryEqRow(
@@ -233,19 +236,19 @@ internal fun BatteryEqRow(
     val speed by AudioEngine.speed.collectAsStateWithLifecycle()
     val bands = (status as? com.ltots.app.audio.PhoneEq.Status.Ready)?.layout?.bandCount ?: 5
     SwitchRow(
-        "Battery EQ (experimental)", settings.batteryEq,
-        { on -> AudioEngine.updateSettings { it.copy(batteryEq = on) } },
-        sub = "Your EQ is played by the phone's own built-in EQ instead of by LToTS, so on phones that allow it the " +
-            "audio chip keeps playing by itself even with an EQ on. The phone's EQ has only a few fixed bands, so it " +
-            "plays a simplified version of your curve (the EQ tab shows it as a dashed line).",
+        UNRESTRICTED_EQ, !settings.batteryEq,
+        { on -> AudioEngine.updateSettings { it.copy(batteryEq = !on) } },
+        sub = "Off: the phone's own $bands-band EQ plays your curve, simplified to its few fixed bands (the EQ page shows it as a " +
+            "dashed line), so the audio chip can play by itself and the phone stays cool. On: LToTS works out every band " +
+            "exactly as you set it, which keeps the processor busy and uses clearly more battery.",
         modifier = modifier,
     )
     if (!settings.batteryEq) return
     val good = Color(0xFF6CFFB0)
     val warn = Color(0xFFFFC14D)
     val (text, color) = when {
-        !settings.directPlayback -> "Power-saving playback is off, so Battery EQ can't save anything. Turn it on above." to warn
-        settings.bitPerfectUsb -> "Bit-perfect USB output keeps the processor busy, so Battery EQ can't save anything." to warn
+        !settings.directPlayback -> "Power-saving playback is off, so the phone's EQ can't save anything. Turn it on above." to warn
+        settings.bitPerfectUsb -> "Bit-perfect USB output keeps the processor busy, so the phone's EQ can't save anything." to warn
         status is com.ltots.app.audio.PhoneEq.Status.Unavailable -> status.reason + " LToTS's own EQ is used instead." to warn
         !active -> "Starts when a song is loaded." to pal.textDim
         com.ltots.app.audio.EqMath.isNeutral(eq) -> "Your EQ is flat or off right now, so the phone's EQ has nothing to do." to pal.textDim

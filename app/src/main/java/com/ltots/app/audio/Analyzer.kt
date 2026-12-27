@@ -29,12 +29,15 @@ data class StreamInfo(
 }
 
 /**
- * Lock-free tap written by the audio thread. Keeps the last ~2.7 s of the signal before and
- * after the EQ, plus the media time of the newest sample so the visuals line up with what's
- * actually coming out of the headphones (the audio thread runs ahead of playback).
+ * Lock-free tap written by the audio thread. Keeps the last ~5.5 s of the signal (at 48 kHz) before
+ * and after the EQ, plus which sample is which moment of the song, so the visuals line up with
+ * what's actually coming out of the headphones (the audio thread runs ahead of playback). That's
+ * room for the scrolling waveform and, on top, for the phone's audio buffer and a Bluetooth delay.
  */
-class AnalyzerTap {
-    val size = 1 shl 17
+class AnalyzerTap(
+    /** Frames kept: a power of two. */
+    val size: Int = 1 shl 18,
+) {
     private val mask = size - 1
     val pre = FloatArray(size)
     val post = FloatArray(size)
@@ -43,8 +46,12 @@ class AnalyzerTap {
     private var preCursor = 0L
     private var postCursor = 0L
     @Volatile var published = 0L; private set
-    @Volatile private var flushMediaUs = 0L
-    @Volatile private var framesSinceFlush = 0L
+
+    /** Sample number [frame] is the song's moment [mediaUs]; [before]: the anchor before this one. */
+    private class Anchor(val frame: Long, val mediaUs: Long, val before: Anchor?)
+    @Volatile private var anchor = Anchor(0L, 0L, null)
+    /** The sample rate changed: what came before can't be counted in today's frames. */
+    private var newRate = false
     @Volatile var sampleRate = 48000; private set
 
     /**
@@ -89,13 +96,20 @@ class AnalyzerTap {
     val info: StateFlow<StreamInfo> = _info
 
     fun onFormat(sampleRate: Int, channels: Int, inEnc: Int, outEnc: Int) {
+        if (sampleRate != this.sampleRate) newRate = true
         this.sampleRate = sampleRate
         _info.value = StreamInfo(sampleRate, channels, inEnc, outEnc)
     }
 
+    /**
+     * A new stretch starts at the song's moment [positionOffsetUs]: a seek, or the next song right
+     * after this one. The end of the song before is still being heard then, for as long as the
+     * phone's buffer holds, so its anchor is kept too.
+     */
     fun onFlush(positionOffsetUs: Long) {
-        flushMediaUs = positionOffsetUs
-        framesSinceFlush = 0
+        val last = anchor.takeIf { !newRate }?.let { Anchor(it.frame, it.mediaUs, null) }
+        newRate = false
+        anchor = Anchor(writeIdx, positionOffsetUs, last)
     }
 
     /** Audio thread: call before writing a block. */
@@ -121,14 +135,32 @@ class AnalyzerTap {
         writeIdx += frames
         preCursor = writeIdx
         postCursor = writeIdx
-        framesSinceFlush += frames
         published = writeIdx
     }
 
     /** Media time (µs) of the newest sample in the ring. */
-    fun headMediaTimeUs(): Long = flushMediaUs + framesSinceFlush * 1_000_000L / max(1, sampleRate)
+    fun headMediaTimeUs(): Long = anchor.let { it.mediaUs + (published - it.frame) * 1_000_000L / max(1, sampleRate) }
+
+    /**
+     * How many frames before [head] the song's moment [positionUs] is. Between two songs the player
+     * still counts in the old one while the audio thread is well into the new one: then it's
+     * counted from the old one's anchor. Negative or beyond [size] when it isn't in the ring.
+     */
+    fun framesBehind(positionUs: Long, head: Long = published): Long {
+        val a = anchor
+        fun behind(x: Anchor) = head - x.frame - (positionUs - x.mediaUs) * sampleRate / 1_000_000L
+        val now = behind(a)
+        if (positionUs >= a.mediaUs && now in 0..size) return now
+        val old = a.before?.takeIf { positionUs >= it.mediaUs }?.let { behind(it) }
+        return if (old != null && old in 0..size) old else now
+    }
 
     fun indexOf(frame: Long): Int = (frame and mask.toLong()).toInt()
+
+    companion object {
+        /** For a sound path nobody ever watches: no room for samples at all. */
+        fun unwatched() = AnalyzerTap(size = 1)
+    }
 }
 
 /** One frame of visual data for the UI. */
@@ -176,14 +208,12 @@ interface Spectrum {
  * Turns the tap's ring buffer into smoothed spectrum bars and a waveform, synced to the
  * player's position. Runs on the UI side, once per visual frame.
  *
- * Two FFTs per frame: a long one (85 ms) for fine detail in the bass, and a short one (21 ms)
- * for everything above [SPLIT_HZ], so drums and transients show up instantly. Both windows are
- * centred on the sample you're hearing right now, and smoothing is time-based so it feels the
- * same at any frame rate.
+ * One FFT per frame over about 45 ms: fine enough for the bass (narrow bands are read between its
+ * bins), short enough for drums to show at once. Its window is centred on the sample you're
+ * hearing right now, and smoothing is time-based so it feels the same at any frame rate.
  *
  * Kept cheap because it runs many times a second while visible:
  *  - each band's frequency range, FFT bins and tilt are worked out once, not every frame;
- *  - the long FFT only keeps the bass bins it's used for, the short one only the rest;
  *  - the pre-EQ "ghost" is only analysed when it's drawn and actually differs from the result;
  *  - the scrolling waveform only measures the newly arrived audio each frame and scrolls the
  *    rest, instead of re-reading 2.5 s of samples every frame.
@@ -197,8 +227,8 @@ class Analyzer(private val tap: AnalyzerTap, override val bands: Int = 96) : Spe
         val mags = FloatArray(size / 2)
     }
 
-    private val long = Resolution(4096)
-    private val short = Resolution(1024)
+    /** The FFT for the sample rate in use: twice as long at 88/96 kHz, so it covers the same stretch of time. */
+    private var res = Resolution(BASE_SIZE)
     private val frame = SpectrumFrame(bands)
     private val smoothPost = FloatArray(bands)
     private val smoothPre = FloatArray(bands)
@@ -207,14 +237,13 @@ class Analyzer(private val tap: AnalyzerTap, override val bands: Int = 96) : Spe
 
     // Per-band plan for the current sample rate.
     private var planRate = 0
-    private val useLong = BooleanArray(bands)
     private val k0 = IntArray(bands)
     private val k1 = IntArray(bands)
     private val interpK = IntArray(bands)
     private val interpT = FloatArray(bands)
     private val tiltDb = FloatArray(bands)
-    private var longBins = 0  // highest long-FFT bin any band reads (+1)
-    private var shortFrom = 0 // lowest short-FFT bin any band reads
+    private var binFrom = 0 // lowest FFT bin any band reads
+    private var binTo = 0   // highest one (+1)
 
     // Scrolling waveform: one min/max per column, kept in a ring and filled incrementally.
     private val cols = SpectrumFrame.WAVE_COLUMNS
@@ -244,19 +273,25 @@ class Analyzer(private val tap: AnalyzerTap, override val bands: Int = 96) : Spe
         val sr = tap.sampleRate
         val head = tap.published
         // Screen off: no FFTs at all (the native side refuses them too); the bars just fall.
-        if (head < long.size || !playing || NativeDsp.visualsSuspended) {
+        if (!playing || NativeDsp.visualsSuspended) {
             decay(dt)
             return frame
         }
         if (sr != planRate) plan(sr)
+        if (head < res.size) {
+            decay(dt)
+            return frame
+        }
 
         // How far the audio thread is ahead of what you hear. Smoothed, and kept sane when the
         // estimate jumps (e.g. right after a track change, before the next flush).
-        val aheadUs = tap.headMediaTimeUs() - positionUs
-        val rawDelay = aheadUs * sr / 1_000_000L
-        val maxDelay = (tap.size - long.size - waveFrames(sr)).toLong()
+        val rawDelay = tap.framesBehind(positionUs, head)
+        // As far back as the ring goes: the waveform only takes its share while it's shown.
+        val maxDelay = (tap.size - res.size - (if (wave) waveFrames(sr) else 0)).toLong().coerceAtLeast(0)
         if (rawDelay in 0..maxDelay) {
-            delayFrames = if (delayFrames < 0) rawDelay else (delayFrames * 3 + rawDelay) / 4
+            // (A real change, like another output, is taken on at once; only the jitter is smoothed.)
+            val jumped = delayFrames < 0 || kotlin.math.abs(rawDelay - delayFrames) > sr / 5
+            delayFrames = if (jumped) rawDelay else (delayFrames * 3 + rawDelay) / 4
         } else if (delayFrames < 0) {
             delayFrames = (0.25 * sr).toLong()
         }
@@ -269,7 +304,8 @@ class Analyzer(private val tap: AnalyzerTap, override val bands: Int = 96) : Spe
         return frame
     }
 
-    private fun waveFrames(sr: Int) = (waveSeconds * sr).toInt()
+    /** Frames the waveform reaches back: at most half the ring (above 48 kHz it shows a little less). */
+    private fun waveFrames(sr: Int) = (waveSeconds * sr).toInt().coerceAtMost(tap.size / 2)
 
     /**
      * Starts from [f], a frozen picture (Look > Freeze when music stops): it shows at once, and
@@ -287,20 +323,15 @@ class Analyzer(private val tap: AnalyzerTap, override val bands: Int = 96) : Spe
 
     private fun plan(sr: Int) {
         planRate = sr
-        val longHz = sr.toDouble() / long.size
-        val shortHz = sr.toDouble() / short.size
-        longBins = 0
-        shortFrom = short.size / 2
+        if (res.size != sizeFor(sr)) res = Resolution(sizeFor(sr))
+        val binHz = sr.toDouble() / res.size
+        val nMags = res.size / 2
+        binFrom = nMags
+        binTo = 0
         for (b in 0 until bands) {
             val f0 = SpectrumFrame.MIN_FREQ * (SpectrumFrame.MAX_FREQ / SpectrumFrame.MIN_FREQ).pow(b.toDouble() / bands)
             val f1 = SpectrumFrame.MIN_FREQ * (SpectrumFrame.MAX_FREQ / SpectrumFrame.MIN_FREQ).pow((b + 1.0) / bands)
-            val fc = kotlin.math.sqrt(f0 * f1)
-            // Gentle tilt (+3 dB/oct) so music looks balanced rather than bass-heavy.
-            tiltDb[b] = (3.0 * ln(fc / 1000.0) / ln(2.0)).toFloat()
-            val lng = fc < SPLIT_HZ
-            useLong[b] = lng
-            val binHz = if (lng) longHz else shortHz
-            val nMags = (if (lng) long.size else short.size) / 2
+            tiltDb[b] = tilt(kotlin.math.sqrt(f0 * f1))
             val a = (f0 / binHz).toInt().coerceIn(1, nMags - 1)
             val z = (f1 / binHz).toInt().coerceIn(a, nMags - 1)
             k0[b] = a; k1[b] = z
@@ -308,9 +339,8 @@ class Analyzer(private val tap: AnalyzerTap, override val bands: Int = 96) : Spe
             val fcb = (f0 + f1) / 2 / binHz
             interpK[b] = fcb.toInt().coerceIn(0, nMags - 2)
             interpT[b] = (fcb - interpK[b]).toFloat().coerceIn(0f, 1f)
-            val lo = if (z == a) interpK[b] else a
-            val hi = if (z == a) interpK[b] + 1 else z
-            if (lng) longBins = max(longBins, hi + 1) else shortFrom = min(shortFrom, lo)
+            binFrom = min(binFrom, if (z == a) interpK[b] else a)
+            binTo = max(binTo, (if (z == a) interpK[b] + 1 else z) + 1)
         }
         lastCol = Long.MIN_VALUE
     }
@@ -351,15 +381,12 @@ class Analyzer(private val tap: AnalyzerTap, override val bands: Int = 96) : Spe
     }
 
     private fun analyse(src: FloatArray, centre: Long, head: Long, smooth: FloatArray, out: FloatArray, dt: Float) {
-        if (longBins > 0) runFft(long, src, centre, head, 0, longBins)
-        if (shortFrom < short.size / 2) runFft(short, src, centre, head, shortFrom, short.size / 2)
+        runFft(res, src, centre, head, binFrom, binTo)
         // Time-based smoothing: rises in ~12 ms, falls in ~70 ms.
         val attack = 1f - kotlin.math.exp(-dt / 0.012f)
         val release = 1f - kotlin.math.exp(-dt / 0.070f)
         for (b in 0 until bands) {
-            val level = bandLevel(if (useLong[b]) long else short, b)
-            val db = 20f * log10(max(level, 1e-9f)) + tiltDb[b]
-            val v = ((db + 72f) / 72f).coerceIn(0f, 1f)
+            val v = shown(bandLevel(res, b), tiltDb[b])
             val s = smooth[b]
             smooth[b] = s + (v - s) * (if (v > s) attack else release)
             out[b] = smooth[b]
@@ -419,7 +446,24 @@ class Analyzer(private val tap: AnalyzerTap, override val bands: Int = 96) : Spe
     }
 
     companion object {
-        const val SPLIT_HZ = 300.0
+        /** The bars' range from the bottom to the top. */
+        const val RANGE_DB = 72f
+
+        /** Gentle tilt (+3 dB/oct) so music looks balanced rather than bass-heavy, in dB at [hz]. */
+        internal fun tilt(hz: Double): Float = (3.0 * ln(hz / 1000.0) / ln(2.0)).toFloat()
+
+        /** The height (0..1) of a band as loud as [level] (a sine's amplitude). */
+        internal fun shown(level: Float, tiltDb: Float): Float =
+            ((20f * log10(max(level, 1e-9f)) + tiltDb + RANGE_DB) / RANGE_DB).coerceIn(0f, 1f)
+
+        /** FFT size up to 48 kHz. */
+        const val BASE_SIZE = 2048
+
+        internal fun sizeFor(sr: Int) = when {
+            sr > 100_000 -> BASE_SIZE * 4
+            sr > 50_000 -> BASE_SIZE * 2
+            else -> BASE_SIZE
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 package com.ltots.app.audio
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -30,8 +31,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
@@ -88,6 +87,14 @@ object AudioEngine : SoundSource {
     private val _direct = MutableStateFlow(false)
     val direct: StateFlow<Boolean> = _direct
 
+    /**
+     * True while the processor plays the song but LToTS has nothing to do with it, so the decoded
+     * sound goes straight past its stages ([LToTSProcessorChain]). Like [direct], there's no signal
+     * for the live view then.
+     */
+    private val _passedBy = MutableStateFlow(false)
+    val passedBy: StateFlow<Boolean> = _passedBy
+
     /** Whether sound is actually coming out (the visualizer sleeps when it isn't). */
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying
@@ -141,15 +148,9 @@ object AudioEngine : SoundSource {
         effectiveEq = combine(defaultEq, _songProfile) { def, prof -> prof?.eq ?: def }
             .stateIn(scope, SharingStarted.Eagerly, defaultEq.value)
         if (!settings.value.perSongPitchSpeed) loadGlobalPitchSpeed()
-        // Beats only feed the cover's Move with the beat, so they're worked out only while that's
-        // on and the screen is on (the songs that played meanwhile are done when it turns on).
-        if (AppProcess.hasUi) scope.launch {
-            combine(ScreenState.screenOn, com.ltots.app.ui.theme.ThemeState.config.map { it.coverBeat }.distinctUntilChanged()) { on, beat -> on && beat }
-                .collect { if (it) prepareBeats() }
-        }
         if (remote) return
         outputStage.int16Output = settings.value.bitPerfectUsb
-        output.onDeviceChanged = { reapplyBitPerfect() }
+        output.onDeviceChanged = { reapplyBitPerfect(); measureDelay() }
         scope.launch { tap.info.collect { reapplyBitPerfect() } }
         // Battery EQ follows every EQ change (edits, presets, a new song's own EQ) as it happens.
         scope.launch { effectiveEq.collect { syncPhoneEq() } }
@@ -176,6 +177,7 @@ object AudioEngine : SoundSource {
         changed()
         refreshRendered(includeCurrent = true)
         recheckOffload()
+        recheckChain()
     }
 
     /**
@@ -243,7 +245,7 @@ object AudioEngine : SoundSource {
     }
 
     /** Reads these songs' own EQ, pitch and speed in the background; the sound follows once they're in. */
-    fun preloadProfiles(mediaIds: Collection<String>) = Store.preloadProfiles(mediaIds) { changed() }
+    fun preloadProfiles(mediaIds: Collection<String>) = Store.preloadProfiles(mediaIds) { changed(); scope.launch { recheckChain() } }
 
     /** The playing song and the ones either side of it: whichever plays next is ready. Player's thread. */
     private fun preloadAround(p: Player) {
@@ -263,7 +265,7 @@ object AudioEngine : SoundSource {
 
     fun buildPlayer(context: Context): ExoPlayer {
         check(!remote) { "The player lives in ${AppProcess.PLAYBACK_SUFFIX}, not in the screen's process" }
-        val chain = LToTSProcessorChain(eqProcessor, timePitch, outputStage)
+        val chain = LToTSProcessorChain(eqProcessor, timePitch, outputStage, chainNeeds) { _passedBy.value = it }.also { playerChain = it }
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
                 context: Context,
@@ -291,6 +293,7 @@ object AudioEngine : SoundSource {
             .setTrackSelector(PerSongOffload(context, ::mayOffload).also { songOffload = it })
             .build()
         p.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) = syncClock()
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 EfficiencyCores.onNewSong()
                 playingItem = mediaItem
@@ -298,7 +301,7 @@ object AudioEngine : SoundSource {
                 latchLean()
                 onSongChanged(mediaItem)
                 snapshotUpcoming()
-                prepareBeats()
+                recheckChain()
                 maybePreRender()
                 // Read here (the player's thread), recorded on the stats thread (files and locks).
                 val key = mediaItem?.mediaId?.takeIf { it.isNotBlank() }
@@ -315,6 +318,7 @@ object AudioEngine : SoundSource {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
                 coresFollow()
+                if (isPlaying) measureDelay()
                 com.ltots.app.CrashReport.note("playing", isPlaying.toString())
                 com.ltots.app.CrashReport.step(if (isPlaying) "playing" else "paused")
                 // Nothing is heard while paused, so modes can switch right away.
@@ -327,7 +331,7 @@ object AudioEngine : SoundSource {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 if (p.shuffleModeEnabled) shuffleFromCurrent(p)
                 playingItem = p.currentMediaItem
-                updateDirect(); snapshotUpcoming(); prepareBeats(); keepRenderedFiles(); maybePreRender()
+                updateDirect(); snapshotUpcoming(); keepRenderedFiles(); maybePreRender()
             }
             override fun onRepeatModeChanged(repeatMode: Int) { snapshotUpcoming(); maybePreRender() }
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -404,12 +408,19 @@ object AudioEngine : SoundSource {
         logJob?.cancel()
         phoneEq.release()
         phoneEqHandles = false
+        _batteryEqActive.value = false
         _player.value?.release()
         _player.value = null
         songOffload = null
         playingItem = null
+        nextItem = null
+        chainJob?.cancel()
+        delayJob?.cancel()
+        playerChain = null
         _isPlaying.value = false
         _direct.value = false
+        _passedBy.value = false
+        syncClock()
         coresFollow()
     }
 
@@ -444,7 +455,6 @@ object AudioEngine : SoundSource {
 
     private fun lookAhead(p: Player) {
         upcomingSnapshot = runCatching { readUpcoming(p, SNAPSHOT_COUNT) }.getOrDefault(emptyList())
-        prepareBeats()
     }
 
     /** Follows the queue through [p] (null: not connected). Main thread. */
@@ -456,14 +466,59 @@ object AudioEngine : SoundSource {
         p?.let { lookAhead(it) }
     }
 
-    /** Where the song is and how fast it plays, for the visualizer. Main thread. */
+    /** Where the song is and how fast it plays. Main thread. */
     val positionMs: Long get() = viewed?.currentPosition ?: 0L
     val playingSpeed: Float get() = viewed?.playbackParameters?.speed ?: 1f
+
+    /**
+     * The moment of the song that everything drawn to the music shows now: what's being heard
+     * (the player's position less the output's own delay), moved by the user's fine-tuning, and
+     * [DISPLAY_LEAD_MS] ahead for the time a frame takes to reach the screen. The bars, the
+     * song's spectrum worked out ahead and the cover's beat all go by it, so they move as one.
+     */
+    private fun visualFrom(posMs: Long, speed: Float): Long =
+        posMs - ((output.delayMs.value + settings.value.visualSyncOffsetMs - DISPLAY_LEAD_MS) * speed).toLong()
+
+    /** See [visualFrom]. Main thread. */
+    val visualPositionMs: Long get() = visualFrom(positionMs, playingSpeed)
+
+    /** Where the player was at a moment, to tell the position by on any thread. */
+    private class Clock(val posMs: Long, val atMs: Long, val speed: Float, val moving: Boolean)
+    @Volatile private var clock = Clock(0L, 0L, 1f, false)
+
+    /** Notes where the player is: on each of its events, and now and then while a live view is open. Main thread. */
+    internal fun syncClock() {
+        val p = _player.value
+        clock = if (p == null) Clock(0L, 0L, 1f, false)
+        else Clock(p.currentPosition, SystemClock.elapsedRealtime(), p.playbackParameters.speed, p.isPlaying)
+    }
+
+    /** [visualPositionMs] for the thread that works out the live spectrum: it never asks the player. */
+    internal fun visualClockMs(): Long {
+        val c = clock
+        val pos = if (c.moving) c.posMs + ((SystemClock.elapsedRealtime() - c.atMs) * c.speed).toLong() else c.posMs
+        return visualFrom(pos, c.speed)
+    }
+
+    private const val DISPLAY_LEAD_MS = 16
+
+    private var delayJob: Job? = null
+
+    /** Works out the output's own delay once it has played for a moment (Android can't tell before). */
+    private fun measureDelay() {
+        if (remote) return
+        delayJob?.cancel()
+        delayJob = scope.launch {
+            delay(1_500)
+            output.measure(ScreenOffBuffer.knownDelayMs())
+        }
+    }
 
     /** Refreshes [upcomingSnapshot] and reads those songs' profiles ahead (main thread, whenever the queue or the song changes). */
     private fun snapshotUpcoming() {
         val p = _player.value ?: return
         upcomingSnapshot = runCatching { readUpcoming(p, SNAPSHOT_COUNT) }.getOrDefault(emptyList())
+        nextItem = p.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { p.getMediaItemAt(it) }
         preloadAround(p)
     }
 
@@ -489,14 +544,6 @@ object AudioEngine : SoundSource {
             uriOf(p.getMediaItemAt(i))?.let { out += it }
         }
         return out
-    }
-
-    /** Beats for the playing song and the next two, so each is ready before it plays. */
-    private fun prepareBeats() {
-        if (!AppProcess.hasUi) return // the screen's process does this, for its own cover
-        // Only for Move with the beat, and only while someone can see it.
-        if (!com.ltots.app.ui.theme.ThemeState.config.value.coverBeat || !ScreenState.screenOn.value) return
-        runCatching { BeatIndex.request(appContext, upcomingUris(3)) }
     }
 
     /** The playing song's file and the next one in the queue. Safe from any thread. */
@@ -745,16 +792,17 @@ object AudioEngine : SoundSource {
 
     internal class PlayState(
         val direct: Boolean, val playing: Boolean, val uri: android.net.Uri?, val batteryEq: Boolean,
-        val screenOffModes: Boolean, val bassBlocked: Boolean, val info: StreamInfo,
+        val screenOffModes: Boolean, val bassBlocked: Boolean, val info: StreamInfo, val passedBy: Boolean = false,
     )
 
     internal fun playState() = PlayState(
-        _direct.value, _isPlaying.value, _songUri.value, _batteryEqActive.value, _screenOffModes.value, bassBoostBlocked, tap.info.value,
+        _direct.value, _isPlaying.value, _songUri.value, _batteryEqActive.value, _screenOffModes.value, bassBoostBlocked, tap.info.value, _passedBy.value,
     )
 
     internal fun mirror(s: PlayState) {
         val started = s.playing && !_isPlaying.value
         _direct.value = s.direct
+        _passedBy.value = s.passedBy
         _songUri.value = s.uri
         _batteryEqActive.value = s.batteryEq
         _screenOffModes.value = s.screenOffModes
@@ -787,6 +835,7 @@ object AudioEngine : SoundSource {
         attachRemote(null)
         _isPlaying.value = false
         _direct.value = false
+        _passedBy.value = false
     }
 
     @Volatile private var remoteBassBlocked: Boolean? = null
@@ -830,6 +879,7 @@ object AudioEngine : SoundSource {
             changed()
             updateDirect()
             recheckOffload()
+            recheckChain()
         }
     }
 
@@ -900,7 +950,8 @@ object AudioEngine : SoundSource {
     /**
      * The screen-off modes in effect (Same / Same while the screen is on). They're read on the
      * audio thread, and only switch between songs, while paused, or when LToTS opens, so the
-     * sound never changes (or drops out) in the middle of a song.
+     * sound doesn't change (or drop out) in the middle of a song. The one exception is Unrestricted
+     * EQ: with it on, the screen going off switches at once ([downgradesNow]).
      */
     @Volatile private var leanEq = ScreenOffEq.SAME
     @Volatile private var leanPitch = ScreenOffPitch.SAME
@@ -912,8 +963,21 @@ object AudioEngine : SoundSource {
     /** Whether screen-off sound modes are in effect right now. */
     val screenOffModes: StateFlow<Boolean> = _screenOffModes
 
+    /**
+     * Someone is looking at LToTS. Not once the screen has gone off, even while Android still takes
+     * a moment to tell LToTS that it isn't in front any more; and at once when it's opened, even if
+     * the news that the screen is on comes after that.
+     */
+    @Volatile private var lookedAt = false
+
     /** Whether the screen-off settings apply now: the screen is off. */
-    private fun screenOffNow() = !ScreenState.screenOn.value && !appInFront
+    private fun screenOffNow() = !ScreenState.screenOn.value && !lookedAt
+
+    /**
+     * Unrestricted EQ costs the processor for as long as a song plays, and nobody is at the screen
+     * any more: the rest of the song isn't waited for. (With the phone's EQ there's nothing to gain.)
+     */
+    private fun downgradesNow() = screenOffNow() && !settings.value.batteryEq
 
     /**
      * Whether pre-rendering applies now: LToTS isn't on screen (the screen is off, or you're in
@@ -982,13 +1046,17 @@ object AudioEngine : SoundSource {
         applySpeedToPlayer()
         updateDirect()
         refreshRendered(includeCurrent = true)
+        recheckChain()
     }
 
     internal fun onScreen(on: Boolean) {
+        lookedAt = on && appInFront
         applyPowerState()
         PowerStats.onScreen(on)
         val p = _player.value
-        if (p == null || !p.isPlaying) latchLean()
+        if (p == null || !p.isPlaying || downgradesNow()) latchLean()
+        // Unlocked with LToTS still in front (it never left the screen as far as Android goes).
+        else if (on && appInFront) latchLean(opening = true)
         // Entries that no longer fit the modes go back; the next song gets what fits now.
         refreshRendered(includeCurrent = false)
         maybePreRender()
@@ -1048,6 +1116,7 @@ object AudioEngine : SoundSource {
         if (remote) { PlaybackBridge.front(front); return }
         val changed = appInFront != front
         appInFront = front
+        lookedAt = front
         if (!initialized) return
         if (changed) onFrontChanged?.invoke(front)
         applyPowerState()
@@ -1057,7 +1126,7 @@ object AudioEngine : SoundSource {
             refreshRendered(includeCurrent = true)
         } else {
             val p = _player.value
-            if (p == null || !p.isPlaying) latchLean()
+            if (p == null || !p.isPlaying || downgradesNow()) latchLean()
             maybePreRender()
         }
         logSoon()
@@ -1171,6 +1240,65 @@ object AudioEngine : SoundSource {
         val p = _player.value ?: return
         PreRender.setInUse((0 until p.mediaItemCount).mapNotNull { PreRender.keyOf(p.getMediaItemAt(it)) })
     }
+
+    // ---- LToTS's stages out of the way -----------------------------------------------------
+
+    private var playerChain: LToTSProcessorChain? = null
+
+    /** The song after [playingItem], for the player's own thread. */
+    @Volatile private var nextItem: MediaItem? = null
+
+    /**
+     * What the playing song needs, and the next one: when that's the same format Media3 carries
+     * straight on into it, without asking again.
+     */
+    private val chainNeeds = object : ChainNeeds {
+        override fun eq(coming: Boolean) = inUse(coming) { !EqMath.isNeutral(eqFor(it)) }
+        override fun pitch(coming: Boolean) = inUse(coming) { abs(pitchScaleFor(it) - 1.0) > 1e-6 || abs(speedFor(it) - 1f) > 1e-4f }
+
+        private inline fun inUse(coming: Boolean, needs: (String?) -> Boolean): Boolean {
+            // A room gets the sound from the last stage.
+            if (com.ltots.app.rooms.RoomStream.active) return true
+            // What isn't known yet: setting up, be ready for anything; playing, that's no reason to
+            // interrupt (it's looked at again once it is known).
+            val now = playingItem ?: return coming
+            return itemNeeds(now, coming, needs) || (coming && nextItem?.let { itemNeeds(it, true, needs) } == true)
+        }
+
+        private inline fun itemNeeds(item: MediaItem, unknown: Boolean, needs: (String?) -> Boolean): Boolean {
+            val id = item.mediaId.takeIf { it.isNotBlank() }
+            if (id != null && !Store.isProfileLoaded(id)) return unknown
+            return needs(if (id != null && PreRender.isRendered(item)) id + PreRender.ID_SUFFIX else id)
+        }
+    }
+
+    /** The speed [mediaId] plays at, from memory. */
+    private fun speedFor(mediaId: String?): Float = when {
+        leanPitch == ScreenOffPitch.OFF -> 1f
+        settings.value.perSongPitchSpeed && mediaId != null -> Store.peekProfile(mediaId.removeSuffix(PreRender.ID_SUFFIX))?.speed ?: 1f
+        else -> _speed.value
+    }
+
+    private var chainJob: Job? = null
+
+    /**
+     * The sound goes past LToTS, but now there's something to do (an EQ band was moved, a song with a
+     * pitch of its own started): the output is set up again with the stages in it. Going from the
+     * audio chip back to LToTS does that by itself, so it's given a moment first; that also makes
+     * one slider movement one change. Main thread.
+     */
+    private fun recheckChain() {
+        if (playerChain?.missing() != true || chainJob?.isActive == true) return
+        chainJob = scope.launch {
+            delay(CHAIN_SETTLE_MS)
+            val p = _player.value ?: return@launch
+            // Stopped: it's set up when it starts again.
+            if (p.playbackState == Player.STATE_IDLE || p.playbackState == Player.STATE_ENDED) return@launch
+            if (!_direct.value && playerChain?.missing() == true) rebuildAudioTrack()
+        }
+    }
+
+    private const val CHAIN_SETTLE_MS = 120L
 
     // ---- direct playback (audio offload) ---------------------------------------------------
 

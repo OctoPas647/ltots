@@ -42,6 +42,7 @@ class PerformanceUiTest {
         Store.init(app)
         PerfLog.init(app)
         PerfLog.clear()
+        PerfLog.setEnabled(true) // off by default
         PerfLog.smoothness("Full")
         // Frames as the frame-timing thread hands them over: a switch to Library with a hitch,
         // scrolling Library, then a switch to Playing.

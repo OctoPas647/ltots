@@ -1,17 +1,22 @@
 package com.ltots.app.identify
 
+import com.ltots.app.lyrics.Candidate
+import com.ltots.app.lyrics.Lrc
+import com.ltots.app.lyrics.Lyrics
+import com.ltots.app.lyrics.LyricsDoc
 import com.ltots.app.ytm.InnerTube
 import com.ltots.app.ytm.YtSong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.lang.ref.SoftReference
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -22,7 +27,6 @@ enum class Step(val label: String) {
     SEPARATE("AI: pulling the music out of voices & noise"),
     MATCH("Matching the sound"),
     SPEED("Trying sped-up & slowed versions"),
-    RAW("Trying again on the raw sound, without AI"),
     MELODY("AI: matching the tune (covers, instruments, humming)"),
     LYRICS("AI: listening to the lyrics"),
     YOUTUBE("Finding it on YouTube Music"),
@@ -40,20 +44,69 @@ data class IdentifyProgress(
 /** Where in the clip to listen. */
 internal data class Window(val start: Int, val length: Int, val score: Double)
 
+/** What a search may do. The AI ones only ever run because someone asked for them. */
+enum class IdentifyMode {
+    /** The untouched sound straight to Shazam, then the tune: every search starts like this. */
+    RAW,
+    /** The AI pulls the music out of voices and noise first; Shazam then hears that too. */
+    VOCAL_ISOLATION,
+    /** The AI writes down the sung words, and songs are searched by them. */
+    LYRICS,
+}
+
+/**
+ * Searching the same clip again in another way, on request. The clip itself is kept meanwhile (as
+ * long as there's memory for it), so a link isn't downloaded and the microphone not listened to twice.
+ */
+object IdentifyRetry {
+    private val wanted = ConcurrentHashMap<Long, IdentifyMode>()
+    private val clips = HashMap<Long, SoftReference<ClipAudio>>()
+
+    /** Searches song finder entry [id] again in [mode]. */
+    fun start(id: Long, mode: IdentifyMode) {
+        wanted[id] = mode
+        SongFinder.retry(id)
+    }
+
+    /** The entry being searched right now: the song finder does one at a time. */
+    private fun running(): Long? =
+        SongFinder.entries.value.firstOrNull { it.state is FinderState.Working || it.state is FinderState.Listening }?.id
+
+    /** The clip of the running search, when it's one asked for with [start]. */
+    internal fun keptClip(): ClipAudio? {
+        val id = running() ?: return null
+        if (!wanted.containsKey(id)) return null
+        return synchronized(clips) { clips[id]?.get() }
+    }
+
+    /** The running search has its sound, [clip]: how to go about it. */
+    internal fun begin(clip: ClipAudio): IdentifyMode {
+        val id = running() ?: return IdentifyMode.RAW
+        val open = SongFinder.entries.value.map { it.id }.toSet()
+        synchronized(clips) {
+            clips.keys.retainAll(open)
+            clips[id] = SoftReference(clip)
+        }
+        wanted.keys.retainAll(open)
+        return wanted.remove(id) ?: IdentifyMode.RAW
+    }
+}
+
 /**
  * Finds the song in a clip, Shazam-style, and ranks what it finds:
  *  1. the video's own music tag (TikTok's music label),
- *  2. AI separation of music from talking and noise — unless what it pulls out is really an
- *     instrument playing the tune (covers, someone playing along), when the untouched sound is used,
- *  3. Shazam fingerprints of the best moments — of the clip and of the separated music,
- *  4. if that fails, the same at the speeds TikTok edits use (sped up / slowed),
- *  5. if the AI separated the sound and still nothing matched, everything again on the raw
- *     sound alone — moments picked by loudness, not by the AI — at normal and edited speeds,
- *  6. if that fails too, the tune itself: an instrument cover or a hummed melody sounds nothing
+ *  2. Shazam fingerprints of the untouched sound: the two best moments first, a few more only
+ *     while there's no match,
+ *  3. if that fails, the same at the speeds TikTok edits use (sped up / slowed), most common first,
+ *  4. if that fails too, the tune itself: an instrument cover or a hummed melody sounds nothing
  *     like the record, so its melody is compared with the melodies of today's most played songs,
  *     the songs on the phone and the songs the caption names, in any key and tempo,
- *  7. and AI lyrics listening and a lyrics search,
- * then looks each candidate up on YouTube Music (original and other versions).
+ * then looks each candidate up on YouTube Music (original and other versions). A song Shazam knows
+ * is shown even when YouTube Music doesn't have it yet.
+ *
+ * The heavy AI helps on request ([IdentifyMode]): separating the music from talking and noise
+ * (unless what it pulls out is really an instrument playing the tune, when the untouched sound is
+ * used), and listening to the lyrics for a search by words.
  */
 class Identifier(
     private val separatorModel: File?,
@@ -75,10 +128,81 @@ class Identifier(
 
     fun soundRunning(detail: String) = set(Step.SOUND, StepState.RUNNING, detail)
 
-    /** Hits Shazam made, with the window/source/speed they came from. */
-    private data class SoundHit(val hit: ShazamHit, val window: Int, val ai: Boolean, val speed: Double, val atSec: Double, val raw: Boolean = false)
+    // Who is asked; tests answer themselves.
+    internal var shazam: suspend (FloatArray) -> ShazamHit? = { Shazam.ask(ShazamSignature.from(it)) }
+    internal var search: suspend (String) -> List<YtSong> = ::searchSongs
+    internal var catalog: suspend (Identity) -> SongCatalog.Entry? = SongCatalog::find
+    internal var searchLyrics: suspend (String) -> List<Candidate> = { Lyrics.api.search(null, it) }
+    internal var separate: (File, FloatArray, (Float) -> Unit) -> MusicSeparator.Stems = { model, pcm, onProgress ->
+        MusicSeparator(model).use { it.separate(pcm, onProgress) }
+    }
+    internal var hearWords: (FloatArray) -> Heard? = ::listenToLyrics
 
-    suspend fun run(clip: ClipAudio): List<Suggestion> = withContext(Dispatchers.Default) {
+    /** One listen: [window] of [src], played at [speed]. [ai]: of the music the separator pulled out. */
+    private class Listen(val src: FloatArray, val window: Window, val ai: Boolean, val speed: Double = 1.0)
+
+    /** Hits Shazam made, with the source/speed they came from. */
+    private class SoundHit(val hit: ShazamHit, val ai: Boolean, val speed: Double, val atSec: Double) {
+        /** Not just something alike: Shazam found it at (nearly) the speed it was asked at. */
+        val confident: Boolean get() = skewFactor(hit) >= 0.8
+    }
+
+    /** What Shazam said to a series of listens. */
+    private class Answers {
+        val hits = ArrayList<SoundHit>()
+        var asked = 0
+        var failed = 0
+        var error: String? = null
+        /** It's busy or can't be reached: asking on would only make it worse. */
+        var gaveUp = false
+    }
+
+    /**
+     * Asks Shazam about [plan], two listens at a time, and stops at the first pair with a
+     * confident match — or once it's clear that Shazam isn't answering.
+     */
+    private suspend fun ask(plan: List<Listen>, answers: Answers, onWave: (Int, List<Listen>) -> Unit = { _, _ -> }) {
+        for ((i, wave) in plan.chunked(WAVE).withIndex()) {
+            currentCoroutineContext().ensureActive()
+            onWave(i * WAVE, wave)
+            val replies = coroutineScope {
+                wave.map { l -> async(Dispatchers.Default) { attempt { listen(l) } } }.awaitAll()
+            }
+            answers.asked += wave.size
+            for (r in replies) {
+                r.getOrNull()?.let { answers.hits += it }
+                r.exceptionOrNull()?.let {
+                    answers.failed++
+                    answers.error = it.message ?: "Couldn't reach Shazam"
+                    if (it is Shazam.Busy) answers.gaveUp = true
+                }
+            }
+            if (answers.failed == answers.asked && answers.failed >= WAVE) answers.gaveUp = true
+            if (answers.gaveUp || answers.hits.any { it.confident }) return
+        }
+    }
+
+    private suspend fun listen(l: Listen): SoundHit? {
+        val most = SEG * ClipAudio.RATE
+        val seg = l.src.copyOfRange(l.window.start, l.window.start + l.window.length)
+        val audio = if (l.speed == 1.0) seg else Dsp.resample(seg, l.speed)
+        val clipped = if (audio.size > most) audio.copyOf(most) else audio
+        return shazam(ClipLoader.normalize(clipped))?.let { SoundHit(it, l.ai, l.speed, l.window.start / ClipAudio.RATE.toDouble()) }
+    }
+
+    /** Like runCatching, but a cancelled search ends here. */
+    private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        Result.failure(e)
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
+
+    suspend fun run(clip: ClipAudio): List<Suggestion> = run(clip, IdentifyRetry.begin(clip))
+
+    suspend fun run(clip: ClipAudio, mode: IdentifyMode): List<Suggestion> = withContext(Dispatchers.Default) {
         set(Step.SOUND, StepState.DONE, "%.0f s of sound".format(clip.seconds))
         val identities = ArrayList<Identity>()
 
@@ -97,250 +221,241 @@ class Identifier(
         val pcm = clip.pcm
         if (Dsp.rms(pcm) < 1e-4) throw IllegalStateException("The clip is silent")
 
-        // 2. Separation
-        var music: FloatArray? = null
-        var voice: FloatArray? = null
-        var voiceHeavy = false
-        var instrument = false
-        if (separatorModel != null && separatorModel.isFile) {
-            set(Step.SEPARATE, StepState.RUNNING, "Separating…", 0f)
-            runCatching {
-                val limit = minOf(pcm.size, SEPARATE_SECONDS * ClipAudio.RATE)
-                MusicSeparator(separatorModel).use { sep ->
-                    sep.separate(pcm.copyOf(limit)) { f -> set(Step.SEPARATE, StepState.RUNNING, null, f) }
-                }
-            }.onSuccess { stems ->
-                music = stems.music; voice = stems.voice
-                val ratio = Dsp.rms(stems.voice) / max(1e-6, Dsp.rms(stems.music))
-                // A guitar, piano, violin or sax melody often ends up in the "voice" part.
-                // Then it isn't talking over the song: it *is* the song, so keep it in.
-                instrument = ratio > 0.5 && instrumentLike(stems.voice, stems.music)
-                voiceHeavy = ratio > 0.5 && !instrument
-                set(Step.SEPARATE, StepState.DONE, when {
-                    instrument -> "An instrument plays the tune — kept it in"
-                    ratio > 1.5 -> "Lots of talking over the music — removed it"
-                    ratio > 0.5 -> "Voices over the music — separated them"
-                    else -> "Mostly music"
-                })
-            }.onFailure { set(Step.SEPARATE, StepState.FAILED, it.message ?: "The separator failed") }
-        } else set(Step.SEPARATE, StepState.SKIPPED, "AI separator not downloaded")
-        currentCoroutineContext().ensureActive()
-
-        val musicStem: FloatArray? = music
-        val voiceStem: FloatArray? = voice
-        // Windows of the untouched sound: where talking is quietest, or simply the loudest
-        // moments when the "voice" is an instrument. A loudest-moment window of the untouched
-        // sound is always tried as well, in case the separator mistook the tune for a voice.
-        val origWindows = if (instrument) pickWindows(pcm, null, null, forStem = false)
-            else pickWindows(pcm, musicStem, voiceStem, forStem = false)
-        val rawWindows = if (instrument || voiceStem == null) emptyList()
-            else pickWindows(pcm, null, null, forStem = false).filter { w -> origWindows.take(2).all { abs(it.start - w.start) >= 6 * ClipAudio.RATE } }
-        val stemWindows = musicStem?.let { pickWindows(it, it, voiceStem, forStem = true) }.orEmpty()
-        // Moments spread over the whole clip, so a video that plays two songs gets both heard,
-        // not just the loudest one twice.
-        // (The separator only covers the first $SEPARATE_SECONDS s; past that, the untouched sound.)
-        val spanFromStem = voiceHeavy && musicStem != null && musicStem.size >= pcm.size - ClipAudio.RATE
-        val spanWindows = spanWindows(
-            (if (spanFromStem) musicStem else pcm)!!.size,
-            (origWindows.take(2) + rawWindows.take(1) + stemWindows.take(2)).map { it.start },
-        )
-
-        // 3. Shazam at normal speed
-        set(Step.MATCH, StepState.RUNNING, "Asking Shazam…")
-        val hits = ArrayList<SoundHit>()
-        val plan = ArrayList<Triple<Int, Src, Double>>() // window index, source, speed
-        origWindows.take(2).indices.forEach { plan += Triple(it, Src.ORIG, 1.0) }
-        rawWindows.take(1).indices.forEach { plan += Triple(it, Src.RAW, 1.0) }
-        stemWindows.take(2).indices.forEach { plan += Triple(it, Src.STEM, 1.0) }
-        spanWindows.indices.forEach { plan += Triple(it, Src.SPAN, 1.0) }
-        val errorCount = java.util.concurrent.atomic.AtomicInteger()
-        val lastErr = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        // Filled only if the raw-sound retry (step 5) runs.
-        var plainWindows: List<Window> = emptyList()
-        fun windowsOf(src: Src) = when (src) {
-            Src.ORIG -> origWindows; Src.RAW -> rawWindows; Src.STEM -> stemWindows; Src.SPAN -> spanWindows; Src.PLAIN -> plainWindows
-        }
-        suspend fun ask(q: List<Triple<Int, Src, Double>>) = coroutineScope {
-            val gate = Semaphore(3)
-            q.map { (w, from, speed) ->
-                async(Dispatchers.IO) {
-                    gate.withPermit {
-                        val ai = from == Src.STEM || (from == Src.SPAN && spanFromStem)
-                        val src = if (ai) musicStem!! else pcm
-                        val win = windowsOf(from)[w]
-                        val seg = src.copyOfRange(win.start, win.start + win.length)
-                        val audio = if (speed == 1.0) seg else Dsp.resample(seg, speed)
-                        val clipped = if (audio.size > SEG * ClipAudio.RATE) audio.copyOf(SEG * ClipAudio.RATE) else audio
-                        runCatching { Shazam.recognize(ShazamSignature.from(ClipLoader.normalize(clipped))) }
-                            .onFailure { errorCount.incrementAndGet(); lastErr.set(it.message) }
-                            .getOrNull()?.let { SoundHit(it, w, ai, speed, win.start / ClipAudio.RATE.toDouble(), raw = from == Src.PLAIN) }
-                    }
-                }
-            }.awaitAll().filterNotNull()
-        }
-        hits += ask(plan)
-        val errors = errorCount.get()
-        val songsAt = hits.groupBy { Ranking.key(it.hit.title, it.hit.artist) }
-        set(Step.MATCH, if (hits.isEmpty() && errors == plan.size) StepState.FAILED else StepState.DONE,
-            when {
-                songsAt.size >= 2 && songsAt.values.map { g -> g.map { it.atSec } }.let { ts -> ts.all { a -> ts.all { b -> a === b || a.none { x -> b.any { y -> abs(x - y) < 6 } } } } } ->
-                    "${songsAt.size} different songs at different moments"
-                hits.isNotEmpty() -> "${hits.distinctBy { Ranking.key(it.hit.title, it.hit.artist) }.size} match(es) from ${hits.size} of ${plan.size} listens"
-                errors == plan.size -> lastErr.get() ?: "Couldn't reach Shazam"
-                else -> "No match at normal speed"
-            })
-
-        // 4. Sped-up / slowed
-        val onlyEdits = hits.isNotEmpty() && hits.all { Ranking.versionOf(it.hit.title) in setOf("Sped up", "Slowed") }
-        if ((hits.isEmpty() || onlyEdits) && errors < plan.size) {
-            // When voices cover the song, sweep the separated music and the untouched sound
-            // (the separator may have taken out an instrument playing the tune); otherwise
-            // just the untouched sound.
-            val sources = if (stemWindows.isNotEmpty() && voiceHeavy) listOf(Src.STEM, Src.ORIG) else listOf(Src.ORIG)
-            var tried = 0
-            for (batch in SPEEDS.chunked(3)) {
-                currentCoroutineContext().ensureActive()
-                set(Step.SPEED, StepState.RUNNING, batch.joinToString(", ") { "%.2f×".format(it) }, tried / SPEEDS.size.toFloat())
-                val found = ask(batch.flatMap { sp -> sources.map { Triple(0, it, sp) } })
-                tried += batch.size
-                if (found.isNotEmpty()) {
-                    hits += found
-                    // A second listen at that speed, elsewhere in the clip, to confirm it.
-                    val first = found.first()
-                    val from = if (first.ai) Src.STEM else Src.ORIG
-                    if (windowsOf(from).size > 1) hits += ask(listOf(Triple(1, from, first.speed)))
-                    break
-                }
+        val answers = Answers()
+        if (mode == IdentifyMode.LYRICS) {
+            for (s in listOf(Step.SEPARATE, Step.MATCH, Step.SPEED, Step.MELODY)) set(s, StepState.SKIPPED, "Searching by the words instead")
+            identities += byLyrics(pcm)
+        } else {
+            set(Step.LYRICS, StepState.SKIPPED, "Only when you ask for it")
+            val stems = if (mode == IdentifyMode.VOCAL_ISOLATION) isolate(pcm) else {
+                set(Step.SEPARATE, StepState.SKIPPED, "Only when you ask for it")
+                null
             }
-            val sped = hits.firstOrNull { it.speed != 1.0 }
-            set(Step.SPEED, StepState.DONE, sped?.let { "Found it at %.2f× — the video ${if (it.speed > 1) "speeds it up" else "slows it down"}".format(it.speed) } ?: "No match at other speeds either")
-        } else set(Step.SPEED, StepState.SKIPPED, if (hits.isNotEmpty()) "Not needed" else "Shazam unreachable")
-
-        // 5. Raw sound, without the AI. The separator can take out the very part Shazam needs
-        // (or leave artefacts that spoil the fingerprint), so when it ran and nothing matched,
-        // listen again to the untouched video sound only — at the loudest moments and across
-        // the whole clip, chosen without any help from the AI — at normal and edited speeds.
-        if (hits.isEmpty() && musicStem != null && errors < plan.size) {
-            currentCoroutineContext().ensureActive()
-            set(Step.RAW, StepState.RUNNING, "Listening without the AI…", 0f)
-            // Moments of the untouched sound already fingerprinted at normal speed.
-            val heard = (origWindows.take(2) + rawWindows.take(1) + if (spanFromStem) emptyList() else spanWindows).map { it.start }
-            fun fresh(w: Window, others: List<Int>) = others.all { abs(it - w.start) >= 3 * ClipAudio.RATE }
-            val loudest = pickWindows(pcm, null, null, forStem = false)
-            val spread = spanWindows(pcm.size, loudest.map { it.start } + heard, max = 8)
-            plainWindows = loudest + spread
-            val normal = plainWindows.indices.filter { fresh(plainWindows[it], heard) }
-            hits += ask(normal.map { Triple(it, Src.PLAIN, 1.0) })
-            set(Step.RAW, StepState.RUNNING, null, 0.4f)
-            if (hits.isEmpty()) {
-                // Edited speeds on the two loudest raw moments (the AI sweep used other moments
-                // or the separated music).
-                val targets = loudest.indices.take(2)
-                var tried = 0
-                for (batch in SPEEDS.chunked(3)) {
-                    currentCoroutineContext().ensureActive()
-                    set(Step.RAW, StepState.RUNNING, "Raw sound at " + batch.joinToString(", ") { "%.2f×".format(it) }, 0.4f + 0.6f * tried / SPEEDS.size)
-                    val found = ask(batch.flatMap { sp -> targets.map { Triple(it, Src.PLAIN, sp) } })
-                    tried += batch.size
-                    if (found.isNotEmpty()) { hits += found; break }
-                }
-            }
-            val got = hits.filter { it.raw }
-            set(Step.RAW, StepState.DONE, when {
-                got.isEmpty() -> "No match on the raw sound either"
-                got.any { it.speed != 1.0 } -> "Found it on the raw sound at %.2f× — the AI had been hiding it".format(got.first { it.speed != 1.0 }.speed)
-                else -> "Found it on the raw sound — the AI had been hiding it"
-            })
-        } else set(Step.RAW, StepState.SKIPPED, when {
-            hits.isNotEmpty() -> "Not needed"
-            musicStem == null -> "The AI didn't change the sound"
-            else -> "Shazam unreachable"
-        })
-
-        for (h in hits) {
-            val kind = when { h.speed != 1.0 -> Clue.Kind.SOUND_SPEED; h.ai -> Clue.Kind.SOUND_AI; else -> Clue.Kind.SOUND }
-            val note = when (kind) {
-                Clue.Kind.SOUND -> if (h.raw) "Sound match on the raw sound, without AI" else "Sound match (Shazam)"
-                Clue.Kind.SOUND_AI -> "Sound match after AI removed the voices"
-                else -> "Sound match at %.2f× speed".format(h.speed) + if (h.raw) " on the raw sound" else ""
-            }
-            identities += Identity(
-                h.hit.title, h.hit.artist, album = h.hit.album, year = h.hit.year, coverUrl = h.hit.coverUrl,
-                previewUrl = h.hit.previewUrl, speed = h.speed.takeIf { it != 1.0 }, heardAt = listOf(h.atSec),
-                clues = listOf(Clue(kind, (if (kind == Clue.Kind.SOUND_SPEED) 1.7 else 2.0) * skewFactor(h.hit), note)),
-            )
+            matchSound(pcm, stems, answers)
+            identities += answers.hits.map { identity(it) }
+            if (answers.hits.isEmpty()) identities += byMelody(clip, stems?.tune ?: pcm)
+            else set(Step.MELODY, StepState.SKIPPED, "Not needed")
         }
 
-        // 6. Melody: covers played on an instrument, hummed tunes.
-        if (hits.isEmpty()) {
-            currentCoroutineContext().ensureActive()
-            set(Step.MELODY, StepState.RUNNING, "Listening for the tune…")
-            // With an instrument playing the tune, the separator's "voice" part is that tune alone.
-            val tuneSrc = (if (instrument) voiceStem else null) ?: pcm
-            val q = runCatching { Melody.contour(loudestStretch(tuneSrc, MELODY_SECONDS)) }.getOrDefault(FloatArray(0))
-            if (Melody.voiced(q) < Melody.MIN_VOICED) set(Step.MELODY, StepState.DONE, "No clear tune to follow")
-            else {
-                val named = if (context != null) runCatching { MelodyIndex.hearNamed(context, listOfNotNull(clip.tag?.let { "${it.title} ${it.artist}" }, clip.label.takeIf { !it.contains("://") }).joinToString(" ")) }.getOrDefault(emptyList()) else emptyList()
-                val refs = (MelodyIndex.entries() + named).distinctBy { Ranking.key(it.title, it.artist) }
-                val ranked = runCatching { Melody.rank(q, refs.map { it to it.tune }) }.getOrDefault(emptyList())
-                val top = ranked.firstOrNull()
-                val second = ranked.getOrNull(1)
-                when {
-                    refs.size < 3 -> {
-                        context?.let { com.ltots.app.prep.LibraryPrep.runMelodyCharts(it) }
-                        set(Step.MELODY, StepState.SKIPPED, "No tunes to compare with yet — they're being fetched now; try again in a few minutes")
-                    }
-                    top != null && top.z >= Melody.CONFIDENT -> {
-                        identities += Identity(top.key.title, top.key.artist, clues = listOf(Clue(Clue.Kind.MELODY, 1.5, "The tune matches (played or hummed, any key)")))
-                        if (second != null && second.z >= Melody.CONFIDENT) identities += Identity(second.key.title, second.key.artist, clues = listOf(Clue(Clue.Kind.MELODY, 0.8, "The tune is close")))
-                        set(Step.MELODY, StepState.DONE, "Sounds like ${top.key.title} — ${top.key.artist}")
-                    }
-                    top != null && top.z >= Melody.POSSIBLE && (second == null || top.z - second.z >= 0.4) -> {
-                        identities += Identity(top.key.title, top.key.artist, clues = listOf(Clue(Clue.Kind.MELODY, 0.6, "The tune is similar")))
-                        set(Step.MELODY, StepState.DONE, "Maybe ${top.key.title} — ${top.key.artist}")
-                    }
-                    else -> set(Step.MELODY, StepState.DONE, "No song with this tune among ${refs.size}")
-                }
-            }
-        } else set(Step.MELODY, StepState.SKIPPED, "Not needed")
-
-        // 7. Lyrics
-        if (hits.isEmpty()) {
-            if (lyricsModel != null && lyricsModel.isFile) {
-                set(Step.LYRICS, StepState.RUNNING, "Listening…")
-                // Whisper always listens to the untouched sound; with an instrument playing the
-                // tune, it listens where the clip is loudest rather than where the "voice" is.
-                val heard = runCatching { listenToLyrics(pcm, musicStem.takeIf { !instrument }, voiceStem.takeIf { !instrument }) }.getOrNull()
-                if (heard != null) {
-                    val phrase = Lyricist.searchPhrase(heard.text)
-                    set(Step.LYRICS, StepState.RUNNING, "Heard: “${heard.text.take(80)}”")
-                    val songs = phrase?.let { runCatching { searchSongs(it) }.getOrNull() }.orEmpty()
-                    songs.filter { !it.isVideo }.ifEmpty { songs }.take(3).forEachIndexed { i, s ->
-                        identities += Identity(
-                            s.title, s.artistText, album = s.album?.name, coverUrl = s.thumbUrl, ytSong = s,
-                            clues = listOf(Clue(Clue.Kind.LYRICS, listOf(1.3, 0.8, 0.5)[i], "Lyrics match: “${phrase!!.take(60)}”")),
-                        )
-                    }
-                    set(Step.LYRICS, StepState.DONE, if (songs.isEmpty()) "Heard “${heard.text.take(60)}”, but no song has those words" else "Heard “${heard.text.take(60)}”")
-                } else set(Step.LYRICS, StepState.DONE, "Couldn't make out any sung words")
-            } else set(Step.LYRICS, StepState.SKIPPED, "AI lyrics listener not downloaded")
-        } else set(Step.LYRICS, StepState.SKIPPED, "Not needed")
-
-        // 7. YouTube Music
+        // YouTube Music
         val merged = Ranking.merge(identities).take(6)
         if (merged.isEmpty()) {
             set(Step.YOUTUBE, StepState.SKIPPED)
+            // "No match" would be wrong when Shazam never got to answer.
+            if (answers.gaveUp) throw IllegalStateException(answers.error ?: "Couldn't reach Shazam")
             return@withContext emptyList()
         }
         set(Step.YOUTUBE, StepState.RUNNING, "Looking up ${merged.size} song(s)…")
-        val found = coroutineScope {
-            merged.map { id ->
-                async(Dispatchers.IO) { id.key to runCatching { searchSongs("${Ranking.baseTitle(id.title)} ${id.artist}") }.getOrDefault(emptyList()) }
-            }.awaitAll().toMap()
-        }
-        val rows = Ranking.suggestions(merged, found)
-        set(Step.YOUTUBE, StepState.DONE, "${rows.count { it.song != null }} ready to download")
+        val looked = coroutineScope { merged.map { id -> async(Dispatchers.IO) { lookUp(id) } }.awaitAll() }
+        val rows = Ranking.suggestions(looked.map { it.first }, looked.associate { it.first.key to it.second })
+        val ready = rows.count { it.song != null }
+        set(Step.YOUTUBE, StepState.DONE, if (ready == 0) "Not on YouTube Music yet" else "$ready ready to download")
         rows
+    }
+
+    /** What the separator made of the clip. */
+    private class Isolated(
+        val music: FloatArray,
+        val voice: FloatArray,
+        /** Voices cover the music. */
+        val voiceHeavy: Boolean,
+        /** The "voice" is really an instrument playing the tune. */
+        val instrument: Boolean,
+    ) {
+        /** The tune on its own, when there is such a thing. */
+        val tune: FloatArray? get() = voice.takeIf { instrument }
+    }
+
+    private suspend fun isolate(pcm: FloatArray): Isolated? {
+        if (separatorModel == null || !separatorModel.isFile) {
+            set(Step.SEPARATE, StepState.FAILED, "AI separator not downloaded")
+            return null
+        }
+        set(Step.SEPARATE, StepState.RUNNING, "Separating…", 0f)
+        val stems = attempt {
+            separate(separatorModel, pcm.copyOf(minOf(pcm.size, SEPARATE_SECONDS * ClipAudio.RATE))) { f -> set(Step.SEPARATE, StepState.RUNNING, null, f) }
+        }.getOrElse {
+            set(Step.SEPARATE, StepState.FAILED, it.message ?: "The separator failed")
+            return null
+        }
+        currentCoroutineContext().ensureActive()
+        val ratio = Dsp.rms(stems.voice) / max(1e-6, Dsp.rms(stems.music))
+        // A guitar, piano, violin or sax melody often ends up in the "voice" part.
+        // Then it isn't talking over the song: it *is* the song, so keep it in.
+        val instrument = ratio > 0.5 && instrumentLike(stems.voice, stems.music)
+        set(Step.SEPARATE, StepState.DONE, when {
+            instrument -> "An instrument plays the tune — kept it in"
+            ratio > 1.5 -> "Lots of talking over the music — removed it"
+            ratio > 0.5 -> "Voices over the music — separated them"
+            else -> "Mostly music"
+        })
+        return Isolated(stems.music, stems.voice, voiceHeavy = ratio > 0.5 && !instrument, instrument)
+    }
+
+    /** Shazam, at normal speed and then at the speeds edits use. */
+    private suspend fun matchSound(pcm: FloatArray, stems: Isolated?, answers: Answers) {
+        set(Step.MATCH, StepState.RUNNING, "Asking Shazam…")
+        val raw = rawWindows(pcm).map { Listen(pcm, it, ai = false) }
+        val isolated = stems?.let { s -> pickWindows(s.music, s.music, s.voice, forStem = true).take(2).map { Listen(s.music, it, ai = true) } }.orEmpty()
+        // With the separated music asked for: that first, then the moments of the untouched sound
+        // with the least talking over them (or the loudest, when the "voice" is an instrument).
+        val plan = if (stems == null) raw else {
+            val quiet = if (stems.instrument) emptyList() else pickWindows(pcm, stems.music, stems.voice, forStem = false).take(2)
+            isolated + quiet.map { Listen(pcm, it, ai = false) } +
+                raw.filter { r -> quiet.none { abs(it.start - r.window.start) < 6 * ClipAudio.RATE } }.take(2)
+        }
+        ask(plan, answers) { from, wave -> if (from > 0) set(Step.MATCH, StepState.RUNNING, "Listening to other moments…", from / plan.size.toFloat()) else set(Step.MATCH, StepState.RUNNING, "Asking Shazam about ${if (wave.size > 1) "the best ${wave.size} moments" else "it"}…") }
+        val hits = answers.hits
+        val songsAt = hits.groupBy { Ranking.key(it.hit.title, it.hit.artist) }
+        set(Step.MATCH, if (hits.isEmpty() && answers.gaveUp) StepState.FAILED else StepState.DONE, when {
+            songsAt.size >= 2 && songsAt.values.map { g -> g.map { it.atSec } }.let { ts -> ts.all { a -> ts.all { b -> a === b || a.none { x -> b.any { y -> abs(x - y) < 6 } } } } } ->
+                "${songsAt.size} different songs at different moments"
+            hits.isNotEmpty() -> "${songsAt.size} match(es) from ${answers.asked} listen(s)"
+            answers.gaveUp -> answers.error ?: "Couldn't reach Shazam"
+            else -> "No match at normal speed"
+        })
+
+        if (hits.isNotEmpty() || answers.gaveUp) {
+            set(Step.SPEED, StepState.SKIPPED, if (hits.isNotEmpty()) "Not needed" else "Shazam isn't answering")
+            return
+        }
+        // When voices cover the song, sweep the separated music; otherwise the untouched sound.
+        val best = isolated.firstOrNull()?.takeIf { stems?.voiceHeavy == true } ?: raw.first()
+        ask(SPEEDS.map { Listen(best.src, best.window, best.ai, it) }, answers) { from, wave ->
+            set(Step.SPEED, StepState.RUNNING, wave.joinToString(", ") { "%.2f×".format(it.speed) }, from / SPEEDS.size.toFloat())
+        }
+        val sped = answers.hits.firstOrNull()
+        set(Step.SPEED, if (sped == null && answers.gaveUp) StepState.FAILED else StepState.DONE, when {
+            sped != null -> "Found it at %.2f× — the video ${if (sped.speed > 1) "speeds it up" else "slows it down"}".format(sped.speed)
+            answers.gaveUp -> answers.error ?: "Couldn't reach Shazam"
+            else -> "No match at other speeds either"
+        })
+    }
+
+    private fun identity(h: SoundHit): Identity {
+        val kind = when { h.speed != 1.0 -> Clue.Kind.SOUND_SPEED; h.ai -> Clue.Kind.SOUND_AI; else -> Clue.Kind.SOUND }
+        val note = when (kind) {
+            Clue.Kind.SOUND -> "Sound match (Shazam)"
+            Clue.Kind.SOUND_AI -> "Sound match after AI removed the voices"
+            else -> "Sound match at %.2f× speed".format(h.speed)
+        }
+        return Identity(
+            h.hit.title, h.hit.artist, album = h.hit.album, year = h.hit.year, coverUrl = h.hit.coverUrl,
+            previewUrl = h.hit.previewUrl, speed = h.speed.takeIf { it != 1.0 }, heardAt = listOf(h.atSec), isrc = h.hit.isrc,
+            clues = listOf(Clue(kind, (if (kind == Clue.Kind.SOUND_SPEED) 1.7 else 2.0) * skewFactor(h.hit), note)),
+        )
+    }
+
+    /** Covers played on an instrument, hummed tunes. [tuneSrc]: the clip, or its tune alone. */
+    private suspend fun byMelody(clip: ClipAudio, tuneSrc: FloatArray): List<Identity> {
+        currentCoroutineContext().ensureActive()
+        set(Step.MELODY, StepState.RUNNING, "Listening for the tune…")
+        val q = attempt { Melody.contourInBackground(loudestStretch(tuneSrc, MELODY_SECONDS)) }.getOrDefault(FloatArray(0))
+        if (Melody.voiced(q) < Melody.MIN_VOICED) {
+            set(Step.MELODY, StepState.DONE, "No clear tune to follow")
+            return emptyList()
+        }
+        val named = if (context != null) attempt { MelodyIndex.hearNamed(context, listOfNotNull(clip.tag?.let { "${it.title} ${it.artist}" }, clip.label.takeIf { !it.contains("://") }).joinToString(" ")) }.getOrDefault(emptyList()) else emptyList()
+        val refs = (MelodyIndex.entries() + named).distinctBy { Ranking.key(it.title, it.artist) }
+        val ranked = runCatching { Melody.rank(q, refs.map { it to it.tune }) }.getOrDefault(emptyList())
+        val top = ranked.firstOrNull()
+        val second = ranked.getOrNull(1)
+        val out = ArrayList<Identity>()
+        when {
+            refs.size < 3 -> {
+                context?.let { com.ltots.app.prep.LibraryPrep.runMelodyCharts(it) }
+                set(Step.MELODY, StepState.SKIPPED, "No tunes to compare with yet — they're being fetched now; try again in a few minutes")
+            }
+            top != null && top.z >= Melody.CONFIDENT -> {
+                out += Identity(top.key.title, top.key.artist, clues = listOf(Clue(Clue.Kind.MELODY, 1.5, "The tune matches (played or hummed, any key)")))
+                if (second != null && second.z >= Melody.CONFIDENT) out += Identity(second.key.title, second.key.artist, clues = listOf(Clue(Clue.Kind.MELODY, 0.8, "The tune is close")))
+                set(Step.MELODY, StepState.DONE, "Sounds like ${top.key.title} — ${top.key.artist}")
+            }
+            top != null && top.z >= Melody.POSSIBLE && (second == null || top.z - second.z >= 0.4) -> {
+                out += Identity(top.key.title, top.key.artist, clues = listOf(Clue(Clue.Kind.MELODY, 0.6, "The tune is similar")))
+                set(Step.MELODY, StepState.DONE, "Maybe ${top.key.title} — ${top.key.artist}")
+            }
+            else -> set(Step.MELODY, StepState.DONE, "No song with this tune among ${refs.size}")
+        }
+        return out
+    }
+
+    /**
+     * Whisper writes down the sung words; YouTube Music is searched for them, and LRCLIB for songs
+     * named after one of the lines (its search knows names, not words), whose lyrics then have to
+     * contain what was heard.
+     */
+    private suspend fun byLyrics(pcm: FloatArray): List<Identity> {
+        if (lyricsModel == null || !lyricsModel.isFile) {
+            set(Step.LYRICS, StepState.FAILED, "AI lyrics listener not downloaded")
+            return emptyList()
+        }
+        set(Step.LYRICS, StepState.RUNNING, "Listening…")
+        val heard = attempt { hearWords(pcm) }.getOrNull()
+        currentCoroutineContext().ensureActive()
+        if (heard == null) {
+            set(Step.LYRICS, StepState.DONE, "Couldn't make out any sung words")
+            return emptyList()
+        }
+        set(Step.LYRICS, StepState.RUNNING, "Heard: “${heard.text.take(80)}”")
+        val phrase = Lyricist.searchPhrase(heard.text)
+        val (songs, named) = coroutineScope {
+            val yt = async(Dispatchers.IO) { phrase?.let { attempt { search(it) }.getOrNull() }.orEmpty() }
+            val lrc = async(Dispatchers.IO) { namedAfterALine(heard.text) }
+            yt.await() to lrc.await()
+        }
+        val out = ArrayList<Identity>()
+        songs.filter { !it.isVideo }.ifEmpty { songs }.take(3).forEachIndexed { i, s ->
+            out += Identity(
+                s.title, s.artistText, album = s.album?.name, coverUrl = s.thumbUrl, ytSong = s,
+                clues = listOf(Clue(Clue.Kind.LYRICS, listOf(1.3, 0.8, 0.5)[i], "Lyrics match: “${phrase!!.take(60)}”")),
+            )
+        }
+        for ((c, shared) in named) out += Identity(
+            c.title, c.artist, album = c.album.ifBlank { null },
+            clues = listOf(Clue(Clue.Kind.LYRICS, 1.6 * shared, "Its lyrics have ${(shared * 100).toInt()} % of the words heard (LRCLIB)")),
+        )
+        set(Step.LYRICS, StepState.DONE, if (out.isEmpty()) "Heard “${heard.text.take(60)}”, but no song has those words" else "Heard “${heard.text.take(60)}”")
+        return out
+    }
+
+    /** Songs LRCLIB has under one of the lines heard, with how much of [heard] is in their lyrics. */
+    private suspend fun namedAfterALine(heard: String): List<Pair<Candidate, Double>> {
+        val found = ArrayList<Pair<Candidate, Double>>()
+        for (line in hookLines(heard)) {
+            val songs = attempt { searchLyrics(line) }.getOrNull() ?: continue
+            for (c in songs) {
+                val words = c.plain ?: c.synced?.let { s -> Lrc.parse(s).joinToString("\n") { it.text } } ?: continue
+                val shared = LyricsMatch.wordsShared(heard, LyricsDoc(null, words))
+                if (shared >= 0.6) found += c to shared
+            }
+        }
+        return found.sortedByDescending { it.second }.distinctBy { Ranking.key(it.first.title, it.first.artist) }.take(2)
+    }
+
+    /**
+     * What YouTube Music has for [id], searched under one name after another until the song itself
+     * turns up. When it doesn't, the song's catalogue entry fills in the cover, album and preview,
+     * and says what else it's called.
+     */
+    private suspend fun lookUp(id: Identity): Pair<Identity, List<YtSong>> {
+        val found = LinkedHashMap<String, YtSong>()
+        for (q in Ranking.queries(id)) {
+            attempt { search(q) }.getOrNull()?.forEach { found.putIfAbsent(it.videoId, it) }
+            if (id.ytSong != null || found.values.any { Ranking.exact(id, it) }) return id to found.values.toList()
+        }
+        val c = attempt { catalog(id) }.getOrNull() ?: return id to found.values.toList()
+        var known = id.copy(
+            album = id.album ?: c.album, year = id.year ?: c.year,
+            coverUrl = id.coverUrl ?: c.coverUrl, previewUrl = id.previewUrl ?: c.previewUrl,
+        )
+        val alias = id.copy(title = c.title, artist = c.artist)
+        if (alias.key != id.key) {
+            val more = attempt { search(Ranking.queries(alias).first()) }.getOrNull().orEmpty()
+            more.forEach { found.putIfAbsent(it.videoId, it) }
+            (more.filter { !it.isVideo } + more).firstOrNull { Ranking.exact(alias, it) }?.let { known = known.copy(ytSong = it) }
+        }
+        return known to found.values.toList()
     }
 
     private suspend fun searchSongs(q: String): List<YtSong> {
@@ -351,53 +466,31 @@ class Identifier(
         return (first + songs).distinctBy { it.videoId }
     }
 
-    private fun listenToLyrics(pcm: FloatArray, music: FloatArray?, voice: FloatArray?): Heard? {
-        val lyricist = Lyricist.open(lyricsModel!!) ?: return null
-        lyricist.use {
-            // Where the voice is strongest while music plays: most likely singing.
-            val src = pcm
-            val len = minOf(src.size, LYRICS_SECONDS * ClipAudio.RATE)
-            var start = 0
-            if ((voice == null || music == null) && src.size > len) {
-                // No usable voice part: the loudest stretch.
-                var best = -1.0
-                var s = 0
-                while (s + len <= src.size) {
-                    val sc = Dsp.rms(src, s, s + len)
-                    if (sc > best) { best = sc; start = s }
-                    s += ClipAudio.RATE * 3
-                }
-            } else if (voice != null && music != null && src.size > len) {
-                var best = -1.0
-                var s = 0
-                val n = minOf(voice.size, music.size)
-                while (s + len <= n) {
-                    val v = Dsp.rms(voice, s, s + len); val m = Dsp.rms(music, s, s + len)
-                    val sc = v * minOf(1.0, m / max(1e-6, v))
-                    if (sc > best) { best = sc; start = s }
-                    s += ClipAudio.RATE * 3
-                }
-            }
-            return it.listen(src.copyOfRange(start, start + len))
-        }
-    }
-
-    /** Which sound a fingerprint is taken from. */
-    private enum class Src {
-        /** The untouched sound, at the moments with the least talking over the music. */
-        ORIG,
-        /** The untouched sound at its loudest moment, voices and all. */
-        RAW,
-        /** The music the AI separated out. */
-        STEM,
-        /** Moments spread over the whole clip (the separated music when voices cover it). */
-        SPAN,
-        /** The untouched sound at moments picked without the AI — the raw-sound retry. */
-        PLAIN,
-    }
+    private fun listenToLyrics(pcm: FloatArray): Heard? =
+        Lyricist.open(lyricsModel!!)?.use { it.listen(loudestStretch(pcm, LYRICS_SECONDS)) }
 
     companion object {
         const val SEG = 12
+        /** Listens sent to Shazam at a time. */
+        private const val WAVE = 2
+
+        /**
+         * The moments of the untouched sound to send, in order: the best one with the best one far
+         * from it (a video that plays two songs gets both heard at once), then the rest. At most 6.
+         */
+        internal fun rawWindows(pcm: FloatArray): List<Window> {
+            val loud = pickWindows(pcm, null, null, forStem = false)
+            val span = spanWindows(pcm.size, loud.map { it.start }, max = 4)
+            val first = loud.first()
+            val far = (loud.drop(1) + span).filter { abs(it.start - first.start) >= 25 * ClipAudio.RATE }
+                .maxByOrNull { Dsp.rms(pcm, it.start, it.start + it.length) }
+            return (listOfNotNull(first, far) + loud + span).distinctBy { it.start }.take(6)
+        }
+
+        /** Short lines among the words heard: a chorus often is the song's name. At most 4. */
+        internal fun hookLines(heard: String): List<String> =
+            heard.split(" / ").map { it.trim() }.filter { it.split(' ').size in 2..7 }.distinctBy { it.lowercase() }
+                .sortedBy { it.split(' ').size }.take(4)
 
         /**
          * Whether the separator's "voice" part is really an instrument playing the tune — a

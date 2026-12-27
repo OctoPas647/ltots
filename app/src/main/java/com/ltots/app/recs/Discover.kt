@@ -2,6 +2,7 @@ package com.ltots.app.recs
 
 import android.content.Context
 import com.ltots.app.audio.AudioEngine
+import com.ltots.app.data.Store
 import com.ltots.app.ytm.InnerTube
 import com.ltots.app.ytm.YtAlbum
 import com.ltots.app.ytm.YtArtist
@@ -14,6 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
 /** A radio: the endless queue YouTube Music plays after [seed]. */
@@ -36,13 +39,17 @@ data class DiscoverFeed(
  * albums, and radios started from popular songs and from the user's favourites.
  */
 object Discover {
-    private const val MAX_AGE_MS = 3L * 3600_000L
+    /** Charts change slowly: looked up again after a day, or when the page is refreshed. */
+    private const val MAX_AGE_MS = Recommender.MAX_AGE_MS
 
     private val _feed = MutableStateFlow<DiscoverFeed?>(null)
     val feed: StateFlow<DiscoverFeed?> = _feed
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
     private val lock = Mutex()
+    private var loadedFrom: String? = null
+
+    private fun file() = Store.userFile("discover.json")
 
     /** Countries to pick from, by name; "ZZ" is worldwide. */
     fun regions(): List<Pair<String, String>> =
@@ -50,15 +57,27 @@ object Discover {
 
     fun regionName(code: String): String = if (code == "ZZ") "Worldwide" else Locale("", code).getDisplayCountry(Locale.ENGLISH).ifBlank { code }
 
+    /** Shows what was found last at once, then looks again when that's old, for another country, or [force]. */
     suspend fun load(context: Context, force: Boolean = false) = withContext(Dispatchers.IO) {
         val region = AudioEngine.settings.value.chartsRegion
+        if (loadedFrom != file().path) {
+            loadedFrom = file().path
+            _feed.value = runCatching { read(JSONObject(file().readText())) }.getOrNull()
+        }
         val f = _feed.value
         if (!force && f != null && f.region == region && System.currentTimeMillis() - f.builtAt < MAX_AGE_MS) return@withContext
         if (lock.isLocked) return@withContext
         lock.withLock {
             _loading.value = true
             try {
-                runCatching { build(context, region) }.getOrNull()?.let { _feed.value = it }
+                val built = runCatching { build(context, region) }.getOrNull()
+                // Offline everything comes back empty: that's no reason to forget what's there, nor to
+                // take it for today's answer.
+                val nothing = built == null || (built.trending.isEmpty() && built.topSongs.isEmpty() && built.artists.isEmpty() && built.albums.isEmpty())
+                if (!nothing) {
+                    _feed.value = built
+                    Store.writeLater(file()) { write(built!!).toString() }
+                } else if (built != null && _feed.value?.region != region) _feed.value = built
             } finally {
                 _loading.value = false
             }
@@ -86,6 +105,31 @@ object Discover {
             .distinctBy { it.artists.firstOrNull()?.name?.lowercase() ?: it.videoId }.take(10)
         val radios = seeds.map { s -> Radio("${s.title} Radio", s.artistText.ifBlank { "Songs like this" }, s.thumbUrl ?: "https://i.ytimg.com/vi/${s.videoId}/hqdefault.jpg", s) }
         DiscoverFeed(region, trending, top, artists, albums, radios, System.currentTimeMillis())
+    }
+
+    // ---- the last answer, kept -----------------------------------------------------------------
+
+    private fun <T> list(a: JSONArray?, of: (JSONObject) -> T): List<T> = if (a == null) emptyList() else List(a.length()) { of(a.getJSONObject(it)) }
+
+    internal fun write(f: DiscoverFeed): JSONObject {
+        fun songs(l: List<YtSong>) = JSONArray(l.map { Recommender.songJson(it) })
+        return JSONObject().put("at", f.builtAt).put("region", f.region).put("trending", songs(f.trending)).put("top", songs(f.topSongs))
+            .put("artists", JSONArray(f.artists.map { JSONObject().put("id", it.browseId).put("t", it.title).put("th", it.thumbUrl ?: "").put("s", it.subtitle ?: "") }))
+            .put("albums", JSONArray(f.albums.map {
+                JSONObject().put("id", it.browseId).put("t", it.title).put("a", it.artist).put("y", it.year ?: "").put("th", it.thumbUrl ?: "").put("k", it.kind)
+            }))
+            .put("radios", JSONArray(f.radios.map { JSONObject().put("t", it.title).put("s", it.subtitle).put("th", it.thumbUrl ?: "").put("seed", Recommender.songJson(it.seed)) }))
+    }
+
+    internal fun read(o: JSONObject): DiscoverFeed {
+        fun JSONObject.text(k: String) = optString(k).ifBlank { null }
+        return DiscoverFeed(
+            o.getString("region"), list(o.optJSONArray("trending"), Recommender::songOf), list(o.optJSONArray("top"), Recommender::songOf),
+            list(o.optJSONArray("artists")) { YtArtist(it.getString("id"), it.optString("t"), it.text("th"), it.text("s")) },
+            list(o.optJSONArray("albums")) { YtAlbum(it.getString("id"), it.optString("t"), it.optString("a"), it.text("y"), it.text("th"), it.text("k") ?: "Album") },
+            list(o.optJSONArray("radios")) { Radio(it.optString("t"), it.optString("s"), it.text("th"), Recommender.songOf(it.getJSONObject("seed"))) },
+            o.getLong("at"),
+        )
     }
 
     /** A radio's songs (YouTube Music's queue after its song). */

@@ -22,13 +22,9 @@ import java.security.MessageDigest
 
 /**
  * The beats of each song, worked out once and kept on the phone (like the waveforms), so the
- * cover moves exactly on the beat from the first second:
- *  - the playing song and the next two in the queue are prepared as soon as a song starts, so
- *    the next one is ready before it plays;
- *  - the rest of the library while the phone charges (see LibraryPrep);
- *  - with the beat AI downloaded, beats found the classic way are redone by the AI.
- * A song that isn't ready yet is done the fast classic way first (well under a second), then by
- * the AI if it's there.
+ * cover moves exactly on the beat. Only the song that's playing is done, only while its cover is
+ * on screen with Move with the beat on, and with the fast classic tracker (well under a second).
+ * The beat AI hears a song only when asked to (Look > Move with the beat).
  */
 object BeatIndex {
     private const val MAGIC = 0x4C544254 // "LTBT"
@@ -102,29 +98,32 @@ object BeatIndex {
         tmp.renameTo(f)
     }
 
-    /**
-     * Prepares [uris] in the background, in order (the playing song first): all of them the fast
-     * classic way first, so each is ready before it plays, then the AI pass when it's there.
-     */
-    fun request(context: Context, uris: List<Uri>) {
+    /** Works out [uri]'s beats in the background, unless they're there: the classic way, or by the AI with [useAi]. */
+    fun request(context: Context, uri: Uri, useAi: Boolean = false) {
+        if (useAi && !aiInstalled) return
         val app = context.applicationContext
-        for (useAi in listOf(false, true)) {
-            if (useAi && !aiInstalled) break
-            for (u in uris) {
-                val tag = "$u|$useAi"
-                synchronized(pending) { if (!pending.add(tag)) continue }
-                scope.launch {
-                    try { build(app, u, useAi) } finally { synchronized(pending) { pending.remove(tag) } }
-                }
+        val tag = "$uri|$useAi"
+        synchronized(pending) { if (!pending.add(tag)) return }
+        if (useAi) _aiBusy.value = uri
+        scope.launch {
+            try {
+                build(app, uri, useAi)
+            } finally {
+                synchronized(pending) { pending.remove(tag) }
+                if (useAi) _aiBusy.compareAndSet(uri, null)
             }
         }
     }
+
+    private val _aiBusy = MutableStateFlow<Uri?>(null)
+    /** The song the beat AI is listening to right now. */
+    val aiBusy: StateFlow<Uri?> = _aiBusy
 
     /**
      * Works out [uri]'s beats if they aren't there yet — and, with [useAi] and the AI downloaded,
      * redoes classic ones with the AI. Runs on the caller's coroutine; use [request] from the UI.
      */
-    suspend fun build(context: Context, uri: Uri, useAi: Boolean = true): BeatMap? = lock.withLock {
+    suspend fun build(context: Context, uri: Uri, useAi: Boolean = false): BeatMap? = lock.withLock {
         val have = load(uri)
         val ai = useAi && aiInstalled
         if (have != null && (have.byAi || !ai)) return have
@@ -136,7 +135,7 @@ object BeatIndex {
                 ClipLoader.decode(context, uri, maxSeconds = MAX_SECONDS, outRate = BeatTracker.RATE, normalized = false)
             }.getOrNull() ?: return@withContext have
             var map = have
-            if (map == null) {
+            if (map == null && !ai) {
                 map = runCatching { BeatTracker.classic(pcm) }.getOrNull()
                 if (map != null) publish(uri, map)
             }
@@ -144,6 +143,8 @@ object BeatIndex {
                 val better = runCatching {
                     BeatTracker.Ai(AiModels.file(AiModels.Model.BEAT_MEL), AiModels.file(AiModels.Model.BEAT_NET)).use { BeatTracker.withAi(it, pcm) }
                 }.getOrNull()
+                    // (The AI couldn't: better the classic beats than none.)
+                    ?: if (map == null) runCatching { BeatTracker.classic(pcm) }.getOrNull() else null
                 if (better != null) { publish(uri, better); map = better }
             }
             map

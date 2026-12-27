@@ -13,9 +13,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
@@ -28,6 +30,8 @@ import kotlin.math.abs
  * moments of the file and says where in the record each moment is, so the record's synced
  * lyrics can be shifted and stretched onto this version. When Shazam doesn't know it, the
  * on-device Whisper model listens for sung words and the song is looked up by them.
+ *
+ * All of it decodes and listens to the whole song, so it only ever runs on a tap.
  */
 object LyricsMatch {
     class Failed(message: String) : Exception(message)
@@ -61,37 +65,43 @@ object LyricsMatch {
         }
     }
 
-    /**
-     * No lyrics database had this exact song: the AI recognises the song that's playing by itself
-     * and finds its lyrics. If it can't, [Lyrics.gaveUp] decides what to show.
-     */
-    fun auto(context: Context, q: SongQuery, trackId: Long, previous: LyricsDoc?) {
-        job?.cancel()
-        val app = context.applicationContext
-        job = scope.launch {
-            Lyrics.showMatching(q.key, "Listening to the song to recognise it…")
-            try {
-                Lyrics.saveMatched(q.key, match(app, q, trackId) { Lyrics.showMatching(q.key, it) })
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                withContext(Dispatchers.IO) { Lyrics.gaveUp(q, previous) }
-            }
-        }
-    }
+    /** What [tune] is doing, or did, for song [key]. */
+    data class Tuning(val key: String, val running: Boolean, val message: String)
 
+    private val _tuning = MutableStateFlow<Tuning?>(null)
+    val tuning: StateFlow<Tuning?> = _tuning
     private var tuneJob: kotlinx.coroutines.Job? = null
 
+    /** Whether [tune] can do anything for [doc] (given the speech model). */
+    fun canTune(doc: LyricsDoc, trackId: Long, durationMs: Long): Boolean =
+        !doc.tuned && !doc.synced.isNullOrEmpty() && trackId >= 0 && durationMs > 0 && !Lyrics.isAiMatch(doc)
+
     /**
-     * Synced lyrics that came from a database: with the speech model installed, the AI listens
-     * once for how far off they are (late, early, or drifting) and corrects them.
+     * The lyrics card's "Fine-tune timing", for synced lyrics that came from a database: the AI
+     * listens to the song for how far off they are (late, early, or drifting) and corrects them.
      */
     fun tune(context: Context, key: String, trackId: Long, doc: LyricsDoc, durationMs: Long) {
         tuneJob?.cancel()
-        if (doc.tuned || doc.synced == null || trackId < 0 || durationMs <= 0 || Lyrics.isAiMatch(doc)) return
-        if (!com.ltots.app.lyrics.AiSync.modelReady.value) return
+        if (!canTune(doc, trackId, durationMs) || !com.ltots.app.lyrics.AiSync.modelReady.value) return
         val app = context.applicationContext
-        tuneJob = scope.launch { runCatching { Lyrics.saveTuned(key, refine(app, doc, trackId, durationMs) {}) } }
+        _tuning.value = Tuning(key, true, "AI is listening to the song to check the timing…")
+        tuneJob = scope.launch {
+            val done = try {
+                val better = refine(app, doc, trackId, durationMs) {}
+                currentCoroutineContext().ensureActive()
+                when {
+                    better == doc -> "The timing already fits, or too few words could be made out."
+                    // Replaced meanwhile (an .lrc file, a match): the correction isn't for those.
+                    Lyrics.saved(key) != doc -> "These lyrics were changed meanwhile."
+                    else -> { Lyrics.saveTuned(key, better); "Timing corrected." }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Couldn't check the timing."
+            }
+            _tuning.value = Tuning(key, false, done)
+        }
     }
 
     suspend fun match(context: Context, q: SongQuery, trackId: Long, onStatus: (String) -> Unit): LyricsDoc = withContext(Dispatchers.Default) {
@@ -150,34 +160,43 @@ object LyricsMatch {
         return if (said.isEmpty() || known.isEmpty()) 0.0 else said.count { it in known }.toDouble() / said.size
     }
 
-    /** Fingerprints six moments across the song; if none is known, tries the speeds edits use. */
+    /**
+     * Fingerprints two moments of the song; once it's known, four more, which say where in the
+     * record each moment is. If none is known, tries the speeds edits use, two at a time.
+     */
     private suspend fun recognise(pcm: FloatArray, onStatus: (String) -> Unit): List<Moment> {
         val rate = ClipAudio.RATE
         val len = minOf(pcm.size, SEG * rate)
-        val starts = listOf(0.12, 0.28, 0.44, 0.6, 0.76, 0.9).map { ((pcm.size - len) * it).toInt() }.distinct()
-        val first = ask(pcm, starts.map { it to 1.0 })
-        if (first.isNotEmpty()) return first
-        for (batch in Identifier.SPEEDS.chunked(3)) {
+        val starts = listOf(0.28, 0.6, 0.12, 0.44, 0.76, 0.9).map { ((pcm.size - len) * it).toInt() }.distinct()
+        val first = ask(pcm, starts.take(2).map { it to 1.0 })
+        val rest = ask(pcm, starts.drop(2).map { it to 1.0 })
+        if (first.isNotEmpty() || rest.isNotEmpty()) return first + rest
+        val middle = starts[starts.size / 2]
+        for (batch in Identifier.SPEEDS.chunked(2)) {
             onStatus("Trying sped-up & slowed versions… ${batch.joinToString(", ") { "%.2f×".format(it) }}")
-            val found = ask(pcm, batch.map { starts[starts.size / 2] to it })
+            val found = ask(pcm, batch.map { middle to it })
             if (found.isNotEmpty()) {
                 val sp = found.first().speed
-                return found + ask(pcm, starts.filter { it != starts[starts.size / 2] }.map { it to sp })
+                return found + ask(pcm, starts.filter { it != middle }.map { it to sp })
             }
         }
         return emptyList()
     }
 
+    /** [Shazam.ask] paces these. One that fails is only a moment less; a busy Shazam ends the match. */
     private suspend fun ask(pcm: FloatArray, what: List<Pair<Int, Double>>): List<Moment> = coroutineScope {
-        val gate = Semaphore(3)
         what.map { (start, speed) ->
-            async(Dispatchers.IO) {
-                gate.withPermit {
-                    val seg = pcm.copyOfRange(start, minOf(pcm.size, start + SEG * ClipAudio.RATE))
-                    val audio = if (speed == 1.0) seg else Dsp.resample(seg, speed)
-                    val clipped = if (audio.size > SEG * ClipAudio.RATE) audio.copyOf(SEG * ClipAudio.RATE) else audio
-                    runCatching { Shazam.recognize(ShazamSignature.from(ClipLoader.normalize(clipped))) }.getOrNull()
+            async(Dispatchers.Default) {
+                val seg = pcm.copyOfRange(start, minOf(pcm.size, start + SEG * ClipAudio.RATE))
+                val audio = if (speed == 1.0) seg else Dsp.resample(seg, speed)
+                val clipped = if (audio.size > SEG * ClipAudio.RATE) audio.copyOf(SEG * ClipAudio.RATE) else audio
+                try {
+                    Shazam.ask(ShazamSignature.from(ClipLoader.normalize(clipped)))
                         ?.let { Moment(start / ClipAudio.RATE.toDouble(), it.offsetSec, it, speed) }
+                } catch (e: Shazam.Busy) {
+                    throw Failed(e.message ?: "Shazam is busy. Try again in a minute.")
+                } catch (e: java.io.IOException) {
+                    null
                 }
             }
         }.awaitAll().filterNotNull()

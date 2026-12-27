@@ -1,5 +1,7 @@
 package com.ltots.app.identify
 
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,6 +52,25 @@ class MelodyTest {
         val ranked = Melody.rank(clip, songs)
         assertEquals(7, ranked.first().key)
         assertTrue("stands out: z=${ranked.first().z}", ranked.first().z >= Melody.CONFIDENT)
+    }
+
+    @Test fun stopsMidSongWhenToldTo() = kotlinx.coroutines.runBlocking {
+        val song = play(tune(1, 400), 0.5) // over three minutes
+        var frames = 0
+        try {
+            Melody.contour(song) { ++frames > 10 }
+            org.junit.Assert.fail("carried on")
+        } catch (_: kotlinx.coroutines.CancellationException) {}
+        assertEquals(11, frames)
+        // The same tune in the background, and a cancelled caller doesn't wait for the rest.
+        val notes = play(listOf(60, 62, 64, 65), 0.5)
+        assertTrue(Melody.contour(notes).contentEquals(Melody.contourInBackground(notes)))
+        val whole = System.nanoTime().let { t -> Melody.contour(song); System.nanoTime() - t }
+        val job = launch(kotlinx.coroutines.Dispatchers.Default) { Melody.contourInBackground(song) }
+        kotlinx.coroutines.delay(whole / 1_000_000 / 10)
+        val t0 = System.nanoTime()
+        job.cancelAndJoin()
+        assertTrue("stopped at once", System.nanoTime() - t0 < whole / 2)
     }
 
     @Test fun packsAndUnpacks() {

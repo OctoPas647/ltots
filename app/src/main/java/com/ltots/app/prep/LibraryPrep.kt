@@ -6,11 +6,9 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -24,19 +22,17 @@ import com.ltots.app.lyrics.AiSync
 import com.ltots.app.lyrics.LrcLib
 import com.ltots.app.lyrics.Lyrics
 import com.ltots.app.lyrics.SongQuery
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.withContext
 
 /**
- * Prepares the whole library in the background, like a search index:
- *  - **waveforms** and **beats** for every song — only while the phone is charging (decoding takes some
- *    processor time, so it's done when battery doesn't matter);
- *  - **lyrics** for every song — whenever there's internet and the battery isn't low (it's just
- *    a few small requests per song);
- *  - **moods** for every song (the on-device mood model listens to each once) — only while
- *    charging, once the model is downloaded; "Listen now" in the Library starts it right away.
+ * Prepares the whole library in one go, when the user asks for it and never by itself:
+ *  - "Prepare now" (Sound): **waveforms** for every song (with Move with the beat on, **beats** too)
+ *    and **lyrics**;
+ *  - "Listen now" (Library): **moods**, by the on-device mood model once it's downloaded.
  * The playing song never waits for this: its wave and lyrics are fetched on the spot.
  */
 object LibraryPrep {
@@ -46,43 +42,31 @@ object LibraryPrep {
 
     private fun wm(context: Context) = runCatching { WorkManager.getInstance(context.applicationContext) }.getOrNull()
 
-    private val waveConstraints = Constraints.Builder().setRequiresCharging(true).setRequiresBatteryNotLow(true).build()
-    private val lyricsConstraints = Constraints.Builder()
-        .setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build()
+    private val chargingConstraints = Constraints.Builder().setRequiresCharging(true).setRequiresBatteryNotLow(true).build()
 
-    /** Called at app start: one pass now-ish (when conditions allow), then daily for new songs. */
-    fun schedule(context: Context) {
+    /**
+     * Versions before the battery-first defaults had these run by themselves, some of them daily.
+     * They're still on Android's list after an update: this takes them off it, for good.
+     */
+    fun cancelScheduled(context: Context) {
         val wm = wm(context) ?: return
-        wm.enqueueUniqueWork(WAVES, ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<WaveWorker>().setConstraints(waveConstraints).build())
-        wm.enqueueUniqueWork(LYRICS, ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<LyricsWorker>().setConstraints(lyricsConstraints).build())
-        wm.enqueueUniquePeriodicWork("$WAVES-daily", ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<WaveWorker>(1, TimeUnit.DAYS).setConstraints(waveConstraints).build())
-        wm.enqueueUniquePeriodicWork("$LYRICS-daily", ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<LyricsWorker>(1, TimeUnit.DAYS).setConstraints(lyricsConstraints).build())
-        wm.enqueueUniquePeriodicWork("prep-melody-charts", ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<MelodyChartsWorker>(1, TimeUnit.DAYS).setConstraints(
-                Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresBatteryNotLow(true).build(),
-            ).build())
-        wm.enqueueUniquePeriodicWork("$MOODS-daily", ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<MoodWorker>(1, TimeUnit.DAYS).setConstraints(waveConstraints).build())
+        for (name in listOf(WAVES, "$WAVES-daily", LYRICS, "$LYRICS-daily", "prep-melody-charts", "$MOODS-daily")) wm.cancelUniqueWork(name)
     }
 
     /** Listens to the library's moods: now, or (when [onlyCharging]) next time the phone charges. */
     fun runMoods(context: Context, onlyCharging: Boolean = false) {
         val wm = wm(context) ?: return
         val req = OneTimeWorkRequestBuilder<MoodWorker>()
-        if (onlyCharging) req.setConstraints(waveConstraints)
+        if (onlyCharging) req.setConstraints(chargingConstraints)
         wm.enqueueUniqueWork(MOODS, if (onlyCharging) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE, req.build())
     }
 
-    /** The charts' tunes for melody matching, as soon as there's a connection (first use). */
+    /** The charts' tunes for melody matching (first use): it hears hundreds of previews, so on the charger. */
     fun runMelodyCharts(context: Context) {
         val wm = wm(context) ?: return
         wm.enqueueUniqueWork("prep-melody-charts-now", ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<MelodyChartsWorker>()
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresCharging(true).build()).build())
     }
 
     /** "Prepare now" in Sound: run both passes right away, without waiting for the charger. */
@@ -119,17 +103,15 @@ class WaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val ctx = applicationContext
         LToTSApp.ensureLibraryInitialized(ctx)
         if (!LibraryPrep.hasAudioPermission(ctx)) return Result.success()
-        // Files the Library isn't sure are songs get listened to first (quick, a few files).
-        runCatching { com.ltots.app.data.SongKinds.classify(ctx, LocalLibrary.load(ctx)) }
         val tracks = LocalLibrary.loadSongs(ctx)
+        // Beats only feed the cover's Move with the beat.
+        val beats = runCatching { com.ltots.app.data.Store.loadTheme()?.coverBeat }.getOrNull() == true
         var done = 0
         for (t in tracks) {
             if (isStopped) return Result.retry()
             if (!WaveIndex.has(t.uri)) WaveIndex.build(ctx, t.uri, forBackgroundWorker = true)
-            // Beats too (by the beat AI once it's downloaded), so the cover is in sync from the start.
-            if (!com.ltots.app.audio.BeatIndex.has(t.uri, byAi = com.ltots.app.audio.BeatIndex.aiInstalled)) {
-                runCatching { com.ltots.app.audio.BeatIndex.build(ctx, t.uri) }
-            }
+            // (The classic way: the beat AI only hears songs one at a time, when asked to.)
+            if (beats && !com.ltots.app.audio.BeatIndex.has(t.uri)) runCatching { com.ltots.app.audio.BeatIndex.build(ctx, t.uri) }
             // Plain lyrics get timed by the on-device AI too, when it's set up and switched on.
             if (AiSync.modelReady.value && AudioEngine.settings.value.aiLyrics) {
                 val doc = Lyrics.saved(t.profileKey) as? com.ltots.app.lyrics.LyricsDoc
@@ -144,7 +126,7 @@ class WaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 }
 
-/** Once a week on Wi-Fi: the tunes of the most played songs, for recognising covers of them. */
+/** The tunes of the most played songs, for recognising covers of them. */
 class MelodyChartsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         LToTSApp.ensureLibraryInitialized(applicationContext)
@@ -154,7 +136,10 @@ class MelodyChartsWorker(context: Context, params: WorkerParameters) : Coroutine
 }
 
 class LyricsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    // Network and files, song after song: not on the threads meant for calculating.
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) { fetchAll() }
+
+    private suspend fun fetchAll(): Result {
         val ctx = applicationContext
         LToTSApp.ensureLibraryInitialized(ctx)
         if (!LibraryPrep.hasAudioPermission(ctx)) return Result.success()

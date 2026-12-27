@@ -155,7 +155,6 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     val aiModels by com.ltots.app.identify.AiModels.status.collectAsStateWithLifecycle()
     val kindsAi = com.ltots.app.identify.AiModels.Model.MOODS in aiModels.installed
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.ltots.app.data.SongKinds.load() } }
-    LaunchedEffect(allTracks, kindsAi) { if (allTracks.isNotEmpty()) com.ltots.app.data.SongKinds.classify(context, allTracks) }
     val songsOnly = remember(allTracks, kindVerdicts) { com.ltots.app.data.SongKinds.songs(allTracks, kindVerdicts) }
     val tracks = if (showAll) allTracks else songsOnly
     // The same recording saved more than once (worked out off the screen's thread).
@@ -175,11 +174,13 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     val colors by SongSorter.colors.collectAsStateWithLifecycle()
     if (sortBy == SongSort.COLOR) LaunchedEffect(tracks) { SongSorter.findColors(context, tracks) }
 
-    // Each song's real genre and popularity, looked up once per song in music databases.
+    // Each song's real genre and popularity, from music databases: what was found so far. Looking up
+    // more, and listening to files nobody is sure about, is for the user to start (LibraryScanBar).
     val genres by com.ltots.app.data.GenreFinder.genres.collectAsStateWithLifecycle()
     val popularity by com.ltots.app.data.GenreFinder.popularity.collectAsStateWithLifecycle()
     val lookingUp by com.ltots.app.data.GenreFinder.busy.collectAsStateWithLifecycle()
-    LaunchedEffect(tracks) { if (tracks.isNotEmpty()) com.ltots.app.data.GenreFinder.find(tracks) }
+    val noGenreYet by com.ltots.app.data.GenreFinder.missing.collectAsStateWithLifecycle()
+    LaunchedEffect(tracks) { if (tracks.isNotEmpty()) com.ltots.app.data.GenreFinder.showKnown(tracks) }
     val plays by com.ltots.app.data.PlayStats.plays.collectAsStateWithLifecycle()
     // What the mood model heard in each song, for themes and AI albums.
     val moods by com.ltots.app.moods.MoodIndex.embeddings.collectAsStateWithLifecycle()
@@ -187,8 +188,9 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     var showFilter by remember { mutableStateOf(false) }
 
     // The library after the user's filters (hidden artists, popular songs only), with genres.
-    val shown = remember(tracks, genres, popularity, plays, lookingUp, settings.hiddenArtists, settings.onlyHits, settings.onlyMostPlayed) {
-        com.ltots.app.data.LibraryFilter.apply(com.ltots.app.data.GenreFinder.apply(tracks, genres), settings, popularity, plays, lookingUp)
+    val shown = remember(tracks, genres, popularity, plays, lookingUp, settings.hiddenArtists, settings.onlyHits, settings.onlyMostPlayed, noGenreYet > 0) {
+        // (Songs whose popularity isn't known stay in until they've been looked up.)
+        com.ltots.app.data.LibraryFilter.apply(com.ltots.app.data.GenreFinder.apply(tracks, genres), settings, popularity, plays, lookingUp || noGenreYet > 0)
     }
 
     val filtered = remember(shown, query) {
@@ -321,6 +323,7 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
             val readingColors = remember(tracks, colors, sortBy) { sortBy == SongSort.COLOR && tracks.any { it.id !in colors } }
             val filtering = settings.hiddenArtists.isNotEmpty() || settings.onlyHits || settings.onlyMostPlayed
             SortBar(sortBy, quickSort, readingColors, lookingUp && sortBy == SongSort.GENRE, filtering, hiddenCount = tracks.size - shown.size) { showFilter = true }
+            LibraryScanBar(tracks, allTracks, noGenreYet, kindsAi)
         }
     }
 

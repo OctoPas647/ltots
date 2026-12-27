@@ -227,15 +227,4 @@ object SongPreview {
     internal fun expiresAt(url: String, now: Long = System.currentTimeMillis()): Long =
         Regex("[?&]expire=(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()?.let { it * 1000 - 5 * 60_000 }
             ?: (now + 3600_000L)
-
-    /** Looks up the first few songs' previews ahead of time, so tapping them plays at once. */
-    fun warmUp(songs: List<YtSong>) {
-        scope.launch(Dispatchers.IO) {
-            for (s in songs.take(6)) {
-                if (sources[s.videoId]?.fresh == true) continue
-                runCatching { itunes(s) }.getOrNull()?.let { sources[s.videoId] = itunesSrc(it) }
-                delay(400) // gentle on the free service
-            }
-        }
-    }
 }

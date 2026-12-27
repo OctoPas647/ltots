@@ -62,7 +62,7 @@ fun EqGraph(
     onMove: (id: Long, freq: Float, gain: Float) -> Unit,
     onAdd: (freq: Float, gain: Float) -> Unit,
     modifier: Modifier = Modifier,
-    /** Battery EQ: what the phone's own EQ plays (240 points, 20 Hz–20 kHz), drawn dashed. */
+    /** What the phone's own EQ plays (240 points, 20 Hz–20 kHz), drawn dashed. */
     phoneCurve: FloatArray? = null,
 ) {
     val pal = LocalPalette.current
@@ -161,7 +161,7 @@ fun EqGraph(
         selectedCurve?.let { sc -> drawResponse(g, sc, pal.text.copy(alpha = 0.35f), fill = false, width = 1.5f) }
         // Total EQ curve.
         drawResponse(g, curve, lineColor, fill = true, width = 3.5f)
-        // Battery EQ: the simplified version the phone's EQ plays.
+        // The simplified version the phone's EQ plays.
         phoneCurve?.let { pc ->
             drawResponse(
                 g, pc, pal.text.copy(alpha = 0.85f), fill = false, width = 2.5f,

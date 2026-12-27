@@ -164,7 +164,7 @@ class OverhaulTest {
     }
 
     @Test fun newSettingsSurviveSaving() {
-        val s = AppSettings(restAfterSeconds = 30, restBackground = false, restVisualizerFps = 15, backgroundFps = 60,
+        val s = AppSettings(restAfterSeconds = 30, restBackground = false, restVisualizerFps = 15, backgroundFps = 60, visualSyncOffsetMs = -120,
             motion = MotionFeel.SNAPPY, rollSeed = 42L, wrappedTone = WrappedTone.BRUTAL, sleepRule = SleepRule.TIMER, wrappedSlides = WrappedSlides.STATS)
         assertEquals(s, Json.settings(Json.settings(s)))
     }

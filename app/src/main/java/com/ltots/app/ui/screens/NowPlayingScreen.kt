@@ -279,8 +279,14 @@ private fun CoverWithSpectrum(visual: com.ltots.app.ui.components.LiveVisual, ar
     val beatOn = lookCfg.coverBeat && visual.fps > 0
     // Up to +30 % at full strength (+15 % at the default): clearly visible, like remix videos.
     val beatAmount = 0.30f * lookCfg.beatStrength
-    androidx.compose.runtime.SideEffect { visual.beats.source = lookCfg.beatSource; visual.wantsBeat = beatOn }
-    androidx.compose.runtime.DisposableEffect(visual) { onDispose { visual.wantsBeat = false } }
+    androidx.compose.runtime.SideEffect { visual.beats.source = lookCfg.beatSource }
+    // The playing song's beats, worked out while its cover is on screen to move with them.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val songUri by AudioEngine.songUri.collectAsStateWithLifecycle()
+    com.ltots.app.ui.WhileOnScreen(beatOn, songUri) {
+        val uri = songUri
+        if (beatOn && uri != null) com.ltots.app.audio.BeatIndex.request(context, uri)
+    }
     val beatScale = if (!beatOn) Modifier else Modifier.graphicsLayer {
         @Suppress("UNUSED_VARIABLE") val t = visual.tick
         // A gentle curve lifts small hits so they show too; full hits still reach the maximum.
@@ -311,6 +317,7 @@ private fun CoverWithSpectrum(visual: com.ltots.app.ui.components.LiveVisual, ar
                         1f + beatAmount * kotlin.math.sqrt(visual.beat)
                     }
                 },
+                moves = beatOn,
             )
         }
         if (wrap) CoverSpectrum(visual, coverFraction, coverCorner, Modifier.fillMaxSize().then(beatScale), intensity = 0.9f)

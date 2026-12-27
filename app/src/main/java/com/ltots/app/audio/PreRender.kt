@@ -282,7 +282,7 @@ object PreRender {
      */
     class OfflineChain(sampleRate: Int, channels: Int, encoding: Int, job: Job) {
         private val source = StaticSoundSource(eq = job.eq, pitch = job.pitch, preserveFormants = job.formants, efficientPitch = job.efficient)
-        private val eq = EqProcessor(AnalyzerTap(), source)
+        private val eq = EqProcessor(AnalyzerTap.unwatched(), source)
         private val pitch = TimePitchProcessor(source)
         private val usePitch = kotlin.math.abs(job.pitch - 1.0) > 1e-6
 

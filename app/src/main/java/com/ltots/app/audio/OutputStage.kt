@@ -23,7 +23,11 @@ class OutputStage : BaseAudioProcessor() {
     private var outInt16 = false
     private var seed = 0x2545F491
 
+    /** Whether there's nothing to limit or convert (set by [LToTSProcessorChain]; null: always work). */
+    internal var mayBypass: (() -> Boolean)? = null
+
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
+        if (mayBypass?.invoke() == true) return AudioFormat.NOT_SET
         if (inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         outInt16 = int16Output
         return AudioFormat(
@@ -90,16 +94,61 @@ class OutputStage : BaseAudioProcessor() {
 }
 
 /**
+ * What the sound needs, for leaving stages out of the path. Asked on the player's thread, so it
+ * never waits. [coming]: what's about to play counts as well, not only what plays now.
+ */
+interface ChainNeeds {
+    /** The EQ changes the sound (or something else needs every sample to pass through LToTS). */
+    fun eq(coming: Boolean): Boolean
+    /** The pitch or speed isn't the original. */
+    fun pitch(coming: Boolean): Boolean
+}
+
+/**
  * EQ → pitch/speed → limiter/output. Replaces Media3's default chain (whose silence skipper only
  * accepts 16-bit audio and whose Sonic pitch shifter is built for speech).
+ *
+ * With [needs], stages with nothing to do are left out altogether when Media3 sets the output up:
+ * the decoder's samples then go to the phone as they are, without being copied or converted. Media3
+ * only asks at that moment, so whoever gives [needs] also has to have the output set up again once
+ * a stage that was left out is wanted after all ([missing]). Without [needs] every stage is always
+ * in the path and follows changes live.
  */
 @UnstableApi
 class LToTSProcessorChain(
     val eq: EqProcessor,
     val timePitch: TimePitchProcessor,
     val output: OutputStage,
+    private val needs: ChainNeeds? = null,
+    /** Told, on the player's thread, whether the sound passes LToTS by. */
+    private val onBypass: (Boolean) -> Unit = {},
 ) : AudioProcessorChain {
     private val processors: Array<AudioProcessor> = arrayOf(eq, timePitch, output)
+
+    /** The sound goes past the EQ (and so past everything) untouched. */
+    @Volatile var eqBypassed = false; private set
+    @Volatile var pitchBypassed = false; private set
+
+    init {
+        if (needs != null) {
+            // Media3 asks the stages in this order. The later ones go by what the first was told, so
+            // that they agree even when a setting changes in between.
+            eq.mayBypass = {
+                // (Pitch and the limiter work on what the EQ stage makes of the samples, so it's in for them too.)
+                (!needs.eq(coming = true) && !needs.pitch(coming = true) && !timePitch.speedWanted && !output.int16Output && !eq.watched).also { eqBypassed = it; onBypass(it) }
+            }
+            timePitch.mayBypass = { (eqBypassed || (!needs.pitch(coming = true) && !timePitch.speedWanted)).also { pitchBypassed = it } }
+            output.mayBypass = { eqBypassed }
+        }
+    }
+
+    /** A stage that was left out is wanted for what plays now: the output has to be set up again. */
+    fun missing(): Boolean {
+        val n = needs ?: return false
+        if (!eqBypassed && !pitchBypassed) return false
+        val pitch = n.pitch(coming = false) || timePitch.speedWanted
+        return pitch || (eqBypassed && (n.eq(coming = false) || output.int16Output))
+    }
 
     override fun getAudioProcessors(): Array<AudioProcessor> = processors
 

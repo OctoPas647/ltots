@@ -81,8 +81,8 @@ data class Seed(val key: String, val title: String, val artist: String, val weig
  * what's usual for the library — and that becomes shelves of new songs in that vibe.
  */
 object Recommender {
-    /** Rebuilt at most this often on its own (a refresh rebuilds at once). */
-    private const val MAX_AGE_MS = 6L * 3600_000L
+    /** Rebuilt at most this often on its own: it's a few dozen requests. (A refresh rebuilds at once.) */
+    internal const val MAX_AGE_MS = 24L * 3600_000L
     private const val TAU_DAYS = 21.0
     private const val SEEDS = 6
     private const val QUICK_PICKS = 24
@@ -147,9 +147,8 @@ object Recommender {
             _feed.value = runCatching { readFeed(JSONObject(feedFile().readText())) }.getOrNull()
         }
         val f = _feed.value
-        val newPlays = f?.let { feed -> ListenHistory.items.value.count { it.at > feed.builtAt } } ?: 0
-        if (!force && !stale && f != null && System.currentTimeMillis() - f.builtAt < MAX_AGE_MS && newPlays < 8 &&
-            f.signedIn == YtmAccount.signedIn) return@withContext
+        // (Signing in or out by hand makes them stale, see [invalidate].)
+        if (!force && !stale && f != null && System.currentTimeMillis() - f.builtAt < MAX_AGE_MS) return@withContext
         if (lock.isLocked) return@withContext
         lock.withLock {
             _loading.value = true
@@ -409,11 +408,11 @@ object Recommender {
         Store.writeLater(idsFile()) { o.toString() }
     }
 
-    private fun songJson(s: YtSong) = JSONObject().put("v", s.videoId).put("t", s.title)
+    internal fun songJson(s: YtSong) = JSONObject().put("v", s.videoId).put("t", s.title)
         .put("a", JSONArray(s.artists.map { JSONObject().put("n", it.name).put("i", it.id ?: "") }))
         .put("al", s.album?.name ?: "").put("ali", s.album?.id ?: "").put("d", s.durationSec ?: 0).put("th", s.thumbUrl ?: "").put("vid", s.isVideo)
 
-    private fun songOf(o: JSONObject): YtSong {
+    internal fun songOf(o: JSONObject): YtSong {
         val a = o.optJSONArray("a") ?: JSONArray()
         return YtSong(
             o.getString("v"), o.optString("t"),

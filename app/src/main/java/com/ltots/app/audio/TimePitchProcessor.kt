@@ -18,7 +18,8 @@ import kotlin.math.abs
  *   pipeline (previously every slider movement drained and restarted it, which broke playback).
  * - **Speed** comes from the player's playback parameters (so the seek bar and clock stay
  *   right); it is only changed when you let go of the slider.
- * - At original pitch and speed the stage is a plain copy — not a single bit is altered.
+ * - At original pitch and speed the stage is a plain copy — not a single bit is altered — or not
+ *   in the path at all ([LToTSProcessorChain]).
  * - The stretcher's start-up latency is compensated so audio stays time-aligned.
  */
 @UnstableApi
@@ -72,7 +73,14 @@ class TimePitchProcessor(@Volatile var source: SoundSource = StaticSoundSource()
 
     fun setSpeed(s: Double) { pendingSpeed = s.coerceIn(0.25, 4.0) }
 
+    /** The player asked for another speed than the original. */
+    internal val speedWanted: Boolean get() = abs(pendingSpeed - 1.0) > 1e-6
+
+    /** Whether this stage can be left out of the path (set by [LToTSProcessorChain]; null: it's always in). */
+    internal var mayBypass: (() -> Boolean)? = null
+
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
+        if (mayBypass?.invoke() == true) return AudioFormat.NOT_SET
         if (inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
@@ -100,7 +108,8 @@ class TimePitchProcessor(@Volatile var source: SoundSource = StaticSoundSource()
         endHandled = false
         engaged = false
         mode = Mode.PASS
-        if (needsEngine()) engage()
+        // (Left out of the path: no sound comes through here, so no engine either.)
+        if (isActive && needsEngine()) engage()
     }
 
     override fun onReset() {

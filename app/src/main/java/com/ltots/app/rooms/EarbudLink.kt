@@ -48,6 +48,12 @@ class EarbudLink(context: Context) {
     /** Their name, to recognise them also when Android lists them by another address (LE Audio). */
     @Volatile var targetName: String? = null
 
+    /**
+     * Music is playing in the room, so the signal strength decides something. Otherwise there's no
+     * listening for the earbuds' announcements: a scan keeps the Bluetooth radio awake all along.
+     */
+    @Volatile var measuring: Boolean = false
+
     /** The earbuds are connected to this phone for music. */
     @Volatile var connected: Boolean = false; private set
     /** Signal strength (dBm) if measured in the last few seconds. */
@@ -85,6 +91,7 @@ class EarbudLink(context: Context) {
 
     fun stop() {
         running = false
+        measuring = false
         handler.removeCallbacks(tick)
         closeGatt()
         stopScan()
@@ -121,7 +128,8 @@ class EarbudLink(context: Context) {
         val g = gatt
         if (g != null) runCatching { g.readRemoteRssi() }
         else if (System.currentTimeMillis() >= gattRetryAtMs && gattFailures < 4) openGatt(dev)
-        if (rssi == null && canScan()) startScan(dev.address) else if (rssi != null && rssiSource == "LE link") stopScan()
+        if (!measuring) stopScan()
+        else if (rssi == null && canScan()) startScan(dev.address) else if (rssi != null && rssiSource == "LE link") stopScan()
     }
 
     @SuppressLint("MissingPermission")

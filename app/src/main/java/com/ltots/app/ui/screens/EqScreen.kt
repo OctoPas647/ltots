@@ -101,7 +101,7 @@ fun EqScreen(player: PlayerUi, onBack: (() -> Unit)? = null) {
     val songKey by AudioEngine.songKey.collectAsStateWithLifecycle()
     val batteryEq by AudioEngine.batteryEqActive.collectAsStateWithLifecycle()
     val phoneEq by AudioEngine.phoneEq.status.collectAsStateWithLifecycle()
-    // Battery EQ: the simplified curve the phone's own EQ plays, drawn dashed over the real one.
+    // The simplified curve the phone's own EQ plays (unless Unrestricted EQ is on), drawn dashed over the real one.
     val phoneReady = phoneEq as? com.ltots.app.audio.PhoneEq.Status.Ready
     val phoneCurve = remember(eq, phoneReady, batteryEq) {
         if (!batteryEq || phoneReady == null || !eq.enabled || com.ltots.app.audio.EqMath.isNeutral(eq)) null
@@ -221,14 +221,8 @@ fun EqScreen(player: PlayerUi, onBack: (() -> Unit)? = null) {
             color = pal.textFaint, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp), textAlign = TextAlign.Center,
         )
-        if (batteryEq && phoneReady != null) {
-            Text(
-                "Battery EQ is on: your phone's own ${phoneReady.layout.bandCount}-band EQ plays the dashed line, " +
-                    "a simplified version of this curve.",
-                color = pal.textDim, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp), textAlign = TextAlign.Center,
-            )
-        }
+        Spacer(Modifier.height(10.dp))
+        EqEngineCard(phoneEq, active = batteryEq)
 
         // 2. The selected knob's controls, right under the graph: frequency, gain and width sliders.
         Spacer(Modifier.height(12.dp))
@@ -284,6 +278,37 @@ fun EqScreen(player: PlayerUi, onBack: (() -> Unit)? = null) {
         )
 
         Spacer(Modifier.height(bottomChrome()))
+    }
+}
+
+/**
+ * What plays this EQ: the phone's own few-band EQ (the default: cool, easy on the battery) or, with
+ * Unrestricted EQ, LToTS with every band as set. Right under the curve, so nobody wonders why a
+ * narrow band isn't heard the way it's drawn.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun EqEngineCard(phone: com.ltots.app.audio.PhoneEq.Status, active: Boolean) {
+    val pal = LocalPalette.current
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
+    val unrestricted = !settings.batteryEq
+    val bands = (phone as? com.ltots.app.audio.PhoneEq.Status.Ready)?.layout?.bandCount ?: 5
+    GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Text(
+                when {
+                    unrestricted -> "Every band plays exactly as drawn, worked out by LToTS. That keeps the processor busy: more battery, and a warmer phone."
+                    phone is com.ltots.app.audio.PhoneEq.Status.Unavailable -> phone.reason + " LToTS plays your EQ itself, exactly as drawn."
+                    active -> "Your phone's own $bands-band EQ plays the dashed line, a simplified version of this curve, so the phone stays cool and the battery lasts."
+                    else -> "Your phone's own $bands-band EQ will play a simplified version of this curve, so the phone stays cool and the battery lasts."
+                },
+                color = pal.textDim, style = MaterialTheme.typography.bodySmall,
+            )
+            SwitchRow(
+                UNRESTRICTED_EQ, unrestricted, { on -> AudioEngine.updateSettings { it.copy(batteryEq = !on) } },
+                sub = "All bands in full detail, at a higher battery cost.",
+            )
+        }
     }
 }
 

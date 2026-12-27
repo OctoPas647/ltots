@@ -74,7 +74,9 @@ import com.ltots.app.identify.AiModels
 import com.ltots.app.identify.ClipSource
 import com.ltots.app.identify.FinderEntry
 import com.ltots.app.identify.FinderState
+import com.ltots.app.identify.IdentifyMode
 import com.ltots.app.identify.IdentifyProgress
+import com.ltots.app.identify.IdentifyRetry
 import com.ltots.app.identify.Preview
 import com.ltots.app.identify.SongFinder
 import com.ltots.app.identify.Step
@@ -189,6 +191,8 @@ fun FinderList(
                     }
                 }
                 s.signIn?.let { p -> item("i${e.id}") { SignInRow(p, e.id) } }
+                // Only once there's a sound to search differently.
+                if (s.progress.steps[Step.SOUND] == StepState.DONE) item("r${e.id}") { RetryRow(e.id, s.progress) }
                 item("s${e.id}") { Steps(s.progress) }
                 item("a${e.id}") { FinderModelsCard(onlyMissing = true) }
             }
@@ -206,6 +210,7 @@ fun FinderList(
                         player = player, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist, onToast = onToast,
                         onDownloadAndPlay = { playWhenReady = it })
                 }
+                item("r${e.id}") { RetryRow(e.id, s.progress) }
                 item("s${e.id}") {
                     val shown = stepsShown[e.id] == true
                     Column(Modifier.padding(top = 8.dp)) {
@@ -230,6 +235,27 @@ private fun SignInRow(p: com.ltots.app.identify.Platform, id: Long) {
         Pill("Sign in to ${p.label}", true, {
             com.ltots.app.ui.components.SignInHost.open(com.ltots.app.ui.components.SignInTarget.Site(p)) { SongFinder.retry(id) }
         })
+    }
+}
+
+/**
+ * The heavier ways to search the same clip, each on a tap and only with its AI model there (the
+ * model card below downloads them). What was just tried isn't offered again.
+ */
+@Composable
+private fun RetryRow(id: Long, progress: IdentifyProgress) {
+    val models by AiModels.status.collectAsStateWithLifecycle()
+    fun tried(s: Step) = progress.steps[s] == StepState.DONE || progress.steps[s] == StepState.FAILED
+    val uvr = AiModels.Model.SEPARATOR in models.installed && !tried(Step.SEPARATE)
+    val whisper = AiModels.Model.LYRICS in models.installed && !tried(Step.LYRICS)
+    if (!uvr && !whisper) return
+    fun again(mode: IdentifyMode) { Preview.stop(); IdentifyRetry.start(id, mode) }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Text("Not it? Search the same sound another way (slower):", color = LocalPalette.current.textFaint, style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (uvr) Pill("Retry with vocal isolation (UVR)", false, { again(IdentifyMode.VOCAL_ISOLATION) })
+            if (whisper) Pill("Search by lyrics (Whisper)", false, { again(IdentifyMode.LYRICS) })
+        }
     }
 }
 
@@ -273,6 +299,8 @@ private fun Steps(p: IdentifyProgress) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
         for (step in Step.entries) {
             val st = p.steps[step] ?: StepState.WAITING
+            // The AI steps only show when they were asked for.
+            if (st == StepState.SKIPPED && (step == Step.SEPARATE || step == Step.LYRICS)) continue
             Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
                 Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
                     when (st) {
@@ -387,7 +415,7 @@ private fun SuggestionRow(
                         })
                     song?.album?.id?.let { id -> Pill("Open album", false, { Preview.stop(); onOpenAlbum(id) }) }
                     song?.artists?.firstOrNull { it.id != null }?.id?.let { id -> Pill("Artist", false, { Preview.stop(); onOpenArtist(id) }) }
-                    if (song == null) Text("Not found on YouTube Music — search for it above.", color = pal.textFaint, style = MaterialTheme.typography.bodySmall)
+                    if (song == null) Text("Not on YouTube Music yet — new releases can take a few days.", color = pal.textFaint, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

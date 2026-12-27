@@ -12,7 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** The freeze watch rests while the phone lies in a pocket: it asks nothing with the screen off. */
+/** The freeze watch only watches LToTS in front with the screen on; else it asks nothing at all. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36])
 class WatchdogRestTest {
@@ -45,17 +45,31 @@ class WatchdogRestTest {
         Thread.sleep(1_500)
         assertEquals("doesn't ask every second", before, Watchdog.asked)
 
-        // The screen lights up: it watches again.
+        // The screen lights up on another app: Android may suspend LToTS, so still nothing.
         ScreenState.setScreenOnForTest(true)
-        waitFor("watching with the screen on") { Watchdog.asked > before }
-        ScreenState.setScreenOnForTest(false)
+        Thread.sleep(1_500)
+        assertEquals("not in the background", before, Watchdog.asked)
         waitUntilResting(Watchdog.THREAD)
 
         // LToTS comes to the front.
-        val again = Watchdog.asked
         CrashReport.inFront = true
         Watchdog.onActivityChanged()
-        waitFor("watching with LToTS in front") { Watchdog.asked > again }
+        waitFor("watching with LToTS in front") { Watchdog.asked > before }
+
+        // In front, but the screen goes dark.
+        ScreenState.setScreenOnForTest(false)
+        waitUntilResting(Watchdog.THREAD)
+        val again = Watchdog.asked
+        ScreenState.setScreenOnForTest(true)
+        waitFor("watching with the screen back on") { Watchdog.asked > again }
         assertTrue("resting was never taken for a freeze", CrashLog.list(ctx).none { it.kind == CrashLog.Kind.FREEZE_RECOVERED })
+    }
+
+    /** The report says who else was busy, not that the watchdog was writing it. */
+    @Test fun theReportLeavesOutTheWatchdogItself() {
+        var report = ""
+        Thread({ report = Watchdog.freezeReport(ctx, emptyArray(), 4_200) }, Watchdog.THREAD).apply { start(); join() }
+        assertTrue(report, "Main thread not answering for 4200 ms" in report)
+        assertTrue(report, "\"${Watchdog.THREAD}\" RUNNABLE" !in report)
     }
 }

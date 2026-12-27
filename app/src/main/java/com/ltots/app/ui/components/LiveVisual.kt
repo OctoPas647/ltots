@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -38,7 +37,6 @@ import com.ltots.app.ui.rememberBatterySaver
 import com.ltots.app.ui.theme.LocalPalette
 import com.ltots.app.ui.theme.LocalThemeConfig
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 
 /** Holds the analyzer and a frame counter that triggers redraws (not recompositions). */
@@ -54,6 +52,10 @@ class LiveVisual(val analyzer: Spectrum) {
     internal val wave = Path()
     /** Icon mode: the band between the icon's outline and the curve. */
     internal val band = Path()
+    /** The gradients it's drawn with, kept between frames. */
+    internal val brushes = SpectrumBrushes()
+    /** The bars while the sound doesn't pass through LToTS. */
+    internal val indexed = com.ltots.app.audio.IndexedBars(analyzer.bands)
     /** Points around the cover for the wrapped visualizer, kept between frames. */
     internal var ring: CoverRing? = null
     /** True while the EQ leaves the sound unchanged: the "before" equals the "after". */
@@ -64,8 +66,6 @@ class LiveVisual(val analyzer: Spectrum) {
     internal val beats = com.ltots.app.audio.BeatDetector()
     private var beatNanos = 0L
 
-    /** Set by the Playing tab while Move with the beat is on, so the loop runs for it. */
-    @Volatile var wantsBeat = false
     /** Whether the cover is following beats worked out ahead of time (else listening live). */
     var beatFromMap = false
         private set
@@ -109,9 +109,11 @@ internal object FrozenFrame {
 
 /**
  * Drives the live spectrum. Battery-conscious by design:
- *  - runs at the chosen rate (120 fps by default, up to the display's refresh);
- *  - sleeps completely while nothing is playing (once the bars have fallen to rest), and
- *    while the phone's audio chip is playing the music directly (there's no signal to show);
+ *  - runs at the chosen rate (45 fps by default, up to the display's refresh);
+ *  - sleeps completely while nothing is playing (once the bars have fallen to rest);
+ *  - never takes the music away from the phone's audio chip: while that plays by itself there's no
+ *    signal to look at, so the bars come from the song's own spectrum, worked out once
+ *    ([com.ltots.app.audio.SpectrumIndex]);
  *  - only analyses what is drawn: no waveform where none is shown, and no separate pre-EQ
  *    "ghost" analysis while the EQ leaves the sound unchanged;
  *  - is cancelled completely when the app is in the background or the screen is off;
@@ -141,13 +143,29 @@ fun rememberLiveVisual(wave: Boolean = true): LiveVisual {
     // background): the loop is cancelled and the audio thread stops copying audio for it, so
     // nothing to do with the visualizer runs at all — like YouTube Music.
     // The wave comes from a waveform made once per song (like indexing): ask for the playing
-    // song's and the next one's while this screen is open; they're ready in a moment.
+    // song's while this screen is open; it's ready in a moment.
     val context = androidx.compose.ui.platform.LocalContext.current
     val songUri by AudioEngine.songUri.collectAsStateWithLifecycle()
     WhileOnScreen(wave, songUri) {
         // (Asked for again when the screen comes back: turning it off drops the ones not done yet.)
         if (wave && songUri != null) com.ltots.app.data.AppVisibility.foreground.collect { seen ->
-            if (seen) com.ltots.app.audio.WaveIndex.request(context, AudioEngine.upcomingUris())
+            if (seen) songUri?.let { com.ltots.app.audio.WaveIndex.request(context, listOf(it)) }
+        }
+    }
+    // The same for its spectrum, when the sound doesn't come past LToTS: only the song that's
+    // playing, and dropped half-way if this screen goes.
+    val direct by AudioEngine.direct.collectAsStateWithLifecycle()
+    val passedBy by AudioEngine.passedBy.collectAsStateWithLifecycle()
+    val playing by AudioEngine.isPlaying.collectAsStateWithLifecycle()
+    WhileOnScreen(songUri, direct || passedBy, playing, fps > 0) {
+        val uri = songUri
+        if (uri == null || !(direct || passedBy) || !playing || fps <= 0) return@WhileOnScreen
+        try {
+            com.ltots.app.data.AppVisibility.foreground.collect { seen ->
+                if (seen) com.ltots.app.audio.SpectrumIndex.request(context, uri) else com.ltots.app.audio.SpectrumIndex.cancel(uri)
+            }
+        } finally {
+            com.ltots.app.audio.SpectrumIndex.cancel(uri)
         }
     }
     WhileOnScreen(lv, fps, ghost, wave, freeze) {
@@ -180,52 +198,54 @@ fun visualizerFps(chosen: Int, batterySaver: Boolean, effects: com.ltots.app.dat
 private suspend fun runVisual(lv: LiveVisual, fps: Int, ghost: Boolean, wave: Boolean, freeze: Boolean): Nothing {
         val intervalNs = 1_000_000_000L / fps
         var last = 0L
+        var due = 0L
         var lastEq: com.ltots.app.audio.EqState? = null
         var eqNeutral = false
-        // The pre-made wave of the playing song, if it's ready.
-        fun indexed(): com.ltots.app.audio.Wave? =
-            if (!wave) null else AudioEngine.songUri.value?.let { com.ltots.app.audio.WaveIndex.peek(it) }
+        var wasIndexed = false
         while (true) {
-            val playing = AudioEngine.isPlaying.value
-            if (freeze && !playing) {
-                // Frozen (Look > Freeze when music stops): the picture stays exactly as it was and
-                // nothing is worked out or drawn until the music plays again.
-                lv.stopBeat(); lv.tick++
+            if (!AudioEngine.isPlaying.value && (freeze || (lv.frame.isAtRest() && lv.beat == 0f))) {
+                // Nothing moves any more, or it's frozen (Look > Freeze when music stops: the picture
+                // stays exactly as it was): nothing is worked out or drawn until the music plays again.
+                if (freeze) { lv.stopBeat(); lv.tick++ }
                 AudioEngine.isPlaying.first { it }
-                last = 0L
+                last = 0L; due = 0L
                 continue
             }
-            val live = playing && !AudioEngine.direct.value
-            // The pre-made wave also moves while the audio chip plays the song directly.
-            val waveMoving = playing && indexed() != null
-            // So do beats worked out ahead of time: they need no audio, only the position.
-            val beatMoving = playing && lv.wantsBeat && AudioEngine.songUri.value?.let { com.ltots.app.audio.BeatIndex.peek(it) } != null
-            if (!live && !waveMoving && !beatMoving && lv.frame.isAtRest() && lv.beat == 0f) {
-                // Nothing moving: no frames at all until music plays again.
-                if (lv.beat != 0f) { lv.stopBeat(); lv.tick++ }
-                combine(AudioEngine.isPlaying, AudioEngine.direct, com.ltots.app.audio.WaveIndex.ready, com.ltots.app.audio.BeatIndex.ready) { p, d, _, _ ->
-                    p && (!d || indexed() != null || (lv.wantsBeat && AudioEngine.songUri.value?.let { com.ltots.app.audio.BeatIndex.peek(it) } != null))
-                }.first { it }
-                last = 0L
-            }
-            // Wait out the rest of this frame's slot without asking for display frames.
-            val now = System.nanoTime()
-            val wait = (last + intervalNs - now) / 1_000_000L
-            if (last != 0L && wait > 1) delay(wait - 1)
-            last = withInfiniteAnimationFrameNanos { it }
+            // Wait out the rest of this frame's slot without asking for display frames. (Counted from
+            // when it was due, not from when it came: 45 a second fits no screen's rate evenly, and
+            // rounding each one up would leave 30 or 40.)
+            val wait = (due - System.nanoTime()) / 1_000_000L
+            if (due != 0L && wait > 1) delay(wait - 1)
+            val now = withInfiniteAnimationFrameNanos { it }
+            val dt = if (last == 0L) 1f / fps else ((now - last) / 1e9f).coerceIn(0.001f, 0.1f)
+            last = now
+            due = maxOf(due + intervalNs, now)
             val eq = AudioEngine.effectiveEq.value
             if (eq !== lastEq) { lastEq = eq; eqNeutral = EqMath.isNeutral(eq) }
-            val pre = ghost && !eqNeutral
             lv.preMirrorsPost = eqNeutral
-            val posMs = AudioEngine.positionMs
-            val w = indexed()
+            val playing = AudioEngine.isPlaying.value
+            // No sound comes past LToTS: the audio chip plays by itself, or there's nothing to do to it.
+            val indexed = playing && (AudioEngine.direct.value || AudioEngine.passedBy.value)
+            val uri = AudioEngine.songUri.value
+            val posMs = AudioEngine.visualPositionMs
+            // The pre-made wave of the playing song, if it's ready.
+            val w = if (!wave || uri == null) null else com.ltots.app.audio.WaveIndex.peek(uri)
+            // The sound is back, or it stopped: the bars carry on from where they are.
+            if (wasIndexed && !indexed) { lv.analyzer.seed(lv.frame); lv.indexed.reset() }
+            wasIndexed = indexed
             lv.frame = lv.analyzer.update(
                 posMs * 1000L,
-                AudioEngine.isPlaying.value && !AudioEngine.direct.value,
-                pre = pre,
+                playing && !indexed,
+                pre = ghost && !eqNeutral,
                 // Only measure the wave live while the song's pre-made one isn't ready yet.
                 wave = wave && w == null,
             )
+            if (indexed) {
+                val f = lv.frame
+                val spec = uri?.let { com.ltots.app.audio.SpectrumIndex.peek(it) }
+                lv.indexed.fill(spec, posMs, eq, eqNeutral, if (lv.beatFromMap) lv.beat else 0f, dt, f.post, f.pre)
+                f.peak = spec?.bass(posMs) ?: 0f
+            }
             if (w != null) {
                 val f = lv.frame
                 w.fill(posMs, (lv.analyzer.waveSeconds * 1000).toLong(), f.waveMin, f.waveMax)
@@ -234,7 +254,7 @@ private suspend fun runVisual(lv: LiveVisual, fps: Int, ghost: Boolean, wave: Bo
                 f.peak = peak
             }
             if (playing) FrozenFrame.last = lv.frame
-            lv.updateBeat(last, posMs, playing)
+            lv.updateBeat(now, posMs, playing)
             lv.tick++
         }
 }
@@ -297,13 +317,13 @@ private fun DrawScope.drawLayers(
     showWave: Boolean,
 ) {
     run {
-        if (showWave) drawWave(f, pal.text.copy(alpha = 0.10f * alpha / 0.85f), visual.wave)
+        if (showWave) drawWave(f, pal.text.copy(alpha = 0.10f * alpha / 0.85f), visual.wave, visual.brushes)
         // The ghost is only worth drawing when the EQ changes something (otherwise it would sit
         // exactly under the main curve).
         if (cfg.showPreEqGhost && !visual.preMirrorsPost) {
             drawSpectrum(f.pre, cfg.spectrumStyle, pal.text.copy(alpha = 0.22f * alpha), ghost = true, visual.ghostCurve, visual.fill)
         }
-        drawSpectrum(f.post, cfg.spectrumStyle, pal.accent.copy(alpha = alpha), ghost = false, visual.curve, visual.fill)
+        drawSpectrum(f.post, cfg.spectrumStyle, pal.accent.copy(alpha = alpha), ghost = false, visual.curve, visual.fill, visual.brushes)
     }
 }
 
@@ -311,7 +331,7 @@ private fun DrawScope.drawLayers(
  * The scrolling waveform: every column is one short vertical stroke, all in a single path drawn
  * once with a left-to-right fade (instead of one draw call per column).
  */
-fun DrawScope.drawWave(f: SpectrumFrame, color: Color, path: Path = Path()) {
+fun DrawScope.drawWave(f: SpectrumFrame, color: Color, path: Path = Path(), brushes: SpectrumBrushes = SpectrumBrushes()) {
     val n = SpectrumFrame.WAVE_COLUMNS
     val colW = size.width / n
     val mid = size.height * 0.62f
@@ -325,12 +345,7 @@ fun DrawScope.drawWave(f: SpectrumFrame, color: Color, path: Path = Path()) {
         path.lineTo(x, maxOf(y1, y0 + 1f))
     }
     // Older columns fade out to the left.
-    val brush = Brush.horizontalGradient(
-        0f to color.copy(alpha = color.alpha * 0.25f),
-        1f to color,
-        startX = colW / 2, endX = size.width - colW / 2,
-    )
-    drawPath(path, brush, style = Stroke(width = colW * 0.7f))
+    drawPath(path, brushes.wave(color, colW / 2, size.width - colW / 2), style = Stroke(width = colW * 0.7f))
 }
 
 fun DrawScope.drawSpectrum(
@@ -340,6 +355,7 @@ fun DrawScope.drawSpectrum(
     ghost: Boolean,
     path: Path = Path(),
     fill: Path = Path(),
+    brushes: SpectrumBrushes = SpectrumBrushes(),
 ) {
     val n = levels.size
     if (n == 0) return
@@ -364,7 +380,7 @@ fun DrawScope.drawSpectrum(
             } else {
                 fill.reset()
                 fill.addPath(path); fill.lineTo(w, h); fill.lineTo(0f, h); fill.close()
-                drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = color.alpha * 0.55f), color.copy(alpha = 0f))))
+                drawPath(fill, brushes.fill(color.copy(alpha = color.alpha * 0.55f), h))
                 drawPath(path, color, style = Stroke(width = 2.5f))
             }
         }
@@ -376,7 +392,7 @@ fun DrawScope.drawSpectrum(
                     drawLine(color, Offset(i * bw, h - bh), Offset((i + 1) * bw, h - bh), strokeWidth = 2f)
                 } else {
                     drawRoundRect(
-                        Brush.verticalGradient(listOf(color, color.copy(alpha = color.alpha * 0.25f)), h - bh, h),
+                        brushes.bar(color, h, bh),
                         topLeft = Offset(i * bw + bw * 0.15f, h - bh),
                         size = Size(bw * 0.7f, bh),
                         cornerRadius = CornerRadius(bw * 0.35f),
@@ -418,6 +434,9 @@ object SpectrumMask {
     private val black = Color.Black
     private val out = androidx.compose.ui.graphics.BlendMode.DstOut
     private val over = androidx.compose.ui.graphics.BlendMode.SrcOver
+    private val brushes = SpectrumBrushes()
+    private val layerPaint = Paint().apply { blendMode = androidx.compose.ui.graphics.BlendMode.DstIn }
+    private var layerBounds = Rect.Zero
 
     /**
      * Gives what's already drawn the opacity [cover] everywhere, and [underBars] where the
@@ -433,7 +452,8 @@ object SpectrumMask {
         val lower = c1 < c0
         val k = if (lower) (if (c0 > 0f) 1f - c1 / c0 else 0f) else (if (c0 < 1f) (c1 - c0) / (1f - c0) else 0f)
         drawIntoCanvas { c ->
-            c.saveLayer(Rect(Offset.Zero, size), Paint().apply { blendMode = androidx.compose.ui.graphics.BlendMode.DstIn })
+            if (layerBounds.width != size.width || layerBounds.height != size.height) layerBounds = Rect(Offset.Zero, size)
+            c.saveLayer(layerBounds, layerPaint)
             drawRect(black.copy(alpha = c0))
             if (k > 0f) placed(levels, style, from, left, top, w, h, k, if (lower) out else over)
             c.restore()
@@ -477,7 +497,7 @@ object SpectrumMask {
                 path.reset()
                 path.addPath(line); path.lineTo(w, h); path.lineTo(0f, h); path.close()
                 // The fill fades from the top of the area to nothing at the bottom, like the curve's own.
-                drawPath(path, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(black.copy(alpha = k * 0.75f), black.copy(alpha = 0f)), 0f, h), blendMode = blend)
+                drawPath(path, brushes.fill(black.copy(alpha = k * 0.75f), h), blendMode = blend)
                 // The line itself, fully (a little wider than drawn, so it reads through the cover).
                 drawPath(line, black.copy(alpha = k), style = Stroke(width = 4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round), blendMode = blend)
             }
@@ -488,7 +508,7 @@ object SpectrumMask {
                     if (bh < 0.5f) continue
                     // Each bar fully at its top, fading to a quarter at its foot, as drawn.
                     drawRoundRect(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(black.copy(alpha = k), black.copy(alpha = k * 0.25f)), h - bh, h),
+                        brushes.bar(black.copy(alpha = k), h, bh),
                         Offset(i * bw + bw * 0.15f, h - bh), Size(bw * 0.7f, bh), CornerRadius(bw * 0.35f), blendMode = blend,
                     )
                 }
