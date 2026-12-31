@@ -53,7 +53,6 @@ class LiveVisual(val analyzer: Spectrum) {
     internal val area = SpectrumArea()
     /** The spectrum in the ring's own number of bands. */
     internal val ringLevels = RingLevels()
-    internal val wave = Path()
     /** Icon mode: the band between the icon's outline and the curve. */
     internal val band = Path()
     /** The gradients it's drawn with, kept between frames. */
@@ -347,7 +346,7 @@ private fun DrawScope.drawLayers(
     showWave: Boolean,
 ) {
     run {
-        if (showWave) drawWave(f, pal.text.copy(alpha = 0.10f * alpha / 0.85f), visual.wave, visual.brushes)
+        if (showWave) drawWave(f, pal.text.copy(alpha = 0.10f * alpha / 0.85f), visual.area)
         // The ghost is only worth drawing when the EQ changes something (otherwise it would sit
         // exactly under the main curve).
         if (cfg.showPreEqGhost && !visual.preMirrorsPost) {
@@ -358,24 +357,26 @@ private fun DrawScope.drawLayers(
 }
 
 /**
- * The scrolling waveform: every column is one short vertical stroke, all in a single path drawn
- * once with a left-to-right fade (instead of one draw call per column).
+ * The scrolling waveform: every column is one short upright box. As strokes of a path, with 240 of them
+ * changing in every frame, the picture of it was worked out by the processor (on two more threads) and sent
+ * to the graphics chip each time; as plain boxes, on whole pixels so that they're all alike, the chip simply
+ * draws them.
  */
-fun DrawScope.drawWave(f: SpectrumFrame, color: Color, path: Path = Path(), brushes: SpectrumBrushes = SpectrumBrushes()) {
+fun DrawScope.drawWave(f: SpectrumFrame, color: Color, area: SpectrumArea = SpectrumArea()) {
     val n = SpectrumFrame.WAVE_COLUMNS
     val colW = size.width / n
+    val boxW = kotlin.math.round(colW * 0.7f).coerceAtLeast(1f)
     val mid = size.height * 0.62f
     val amp = size.height * 0.28f
-    path.reset()
+    area.start(6 * n)
     for (i in 0 until n) {
-        val x = i * colW + colW / 2
+        val x = kotlin.math.round(i * colW + (colW - boxW) / 2)
         val y0 = mid - f.waveMax[i] * amp
         val y1 = mid - f.waveMin[i] * amp
-        path.moveTo(x, y0)
-        path.lineTo(x, maxOf(y1, y0 + 1f))
+        // Older columns fade out to the left.
+        area.addBox(x, y0, x + boxW, maxOf(y1, y0 + 1f), color, 0.25f + 0.75f * i / (n - 1))
     }
-    // Older columns fade out to the left.
-    drawPath(path, brushes.wave(color, colW / 2, size.width - colW / 2), style = brushes.stroke(colW * 0.7f))
+    area.drawEach(this)
 }
 
 fun DrawScope.drawSpectrum(

@@ -56,7 +56,9 @@ class DownloadService : Service() {
                 delay(700)
                 if (DownloadManager.hasWork()) {
                     idle = 0
-                    nm.notify(ID, build())
+                    // Only when it says something else than before: each one is drawn again by the phone.
+                    val now = says()
+                    if (now != shown) { shown = now; nm.notify(ID, build(now)) }
                 } else if (++idle >= 3) {
                     finish()
                     break
@@ -103,7 +105,11 @@ class DownloadService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun build(): Notification {
+    /** What the notification says. [percent]: null while there's no telling. */
+    private data class Says(val title: String, val text: String, val working: Boolean, val percent: Int?)
+    private var shown: Says? = null
+
+    private fun says(): Says {
         val (active, queued, current) = DownloadManager.activeSummary()
         val title = current?.meta?.let { "${it.title} — ${it.artist}" } ?: "Preparing downloads"
         val text = buildString {
@@ -111,17 +117,21 @@ class DownloadService : Service() {
             if (active > 1) append(" · ${active} at once")
             if (queued > 0) append(" · $queued waiting")
         }
+        return Says(title, text, current != null, if (current?.state == TaskState.DOWNLOADING) (current.progress * 100).toInt() else null)
+    }
+
+    private fun build(says: Says = says()): Notification {
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_download)
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(says.title)
+            .setContentText(says.text)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(openApp())
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-        if (current != null && current.state == TaskState.DOWNLOADING) b.setProgress(100, (current.progress * 100).toInt(), false)
-        else b.setProgress(0, 0, current != null)
+        if (says.percent != null) b.setProgress(100, says.percent, false)
+        else b.setProgress(0, 0, says.working)
         return b.build()
     }
 

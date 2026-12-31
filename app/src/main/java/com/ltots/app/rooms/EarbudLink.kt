@@ -42,7 +42,11 @@ class EarbudLink(context: Context) {
     /** The earbuds the room follows (Bluetooth address). */
     @Volatile var target: String? = null
         set(v) {
-            if (field != v) { field = v; resetRssi() }
+            if (field != v) {
+                field = v
+                resetRssi()
+                if (running && v != null) { handler.removeCallbacks(tick); handler.post(tick) }
+            }
         }
 
     /** Their name, to recognise them also when Android lists them by another address (LE Audio). */
@@ -104,7 +108,8 @@ class EarbudLink(context: Context) {
         override fun run() {
             if (!running) return
             runCatching { poll() }.onFailure { CrashReport.handled("EarbudLink.poll", it) }
-            handler.postDelayed(this, 1000)
+            // Without a room there are no earbuds to follow: only the list of what's connected to keep up.
+            handler.postDelayed(this, if (target == null) 5_000L else 1_000L)
         }
     }
 

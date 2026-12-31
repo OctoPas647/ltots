@@ -40,6 +40,15 @@ class SpectrumArea {
     /** Each corner makes a triangle with the one before it and the very first. */
     fun drawFan(scope: DrawScope) = draw(scope, Canvas.VertexMode.TRIANGLE_FAN)
 
+    /** An upright box, as two triangles of its own: for [drawEach]. */
+    fun addBox(left: Float, top: Float, right: Float, bottom: Float, color: Color, strength: Float) {
+        add(left, top, color, strength); add(right, top, color, strength); add(left, bottom, color, strength)
+        add(right, top, color, strength); add(right, bottom, color, strength); add(left, bottom, color, strength)
+    }
+
+    /** Every three corners make a triangle. */
+    fun drawEach(scope: DrawScope) = draw(scope, Canvas.VertexMode.TRIANGLES)
+
     private fun draw(scope: DrawScope, mode: Canvas.VertexMode) {
         if (count < 3) return
         scope.drawContext.canvas.nativeCanvas.drawVertices(mode, 2 * count, points, 0, null, 0, colors, 0, null, 0, 0, paint)

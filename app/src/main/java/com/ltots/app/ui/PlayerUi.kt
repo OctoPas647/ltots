@@ -22,7 +22,6 @@ import androidx.media3.session.MediaController
 import com.ltots.app.data.LocalLibrary
 import com.ltots.app.data.Track
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -117,7 +116,9 @@ fun rememberPlayerUi(controller: MediaController?): PlayerUi {
             ui.controller?.let { ui.positionMs = it.currentPosition; ui.bufferedFraction = it.bufferedPercentage / 100f }
             // Resting (nobody has touched the screen for a while): once a second, until a touch.
             if (ScreenRest.resting.value) withTimeoutOrNull(RESTING_POLL_MS) { ScreenRest.resting.first { !it } }
-            else delay(if (ui.isPlaying) 250 else 700)
+            // (On the moments everything else that moves is drawn at: see FrameGrid.)
+            else if (ui.isPlaying) FrameGrid.await(FrameGrid.nextStep(System.nanoTime(), 250))
+            else FrameGrid.pause(700)
         }
     }
     return ui

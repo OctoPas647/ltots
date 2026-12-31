@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -375,8 +376,17 @@ object Rooms {
         renderer.start()
     }
 
+    /** Since when this phone has been waiting without a room (elapsed time, ms); 0: it isn't. */
+    @Volatile private var aloneSinceMs = 0L
+    /** A link has come up: the loop is needed at its full pace right away. */
+    private val linkedNow = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    /** How long the loop rests between looks for a room: quick while someone may be watching or a room was only just lost. */
+    internal fun waitMs(waitedMs: Long, screenOn: Boolean): Long = if (screenOn || waitedMs < 120_000L) 1_000L else 5_000L
+
     private fun startLoop() {
         loop?.cancel()
+        aloneSinceMs = 0L
         loop = scope.launch {
             var tick = 0
             while (isActive) {
@@ -390,8 +400,13 @@ object Rooms {
                     CrashReport.handled("Rooms.tick", e)
                 }
                 updateLocks()
-                tick++
-                delay(250)
+                // Waiting for a room to turn up, maybe for days: there's no need to look four times a second.
+                val alone = role == Role.NODE && mainId == null && links.isEmpty()
+                if (!alone) { aloneSinceMs = 0L; tick++; delay(250); continue }
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (aloneSinceMs == 0L) aloneSinceMs = now
+                tick = (tick / 8 + 1) * 8 // (the next round does all there is to do while waiting)
+                withTimeoutOrNull(waitMs(now - aloneSinceMs, com.ltots.app.playback.ScreenState.screenOn.value)) { linkedNow.receive() }
             }
         }
     }
@@ -501,6 +516,7 @@ object Rooms {
     }
 
     @Volatile private var redialAt = 0
+    private var redialRound = 0
 
     /**
      * Without a main: try the remembered addresses of the phones this one knows, one at a time.
@@ -545,6 +561,7 @@ object Rooms {
         val link = RoomLink(sock, hello, ::onFrame, ::onClosed)
         links.put(hello.peer.id, link)?.close()
         link.start()
+        linkedNow.trySend(Unit)
         connectError = ""
         remember(link)
         if (role == Role.MAIN) welcome(link)
@@ -1090,8 +1107,9 @@ object Rooms {
         val main = mainId?.let { links[it] }
         if (main == null) {
             if (tick % 8 == 0) autoJoin()
-            // Tailscale (no discovery there): the addresses phones were reached at before.
-            if (tick % 12 == 6) redialKnown()
+            // Tailscale (no discovery there): the addresses phones were reached at before. Every three
+            // rounds of a second, or of five.
+            if (++redialRound % 3 == 0 && links.isEmpty() || tick % 12 == 6) redialKnown()
             if (tick % 4 == 0) publish()
             return
         }

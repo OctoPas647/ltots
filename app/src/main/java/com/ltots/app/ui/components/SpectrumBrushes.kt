@@ -62,12 +62,6 @@ class SpectrumBrushes {
         Brush.verticalGradient(listOf(color, color.copy(alpha = 0f)), 0f, height)
     }
 
-    private val wave = Kept()
-    /** The waveform: older (left) fainter. */
-    fun wave(color: Color, from: Float, to: Float): Brush = wave.get(color, from, to) {
-        Brush.horizontalGradient(0f to color.copy(alpha = color.alpha * 0.25f), 1f to color, startX = from, endX = to)
-    }
-
     private val ring = Kept()
     /** Round the cover, brightest at it: [color] up to the share [inner] of [radius], a quarter of it at the edge. */
     fun ring(color: Color, centre: Offset, inner: Float, radius: Float): Brush = ring.get(color, centre.x + centre.y * 7f, inner, radius) {

@@ -85,6 +85,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -587,12 +588,20 @@ private fun MiniPlayer(player: PlayerUi, artwork: android.graphics.Bitmap?, bar:
         }
         // Thin progress line along the bottom edge. The position is read while drawing, in its
         // own layer: as the song plays only this line is redrawn, not the mini player or its glass.
+        // Only a step of a whole pixel is one: on a usual song that's twice a second, not every time the position is asked.
         val accent = pal.accent
+        val linePx = remember { mutableIntStateOf(0) }
+        val shown by remember(player) {
+            androidx.compose.runtime.derivedStateOf {
+                if (player.durationMs > 0 && linePx.intValue > 0) com.ltots.app.ui.screens.glideFraction(player.positionMs, player.durationMs, linePx.intValue) else 0f
+            }
+        }
         Box(
             Modifier.align(Alignment.BottomStart).padding(horizontal = 18.dp).fillMaxWidth().height(2.dp)
+                .onSizeChanged { linePx.intValue = it.width }
                 .graphicsLayer()
                 .drawBehind {
-                    val frac = if (player.durationMs > 0) (player.positionMs.toFloat() / player.durationMs).coerceIn(0f, 1f) else 0f
+                    val frac = shown
                     if (frac > 0f) {
                         drawRoundRect(accent, size = Size(size.width * frac, size.height),
                             cornerRadius = CornerRadius(1.dp.toPx()))

@@ -52,8 +52,14 @@ class RoomRenderer(private val tag: String = "room") {
 
     /** Whether this phone should be heard now (Speakers mode, or the earbuds are on it). */
     @Volatile var wantPlay: Boolean = false
+        set(v) { val changed = field != v; field = v; if (changed) news() }
     /** Keep the outputs running (with silence) until this group time: calibration. */
     @Volatile var keepAliveUntilNs: Long = 0L
+        set(v) { field = v; news() }
+
+    /** Counts what may give a resting output something to do (under [lock]). */
+    private var newsCount = 0
+    private fun news() = synchronized(lock) { newsCount++; lock.notifyAll() }
 
     private val sinks = LinkedHashMap<String, Sink>()
     @Volatile private var running = false
@@ -132,6 +138,8 @@ class RoomRenderer(private val tag: String = "room") {
             queue.add(i, c)
             // Never more than ~20 s queued (a stuck clock would otherwise grow it forever).
             while (queue.size > 1200) queue.removeAt(0)
+            newsCount++
+            lock.notifyAll()
         }
     }
 
@@ -159,7 +167,7 @@ class RoomRenderer(private val tag: String = "room") {
 
     /** Plays the calibration chirp so that it's heard at [atGroupNs] on output [key] (null: all). */
     fun chirpAt(atGroupNs: Long, key: String? = null) {
-        synchronized(lock) { chirps.add(atGroupNs to key) }
+        synchronized(lock) { chirps.add(atGroupNs to key); newsCount++; lock.notifyAll() }
     }
 
     /** The music already played, kept a few seconds for [reference] (the music-listening check). */
@@ -282,7 +290,13 @@ class RoomRenderer(private val tag: String = "room") {
 
         private fun sleep(ms: Long) = try { Thread.sleep(ms) } catch (_: InterruptedException) {}
 
+        /** Nothing to play and no output open: until there's news (or, for what brings none, a look ten times a second). */
+        private fun rest(seen: Int) = synchronized(lock) {
+            if (newsCount == seen && alive && running) runCatching { lock.wait(100) }
+        }
+
         private fun step() {
+            val seen = synchronized(lock) { newsCount }
             val now = GroupClock.now()
             val format = housekeep(now)
             val keepAlive = now < keepAliveUntilNs
@@ -299,7 +313,7 @@ class RoomRenderer(private val tag: String = "room") {
                 rendering = false
                 stall = 0.0
                 wasWanted = false
-                sleep(15)
+                if (track == null) rest(seen) else sleep(15)
                 return
             }
             idleSinceNs = -1L
