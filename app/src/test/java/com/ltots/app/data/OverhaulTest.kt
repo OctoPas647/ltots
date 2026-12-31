@@ -1,7 +1,6 @@
 package com.ltots.app.data
 
 import android.net.Uri
-import com.ltots.app.ui.ScreenRest
 import com.ltots.app.ui.Springs
 import com.ltots.app.ui.components.visualizerFps
 import org.junit.Assert.assertEquals
@@ -150,9 +149,6 @@ class OverhaulTest {
         assertEquals(60, visualizerFps(120, false, Effects.FULL, restCap = 60))
         assertEquals(30, visualizerFps(120, false, Effects.LIGHT, restCap = 60))
         assertEquals(15, visualizerFps(30, false, Effects.FULL, restCap = 15))
-        assertEquals(0L, ScreenRest.minFrameNs(0L, 0))
-        assertEquals(33_333_333L, ScreenRest.minFrameNs(0L, 30))
-        assertEquals(33_000_000L.coerceAtLeast(16_666_666L), ScreenRest.minFrameNs(33_000_000L, 60))
     }
 
     @Test fun aFlickIsJudgedByWhereItIsGoing() {

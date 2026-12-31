@@ -1,10 +1,17 @@
 package com.ltots.app.ui.components
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -89,6 +96,34 @@ class LiveVisualTest {
         val at = v.tick
         pass(5_000)
         assertEquals(at, v.tick)
+    }
+
+    /** The page is scrolled down to the lyrics, or to the sliders under the EQ's curve. */
+    @Test fun scrolledOutOfSightItStops() {
+        var y by mutableStateOf(0)
+        lateinit var v: LiveVisual
+        playing(true)
+        rule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                LToTSTheme {
+                    v = rememberLiveVisual(wave = false)
+                    Box(Modifier.fillMaxSize()) { LiveSpectrum(v, Modifier.offset { IntOffset(0, y) }.size(100.dp)) }
+                }
+            }
+        }
+        fun pass() { repeat(4) { rule.waitForIdle(); rule.mainClock.advanceTimeBy(50) }; rule.waitForIdle() }
+        pass()
+        assertTrue(v.inView && AudioEngine.tap.watched)
+        rule.runOnUiThread { y = -5_000 }
+        pass()
+        assertFalse(v.inView)
+        assertFalse("nobody looks at the sound", AudioEngine.tap.watched)
+        val at = v.tick
+        pass()
+        assertEquals("not one frame", at, v.tick)
+        rule.runOnUiThread { y = 0 }
+        pass()
+        assertTrue("and back", v.inView && AudioEngine.tap.watched)
     }
 
     /** The song is decoded a second time only if the audio chip has it: otherwise its samples are there already. */

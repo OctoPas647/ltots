@@ -56,7 +56,7 @@ import com.ltots.app.data.SaveAll
  *    headphones) could doze off again before the next block is written, and the music would
  *    stop by itself.
  *  - **Dynamic scheduling** (AudioEngine): ExoPlayer sleeps until the audio output needs more,
- *    about half of what's buffered — ≈4 s with the screen off (see ScreenOffBuffer).
+ *    about half of what's buffered, a second at most, which it is with the screen off (see ScreenOffBuffer).
  *  - **Stall guard**: the one case where the wake lock does burn battery for nothing is a
  *    stream stuck buffering with the screen off (a tunnel, a dead network) — the phone is held
  *    awake while nothing plays. After [STALL_MS] of that the wake lock is let go: the phone

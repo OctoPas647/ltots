@@ -49,8 +49,4 @@ object ScreenRest {
             if (leftMs <= 0) _resting.value = true else delay(leftMs.coerceAtMost(2_000L))
         }
     }
-
-    /** The slower of two frame-rate caps given as "frames per second, 0 = no cap". */
-    fun minFrameNs(effectsNs: Long, fpsCap: Int): Long =
-        maxOf(effectsNs, if (fpsCap > 0) 1_000_000_000L / fpsCap else 0L)
 }

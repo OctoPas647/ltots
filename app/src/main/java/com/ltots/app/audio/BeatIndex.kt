@@ -24,7 +24,7 @@ import java.security.MessageDigest
 /**
  * The beats of each song, worked out once and kept on the phone (like the waveforms), so the
  * cover moves exactly on the beat. Only the song that's playing is done, only while its cover is
- * on screen with Move with the beat on, and with the fast classic tracker (well under a second).
+ * on screen with Move with the beat on (and has been for a few seconds), and with the fast classic tracker.
  * The beat AI hears a song only when asked to (Look > Move with the beat).
  */
 object BeatIndex {
@@ -32,6 +32,9 @@ object BeatIndex {
     private const val VERSION = 1
     /** Longest audio looked at (an hour-long mix only gets its first 30 minutes). */
     private const val MAX_SECONDS = 30 * 60
+
+    /** How long a song's cover has to stay on screen before its beats are worked out. */
+    private const val STAY_MS = 8_000L
 
     private lateinit var root: File
     private val memory = LruCache<String, BeatMap>(8)
@@ -106,6 +109,9 @@ object BeatIndex {
         val tag = "$uri|$useAi"
         val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
+                // It takes decoding the whole song once more: not for one that's only skipped past, or a
+                // look at the page. The cover listens to the live sound until then.
+                if (!useAi && load(uri) == null) kotlinx.coroutines.delay(STAY_MS)
                 build(app, uri, useAi)
             } finally {
                 val me = coroutineContext[kotlinx.coroutines.Job]

@@ -666,7 +666,7 @@ private fun SeekBar(player: PlayerUi, active: Boolean) {
  * ([liveMs]) is only read while the bar is laid out and drawn. This composable itself runs again
  * when the *second* shown under it changes (or a finger moves it), not with every step.
  *
- * It takes a step each time the bar has moved about half a pixel, a few times a second for a
+ * It takes a step each time the bar has moved about a pixel, a few times a second for a
  * usual song and never more than [GLIDE_MAX_FPS], instead of asking for every frame the screen can
  * show: more often than that there's nothing new to see. The steps stop altogether when [gliding] is false (paused, or LToTS rests
  * untouched), when the screen turns off, and when LToTS or this tab leaves the screen; the bar
@@ -695,9 +695,10 @@ internal fun GlidingSeekBar(
         if (!gliding) return@WhileOnScreen
         try {
             while (true) {
-                val halfPixels = (barPx.intValue * 2).coerceAtLeast(1)
-                live()?.let { glide.floatValue = glideFraction(it, dur, halfPixels) }
-                kotlinx.coroutines.delay(glideStepMs(dur, halfPixels))
+                val pixels = barPx.intValue.coerceAtLeast(1)
+                live()?.let { glide.floatValue = glideFraction(it, dur, pixels) }
+                // (On one of the visualizer's own moments: no picture is drawn just for the bar.)
+                com.ltots.app.ui.FrameGrid.await(com.ltots.app.ui.FrameGrid.nextStep(System.nanoTime(), glideStepMs(dur, pixels)))
             }
         } finally {
             glide.floatValue = -1f

@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -33,7 +34,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.emptyBackdrop
@@ -103,6 +108,16 @@ fun Modifier.glass(
     // otherwise they sit on the background like the panels.
     val bendsPage = overContent && withBlur
 
+    // Scrolled away (most of a long page is), or on the tab next door: nothing of it can be seen, but
+    // its glass would still be blurred and bent again with every move of the background.
+    val near = remember { mutableStateOf(true) }
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current
+    val here = this.onGloballyPositioned {
+        val at = it.positionInWindow()
+        near.value = nearScreen(at.x, at.y, it.size, window.containerSize)
+    }
+    if (!near.value) return here.clip(shape).background(surface)
+
     // The glass library only redraws its glass when the glass is rebuilt, not when the values we
     // hand it change (that's why Frost / tint, Blur, Refraction and the play button's cover colour
     // used to wait until Corner roundness changed or you switched tabs). So the values that can
@@ -114,7 +129,8 @@ fun Modifier.glass(
             // black still gives black. So that work is skipped on the graphics chip entirely and
             // the black is painted directly; it looks exactly the same (the rim light stays).
             plainBlack = cfg.pureBlack && !bendsPage,
-            blurDp = if (withBlur) cfg.blurDp * strength else 0f,
+            // (A panel has only the soft background behind it: blurred, that's the same picture.)
+            blurDp = if (bendsPage) cfg.blurDp * strength else 0f,
             refraction = if (refract) cfg.refraction * strength else 0f,
             rimLight = cfg.rimLight,
             // (A black shadow on the AMOLED themes' black shows nothing, and is a wide blur to draw.)
@@ -149,7 +165,7 @@ fun Modifier.glass(
     val shadow = remember(look) { { look.value.shadowAlpha.let { if (it > 0f) Shadow(radius = 20.dp, color = Color.Black.copy(alpha = it)) else null } } }
     val shapeOf = remember(shape) { { shape } }
     val source = if (cfg.pureBlack && !bendsPage) remember { emptyBackdrop() } else backdrop
-    return this.drawBackdrop(
+    return here.drawBackdrop(
         backdrop = source,
         shape = shapeOf,
         effects = effects,
@@ -157,6 +173,27 @@ fun Modifier.glass(
         shadow = shadow,
         onDrawSurface = onDrawSurface,
     )
+}
+
+/**
+ * The stretch (from, to) of a panel [height] tall, whose top is at [y], to make glass for on a screen
+ * [window] tall: what's seen and between an eighth and three eighths of a screen more either way, so
+ * that it only changes now and then while the page scrolls. Null: all of it (it isn't that long).
+ */
+internal fun glassPart(y: Float, height: Int, window: Int): IntRange? {
+    if (window <= 0 || height <= window * 5 / 4) return null
+    val step = (window / 4).coerceAtLeast(1)
+    val from = Math.floorDiv(-y.toInt() - step / 2, step) * step
+    val to = -Math.floorDiv(-(window - y.toInt() + step / 2), step) * step
+    // (Scrolled right past: whatever's nearest.)
+    return from.coerceIn(0, height - step)..to.coerceIn(step, height)
+}
+
+/** Whether something of [size] at [x], [y] is on a [window] big screen, or no further away than an eighth of one. */
+internal fun nearScreen(x: Float, y: Float, size: IntSize, window: IntSize): Boolean {
+    if (window.width <= 0 || window.height <= 0) return true
+    val mx = window.width / 8f; val my = window.height / 8f
+    return x < window.width + mx && x + size.width > -mx && y < window.height + my && y + size.height > -my
 }
 
 /** The colour of the page itself under everything (pure black on the AMOLED themes). */
@@ -189,8 +226,21 @@ fun GlassPanel(
     // The glass sits behind the content as its own layer. The glass library keeps the clip shape
     // it was created with, so it is rebuilt whenever the corner shape changes (Corner roundness):
     // the corners then always follow the setting. The content gets an ordinary clip.
-    Box(modifier, propagateMinConstraints = true) {
-        key(shape) { Box(Modifier.matchParentSize().glass(shape, strength, tintBoost)) }
+    //
+    // A long panel (all the app settings, say) is mostly off the screen: only the stretch of glass that's
+    // on it is made, a bit further than it can be seen, so that where it's cut never shows.
+    val part = remember { mutableStateOf<IntRange?>(null) }
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current
+    Box(modifier.onGloballyPositioned { part.value = glassPart(it.positionInWindow().y, it.size.height, window.containerSize.height) }, propagateMinConstraints = true) {
+        key(shape) {
+            Box(
+                Modifier.matchParentSize().layout { m, c ->
+                    val on = part.value?.takeIf { it.last <= c.maxHeight }
+                    val p = m.measure(if (on == null) c else c.copy(minHeight = on.last - on.first, maxHeight = on.last - on.first))
+                    layout(p.width, c.maxHeight) { p.place(0, on?.first ?: 0) }
+                }.glass(shape, strength, tintBoost),
+            )
+        }
         Box(Modifier.clip(shape), contentAlignment = contentAlignment, content = content)
     }
 }
@@ -249,25 +299,15 @@ fun AppBackground(artwork: Bitmap?, modifier: Modifier = Modifier) {
     val app by com.ltots.app.audio.AudioEngine.settings.collectAsStateWithLifecycle()
     val resting by com.ltots.app.ui.ScreenRest.resting.collectAsStateWithLifecycle()
     if (backgroundMoves(cfg, saver, effects) && !(resting && app.restBackground)) {
-        val minFrameNs = com.ltots.app.ui.ScreenRest.minFrameNs(
-            when (effects) {
-                com.ltots.app.data.Effects.BALANCED -> 16_000_000L
-                com.ltots.app.data.Effects.LIGHT -> 33_000_000L
-                else -> 0L
-            },
-            app.backgroundFps,
-        )
-        com.ltots.app.ui.WhileOnScreen(cfg.animationSpeed, minFrameNs) {
+        val fps = driftFps(app.backgroundFps, effects, cfg.animationSpeed)
+        com.ltots.app.ui.WhileOnScreen(cfg.animationSpeed, fps) {
             val periodNs = motionPeriodNs(cfg.animationSpeed)
             var last = 0L
             while (true) {
-                if (minFrameNs > 0 && last != 0L) {
-                    val wait = (last + minFrameNs - System.nanoTime()) / 1_000_000L
-                    if (wait > 1) kotlinx.coroutines.delay(wait - 1)
-                }
+                if (fps > 0 && last != 0L) com.ltots.app.ui.FrameGrid.await(com.ltots.app.ui.FrameGrid.next(System.nanoTime(), fps))
                 androidx.compose.animation.core.withInfiniteAnimationFrameNanos { now ->
                     if (last != 0L) {
-                        val step = (now - last).coerceAtMost(100_000_000L) / periodNs * TWO_PI
+                        val step = (now - last).coerceAtMost(200_000_000L) / periodNs * TWO_PI
                         phase.floatValue = (phase.floatValue + step) % TWO_PI
                     }
                     last = now
@@ -368,6 +408,30 @@ private const val TWO_PI = (2 * Math.PI).toFloat()
 @Suppress("UNUSED_PARAMETER")
 fun backgroundMoves(cfg: com.ltots.app.data.ThemeConfig, batterySaver: Boolean, effects: com.ltots.app.data.Effects): Boolean =
     cfg.animateBackground && !cfg.pureBlack && !batterySaver
+
+/**
+ * How often the colours move on, a second (0 = with every picture the screen shows): [chosen], at most
+ * what Smoothness allows, and never more often than there's something to see. They're so soft and
+ * slow that at the usual speed a fifteenth of a second changes a pixel by a fifth of one of its 256 steps,
+ * and none by more than about one: moving them more often draws the same picture again, with all the
+ * glass on it.
+ */
+internal fun driftFps(chosen: Int, effects: com.ltots.app.data.Effects, speed: Float): Int {
+    val cap = when (effects) {
+        com.ltots.app.data.Effects.FULL -> Int.MAX_VALUE
+        com.ltots.app.data.Effects.BALANCED -> 60
+        com.ltots.app.data.Effects.LIGHT -> 30
+    }
+    if (chosen <= 0) return if (cap == Int.MAX_VALUE) 0 else cap
+    // (Rates that share the visualizer's moments: see FrameGrid.)
+    val seen = when {
+        speed <= 0.35f -> 10
+        speed <= 0.6f -> 15
+        speed <= 1.2f -> 30
+        else -> 60
+    }
+    return minOf(chosen, cap, seen)
+}
 
 /** One full loop of the animated colours: 20 s at 1×, so 40 s at the default 0.5×, about 7 s at 3×. */
 fun motionPeriodNs(speed: Float): Float = 20e9f / max(0.05f, speed)

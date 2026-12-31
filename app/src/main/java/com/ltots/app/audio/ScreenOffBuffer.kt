@@ -19,9 +19,10 @@ import java.lang.ref.WeakReference
  * When LToTS has to process the sound itself (your EQ, pitch or speed), the processor wakes up
  * each time the phone's audio buffer runs low. With the screen on that buffer holds about half
  * a second, so EQ and pitch changes are heard right away. With the screen off nobody moves a
- * slider, so it's let out to [LONG_MS]: Media3's dynamic scheduling then sleeps for about half
- * of what's buffered (≈4 s) between wake-ups instead of ≈0.25 s, and each wake-up fills the
- * buffer in one go. Pausing, skipping and seeking still act at once (they clear the buffer), and
+ * slider, so it's let out to [LONG_MS]: Media3's dynamic scheduling then sleeps for a second
+ * between wake-ups instead of ≈0.25 s, and each wake-up fills the buffer in one go. (A second is
+ * the longest Media3 ever sleeps. Making it longer was tried: it saves next to nothing, and a pause
+ * then shows a place in the song that's seconds off, because Media3 says where it last woke up.) Pausing, skipping and seeking still act at once (they clear the buffer), and
  * the volume and headphone unplugging aren't affected at all.
  *
  * At the same time the native side moves from [NativeDsp.SHORT_BLOCK_FRAMES] to

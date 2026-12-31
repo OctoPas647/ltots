@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.media3.common.util.UnstableApi
 import com.ltots.app.audio.Analyzer
 import com.ltots.app.audio.AudioEngine
@@ -34,12 +36,13 @@ import com.ltots.app.ui.WhileOnScreen
 import com.ltots.app.ui.rememberBatterySaver
 import com.ltots.app.ui.theme.LocalPalette
 import com.ltots.app.ui.theme.LocalThemeConfig
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 /** Holds the analyzer and a frame counter that triggers redraws (not recompositions). */
 class LiveVisual(val analyzer: Spectrum) {
     var tick by mutableLongStateOf(0L)
+    /** Whether the place it's drawn in can be seen: on a page that's scrolled past it, it stops. */
+    var inView by androidx.compose.runtime.mutableStateOf(true)
     var frame: SpectrumFrame = SpectrumFrame(analyzer.bands)
     /** Frames per second the visual is running at (0 = off). */
     var fps = 30
@@ -122,13 +125,14 @@ internal object FrozenFrame {
  *    "ghost" analysis while the EQ leaves the sound unchanged;
  *  - is cancelled completely when the app is in the background or the screen is off;
  *  - does nothing at all while its page is only built, not shown ([active]: the pager builds the
- *    next page ahead);
+ *    next page ahead), or is scrolled down past it ([LiveVisual.inView]);
  *  - drops to 30 fps when the phone's Battery Saver is on, and follows Smoothness (Balanced:
  *    up to 60 fps, Light: up to 30).
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun rememberLiveVisual(wave: Boolean = true, wantsBeat: Boolean = false, active: Boolean = true): LiveVisual {
+    val pageShown = active
     val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     val cfg = LocalThemeConfig.current
     val saver by rememberBatterySaver()
@@ -144,6 +148,7 @@ fun rememberLiveVisual(wave: Boolean = true, wantsBeat: Boolean = false, active:
         }
     }
     lv.fps = fps
+    @Suppress("NAME_SHADOWING") val active = pageShown && lv.inView
     val ghost = cfg.showPreEqGhost
     // Everything below runs only while the app is visible. Screen off (or app in the
     // background): the loop is cancelled and the audio thread stops copying audio for it, so
@@ -208,7 +213,6 @@ fun visualizerFps(chosen: Int, batterySaver: Boolean, effects: com.ltots.app.dat
 @androidx.annotation.OptIn(UnstableApi::class)
 private suspend fun runVisual(lv: LiveVisual, fps: Int, ghost: Boolean, wave: Boolean, freeze: Boolean, wantsBeat: Boolean): Nothing {
         if (!wantsBeat) lv.stopBeat()
-        val intervalNs = 1_000_000_000L / fps
         var last = 0L
         var due = 0L
         var lastEq: com.ltots.app.audio.EqState? = null
@@ -226,14 +230,13 @@ private suspend fun runVisual(lv: LiveVisual, fps: Int, ghost: Boolean, wave: Bo
             // One wake-up a frame: the slot is waited out, the frame worked out, and the change of
             // [LiveVisual.tick] has the screen draw it with its next picture. Asking for a display
             // frame here as well would wake the main thread twice for each, and asking for all of
-            // them would keep the screen at its full rate. (Counted from when it was due, not from
-            // when it came, so that late ones don't add up.)
-            val wait = due - System.nanoTime()
-            if (due != 0L && wait > 0) delay((wait + 999_999L) / 1_000_000L)
+            // them would keep the screen at its full rate. The slots are the ones the background and
+            // the seek bar use too ([FrameGrid]): one picture shows them all.
+            if (due != 0L) com.ltots.app.ui.FrameGrid.await(due)
             val now = System.nanoTime()
             val dt = if (last == 0L) 1f / fps else ((now - last) / 1e9f).coerceIn(0.001f, 0.1f)
             last = now
-            due = maxOf(due + intervalNs, now)
+            due = com.ltots.app.ui.FrameGrid.next(now, fps)
             val eq = AudioEngine.effectiveEq.value
             if (eq !== lastEq) { lastEq = eq; eqNeutral = EqMath.isNeutral(eq) }
             lv.preMirrorsPost = eqNeutral
@@ -281,6 +284,17 @@ internal fun SpectrumFrame.isAtRest(): Boolean {
     return true
 }
 
+/** Keeps [LiveVisual.inView] up to date with where this is on the screen. */
+@Composable
+internal fun Modifier.seenBy(visual: LiveVisual): Modifier {
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current
+    androidx.compose.runtime.DisposableEffect(visual) { onDispose { visual.inView = true } }
+    return onGloballyPositioned {
+        val at = it.positionInWindow()
+        visual.inView = com.ltots.app.ui.glass.nearScreen(at.x, at.y, it.size, window.containerSize)
+    }
+}
+
 /** Live spectrum (after EQ), optional pre-EQ ghost, and a scrolling waveform underneath. */
 @Composable
 fun LiveSpectrum(
@@ -297,7 +311,7 @@ fun LiveSpectrum(
     // Own render layer: redrawing the spectrum never forces the rest of the screen (and the
     // glass panels on it) to be redrawn. No frame-rate hint: a low one held the whole window
     // (scrolling, animations) at the visualizer's rate.
-    Canvas(modifier.graphicsLayer()) {
+    Canvas(modifier.seenBy(visual).graphicsLayer()) {
         @Suppress("UNUSED_VARIABLE") val t = visual.tick // read to redraw on every new frame
         val f = visual.frame
         val alpha = cfg.spectrumOpacity * intensity

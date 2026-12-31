@@ -120,7 +120,7 @@ fun CoverSpectrum(
     val cfg = LocalThemeConfig.current
     val pal = LocalPalette.current
     if (visual.fps <= 0) return
-    Canvas(modifier.graphicsLayer()) {
+    Canvas(modifier.seenBy(visual).graphicsLayer()) {
         @Suppress("UNUSED_VARIABLE") val t = visual.tick // redraw on every new frame
         val f = visual.frame
         val side = min(size.width, size.height)

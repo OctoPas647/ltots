@@ -450,8 +450,10 @@ class StabilityStressTest {
         rig.start()
         rig.play()
         AudioEngine.updateSettings { it.copy(sleepFade = true, sleepFadeSeconds = 60, sleepFinishSong = false) }
-        // (isPlaying needs a player that's ready.)
-        waitFor("ready") { rig.player.isPlaying }
+        // (isPlaying needs a player that's ready, and that needs the phone's clock to move: on a busy
+        // computer the player looks before the song is there, and looks again only "10 ms" later.)
+        loaded()
+        assertTrue(rig.player.isPlaying)
         SleepTimer.start(app, 1)
         SleepTimer.onDue()
         assertEquals(1, EveryWakeLock.held.count { (org.robolectric.shadow.api.Shadow.extract(it) as EveryWakeLock).tag == "LToTS:sleep-fade" })

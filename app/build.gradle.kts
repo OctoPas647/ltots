@@ -134,6 +134,8 @@ android {
             applicationIdSuffix = ".benchmark"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
+            // As for debug: what the release build costs, measured on a computer's emulator.
+            if (providers.gradleProperty("ltots.allAbis").orNull.toBoolean()) ndk { abiFilters += "x86_64" }
         }
     }
 

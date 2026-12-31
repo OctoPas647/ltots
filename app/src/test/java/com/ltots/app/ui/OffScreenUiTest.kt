@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
@@ -109,6 +110,7 @@ class OffScreenUiTest {
         val before = picture()
         rule.mainClock.advanceTimeBy(800)
         polled.longValue = now()
+        Snapshot.sendApplyNotifications() // (as it does by itself on the main thread)
         rule.mainClock.advanceTimeBy(50)
         assertEquals("no rebuilding", built, composed)
         assertTrue("far fewer steps than frames: ${reads - from}", reads - from in 4..20)
@@ -117,6 +119,7 @@ class OffScreenUiTest {
         // The next second: the time under it changes, once.
         rule.mainClock.advanceTimeBy(300)
         polled.longValue = 61_500
+        Snapshot.sendApplyNotifications()
         rule.mainClock.advanceTimeBy(100)
         rule.onNodeWithText("1:01").assertExists()
         assertEquals(built + 1, composed)

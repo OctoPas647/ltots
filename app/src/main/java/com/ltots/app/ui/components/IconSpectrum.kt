@@ -312,7 +312,7 @@ private fun FullSizeCover(artwork: Bitmap?, dim: Float, shadow: Boolean = false)
 private fun IconBarsCanvas(visual: LiveVisual, l: IconLayout) {
     val cfg = LocalThemeConfig.current
     val pal = LocalPalette.current
-    Canvas(Modifier.fillMaxSize().graphicsLayer()) {
+    Canvas(Modifier.fillMaxSize().seenBy(visual).graphicsLayer()) {
         @Suppress("UNUSED_VARIABLE") val t = visual.tick // redraw on every new frame
         val f = visual.frame
         val alpha = cfg.spectrumOpacity * 0.9f
