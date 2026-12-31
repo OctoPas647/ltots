@@ -1,10 +1,27 @@
 package com.ltots.app.ui
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
+
+/**
+ * Scrolls the Look page until something matching [what] is there (only the cards on screen are built),
+ * unless it already is.
+ */
+internal fun SemanticsNodeInteractionsProvider.lookFor(what: SemanticsMatcher, idle: (Long) -> Unit) {
+    if (onAllNodes(what).fetchSemanticsNodes().isNotEmpty()) return
+    for (card in 0..11) {
+        onNodeWithTag("look page").performSemanticsAction(SemanticsActions.ScrollToIndex) { it(card) }
+        idle(300)
+        if (onAllNodes(what).fetchSemanticsNodes().isNotEmpty()) return
+    }
+    error("not on the Look page: ${what.description}")
+}
 
 /**
  * Opens a place in the app the way a person would. The tabs in the bar are Home, Library,
@@ -25,6 +42,12 @@ internal fun SemanticsNodeInteractionsProvider.openPlace(label: String, idle: (L
         onAllNodes(hasText(text) and hasClickAction())[0].performSemanticsAction(SemanticsActions.OnClick)
         idle(1200)
     }
+    /** The Look page may have been left scrolled down, away from the switch at its top. */
+    fun lookToTop() {
+        if (onAllNodesWithTag("look page").fetchSemanticsNodes().isEmpty()) return
+        onNodeWithTag("look page").performSemanticsAction(SemanticsActions.ScrollToIndex) { it(0) }
+        idle(300)
+    }
     when (label) {
         "EQ" -> {
             tapLast("Playing")
@@ -32,10 +55,10 @@ internal fun SemanticsNodeInteractionsProvider.openPlace(label: String, idle: (L
             tapFirst(if (card.isNotEmpty()) "Equalizer" else "EQ")
         }
         // The switch at the top of the Profile tab (it comes before the bar).
-        "Look" -> { tapLast("Profile"); tapFirst("Look") }
-        "Profile" -> { tapLast("Profile"); tapFirst("Profile") }
+        "Look" -> { tapLast("Profile"); lookToTop(); tapFirst("Look") }
+        "Profile" -> { tapLast("Profile"); lookToTop(); tapFirst("Profile") }
         // Rooms opens from the switch at the top of the Profile tab, over the tabs.
-        "Rooms" -> { tapLast("Profile"); tapFirst("Rooms") }
+        "Rooms" -> { tapLast("Profile"); lookToTop(); tapFirst("Rooms") }
         else -> tapLast(label)
     }
 }

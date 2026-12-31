@@ -45,12 +45,17 @@ object SongMatch {
     private val square = Regex("""\s*\[[^\]]*]""")
     private val noiseWords = Regex("""\s*\((?=[^)]*\b(?:video|audio|lyrics?|visuali[sz]er|official|hd|hq|4k|mv|m/v|upgrade|explicit)\b)[^)]*\)""", RegexOption.IGNORE_CASE)
 
+    private val spaces = Regex("\\s+")
+    private val notWord = Regex("[^\\p{L}\\p{N}]+")
+    private val accents = Regex("\\p{M}+")
+    private val otherArtists = Regex("""\s*(?:,|;|/|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\s&\s|\bx\b)\s*""", RegexOption.IGNORE_CASE)
+
     fun cleanTitle(t: String): String =
-        t.replace(ext, "").replace(noise, "").replace(square, "").replace(noiseWords, "").replace(feat, "").replace(Regex("\\s+"), " ").trim().trim('-', '–', '—', ' ')
+        t.replace(ext, "").replace(noise, "").replace(square, "").replace(noiseWords, "").replace(feat, "").replace(spaces, " ").trim().trim('-', '–', '—', ' ')
 
     /** Main artist only: "A feat. B", "A, B", "A & B" → "A". "Artist - Topic" → "Artist". */
     fun mainArtist(a: String): String =
-        a.replace(topic, "").split(Regex("""\s*(?:,|;|/|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\s&\s|\bx\b)\s*""", RegexOption.IGNORE_CASE))
+        a.replace(topic, "").split(otherArtists)
             .first().trim()
 
     /**
@@ -94,7 +99,7 @@ object SongMatch {
         var x = cleanTitle(t).replace(bracketed, "")
         dashTail.find(x)?.let { m -> if (editWords.containsMatchIn(m.groupValues[1])) x = x.substring(0, m.range.first) }
         x = x.replace(butTail, "")
-        return x.replace(Regex("\\s+"), " ").trim().trim('-', '–', '—', '|', ' ', '\'', '"', '‘', '’', '“', '”').ifBlank { cleanTitle(t) }
+        return x.replace(spaces, " ").trim().trim('-', '–', '—', '|', ' ', '\'', '"', '‘', '’', '“', '”').ifBlank { cleanTitle(t) }
     }
 
     /** Whether the title says it's an edit of a song (sped up, slowed, "hits different", …). */
@@ -145,8 +150,8 @@ object SongMatch {
 
     /** Lower-case letters and digits only, accents removed, so "Beyoncé" == "beyonce". */
     fun norm(s: String): String {
-        val n = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
-        return n.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        val n = Normalizer.normalize(s, Normalizer.Form.NFD).replace(accents, "")
+        return n.lowercase(Locale.ROOT).replace(notWord, " ").trim()
     }
 
     /** 0..1 similarity of two names (shared words, order-insensitive). */

@@ -91,13 +91,49 @@ class BatteryEqEngineTest {
         assertEquals(PhoneEq.Status.Off, AudioEngine.phoneEq.status.value)
     }
 
-    @Test fun flatEqSwitchesThePhoneEqOff() {
+    /** Some phones take the music off the audio chip just because an effect is attached to it, on or off. */
+    @Test fun aFlatEqPutsNoEffectOnTheAudio() {
         AudioEngine.updateEq { EqState() }
         AudioEngine.updateSettings { it.copy(batteryEq = true) }
         settle()
+        assertTrue("the EQ is the phone's to play", AudioEngine.batteryEqActive.value)
+        assertFalse("but there's nothing to play", AudioEngine.phoneEq.attached)
+        assertEquals(PhoneEq.Status.Idle, AudioEngine.phoneEq.status.value)
+        assertEquals(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED, offloadMode())
+
+        // The first edit attaches it there and then, and the chip keeps playing.
+        val rock = Store.builtInPresets.first { it.name == "Rock" }.eq
+        AudioEngine.updateEq { rock }
+        assertTrue("at once", AudioEngine.phoneEq.attached)
+        assertEquals(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED, offloadMode())
+        settle()
+        assertTrue(AudioEngine.phoneEq.readBack()!!.first)
+        assertFalse(AudioEngine.eqFor(null).enabled)
+
+        // Flat again: silent at once, and let go of a moment later (a slider may only be passing through).
+        AudioEngine.updateEq { EqState() }
+        assertTrue(AudioEngine.phoneEq.attached)
+        assertFalse(AudioEngine.phoneEq.readBack()!!.first)
+        settle()
+        assertFalse(AudioEngine.phoneEq.attached)
+        assertEquals(PhoneEq.Status.Idle, AudioEngine.phoneEq.status.value)
         assertTrue(AudioEngine.batteryEqActive.value)
-        val levels = (AudioEngine.phoneEq.status.value as PhoneEq.Status.Ready).levels
-        assertTrue(levels.all { it == 0f })
-        assertFalse("nothing to do: the phone's EQ stays off", AudioEngine.phoneEq.readBack()!!.first)
+    }
+
+    /** A flat song, then one with an EQ of its own: that one may go to the chip as well, its EQ is the phone's to play. */
+    @Test fun theNextSongsOwnEqIsLeftToThePhoneToo() {
+        AudioEngine.updateEq { EqState() }
+        AudioEngine.updateSettings { it.copy(batteryEq = true) }
+        settle()
+        Store.saveProfile("song:own", com.ltots.app.data.SongProfile(eq = Store.builtInPresets.first { it.name == "Rock" }.eq))
+        fun song(id: String) = androidx.media3.common.MediaItem.Builder().setMediaId(id).setUri("file:///$id.ogg").build()
+        player.setMediaItems(listOf(song("song:flat"), song("song:own")))
+        settle()
+        assertFalse(AudioEngine.phoneEq.attached)
+        assertTrue(AudioEngine.mayOffload(player.getMediaItemAt(1)))
+        player.seekTo(1, 0)
+        settle()
+        assertTrue(AudioEngine.phoneEq.attached)
+        assertEquals(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED, offloadMode())
     }
 }

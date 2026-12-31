@@ -8,7 +8,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -41,6 +40,8 @@ class CoverRing(
 ) : SpectrumOutline(count) {
     /** Spacing between neighbouring points along the ring. */
     val spacing: Float
+    /** Where the ring goes round a corner: the points spread out there, the further away from the cover the more. */
+    internal val turns = BooleanArray(count)
     /** The longest a bar can be before it leaves the drawing area. */
     val maxLength: Float
 
@@ -83,6 +84,10 @@ class CoverRing(
             }
             x[k] = px; y[k] = py; nx[k] = ox; ny[k] = oy
         }
+        for (k in 0 until count) {
+            fun straight(j: Int) = nx[k] * nx[j] + ny[k] * ny[j] > 0.999f
+            turns[k] = !straight((k + 1) % count) || !straight((k + count - 1) % count)
+        }
     }
 
     /**
@@ -122,20 +127,34 @@ fun CoverSpectrum(
         val coverSide = size.width * coverFraction
         val corner = coverCorner.toPx()
         val gap = 8.dp.toPx()
-        // Two points per spectrum band (one each side), so every bar of the spectrum shows.
-        val count = (f.post.size * 2).coerceIn(48, 360)
+        // At most 96 points: as many as can be told apart round a cover, and no more to draw.
+        val count = RingLevels.points(f.post.size)
         val ring = visual.ring?.takeIf { it.matches(side, coverSide, corner, gap, count) }
             ?: CoverRing(side, coverSide, corner, gap, count).also { visual.ring = it }
         val alpha = cfg.spectrumOpacity * intensity
         val layout = cfg.ringLayout
+        // The colour under the curve reaches in under the cover only where it can be seen through it.
+        val through = cfg.coverOpacity < 0.995f || (cfg.coverBarsOpacity ?: 1f) < 0.995f
         if (cfg.showPreEqGhost && !visual.preMirrorsPost) {
-            drawRing(ring, f.pre, SpectrumStyle.CURVE, pal.text.copy(alpha = 0.25f * alpha), ghost = true, visual.ghostCurve, layout)
+            drawRing(
+                ring, visual.ringLevels.of(f.pre), SpectrumStyle.CURVE, pal.text.copy(alpha = 0.25f * alpha), ghost = true,
+                visual.ghostCurve, layout, visual.brushes, visual.area, through,
+            )
         }
-        drawRing(ring, f.post, cfg.spectrumStyle, pal.accent.copy(alpha = alpha), ghost = false, visual.curve, layout, visual.brushes)
+        drawRing(
+            ring, visual.ringLevels.of(f.post), cfg.spectrumStyle, pal.accent.copy(alpha = alpha), ghost = false,
+            visual.curve, layout, visual.brushes, visual.area, through,
+        )
     }
 }
 
-/** Draws one spectrum around [ring] in the chosen style. */
+/** Pieces each stretch of the line is drawn in where it goes round a corner. */
+private const val CORNER_STEPS = 4
+
+/**
+ * Draws one spectrum around [ring] in the chosen style. [path], [brushes] and [area] are the caller's,
+ * kept from frame to frame. [inside]: the curve's colour also fills the middle, under the cover.
+ */
 fun DrawScope.drawRing(
     ring: CoverRing,
     levels: FloatArray,
@@ -143,8 +162,10 @@ fun DrawScope.drawRing(
     color: Color,
     ghost: Boolean,
     path: Path,
-    layout: RingLayout = RingLayout.LOOP,
-    brushes: SpectrumBrushes = SpectrumBrushes(),
+    layout: RingLayout,
+    brushes: SpectrumBrushes,
+    area: SpectrumArea,
+    inside: Boolean = false,
 ) {
     if (levels.isEmpty() || levels.all { it < 0.01f }) return
     val c = Offset(size.width / 2, size.height / 2)
@@ -155,19 +176,58 @@ fun DrawScope.drawRing(
     val radius = outer * 1.42f
     path.reset()
     if (ghost || style == SpectrumStyle.CURVE) {
-        // A smooth closed outline, "level" away from the cover all the way round.
-        path.addOutlineCurve(ring, levels, layout)
-        if (ghost) {
-            drawPath(path, color, style = Stroke(width = 1.5.dp.toPx()))
-        } else {
-            drawPath(path, brushes.ringFill(color, c, edge, radius))
-            drawPath(path, color, style = Stroke(width = 2.5.dp.toPx()))
+        // A closed line, "level" away from the cover all the way round, over a band of colour that's
+        // brightest at the cover (from just under its edge) and fades outwards.
+        val n = ring.count
+        val under = ring.gap + 2.dp.toPx()
+        fun far(k: Int) = ring.levelAt(k, levels, layout) * ring.maxLength
+        if (!ghost) area.start(2 * (n * CORNER_STEPS + 1))
+        var startX = 0f; var startY = 0f; var startInX = 0f; var startInY = 0f; var startFar = 0f
+        fun strength(far: Float) = 0.32f * (1f - far / (radius - inner)).coerceIn(0f, 1f)
+        for (k in 0 until n) {
+            val p = if (k == 0) n - 1 else k - 1
+            val q = if (k == n - 1) 0 else k + 1
+            val fp = far(p); val fk = far(k); val fq = far(q)
+            // From halfway between neighbours to halfway: straight along the sides, bent round the corners.
+            val steps = if (ring.turns[k]) CORNER_STEPS else 1
+            for (s in 1..steps) {
+                val t = s / steps.toFloat()
+                val wp = (1 - t) * (1 - t) / 2; val wq = t * t / 2; val wk = 1f - wp - wq
+                fun px(out: Float, op: Float, oq: Float) =
+                    wp * (ring.x[p] + ring.nx[p] * op) + wk * (ring.x[k] + ring.nx[k] * out) + wq * (ring.x[q] + ring.nx[q] * oq)
+                fun py(out: Float, op: Float, oq: Float) =
+                    wp * (ring.y[p] + ring.ny[p] * op) + wk * (ring.y[k] + ring.ny[k] * out) + wq * (ring.y[q] + ring.ny[q] * oq)
+                val x = px(fk, fp, fq); val y = py(fk, fp, fq)
+                if (k == 0 && s == 1) path.moveTo(x, y) else path.lineTo(x, y)
+                if (ghost) continue
+                val ix = px(-under, -under, -under); val iy = py(-under, -under, -under)
+                val f = wp * fp + wk * fk + wq * fq
+                if (k == 0 && s == 1) { startX = x; startY = y; startInX = ix; startInY = iy; startFar = f }
+                area.add(ix, iy, color, 0.32f)
+                area.add(x, y, color, strength(f))
+            }
         }
+        path.close()
+        if (!ghost) {
+            area.add(startInX, startInY, color, 0.32f)
+            area.add(startX, startY, color, strength(startFar))
+            area.drawStrip(this)
+            if (inside) {
+                area.start(n + 2)
+                area.add(c.x, c.y, color, 0.4f)
+                for (i in 0..n) {
+                    val k = if (i == n) 0 else i
+                    area.add(ring.x[k] - ring.nx[k] * under, ring.y[k] - ring.ny[k] * under, color, 0.32f)
+                }
+                area.drawFan(this)
+            }
+        }
+        drawPath(path, color, style = brushes.stroke(1.5.dp.toPx()))
         return
     }
     // Bars: one stroke per point, straight out from the cover. Mirror: centred on a ring halfway
     // out, so they pulse both ways.
     path.addOutlineStrokes(ring, levels, layout, mirror = style == SpectrumStyle.MIRROR)
     val width = (ring.spacing * 0.55f).coerceIn(1.5f, 6.dp.toPx())
-    drawPath(path, brushes.ring(color, c, edge, radius), style = Stroke(width = width, cap = StrokeCap.Round))
+    drawPath(path, brushes.ring(color, c, edge, radius), style = brushes.stroke(width, StrokeCap.Round))
 }

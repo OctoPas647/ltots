@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,10 +17,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
@@ -55,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ltots.app.data.SpectrumStyle
@@ -92,22 +94,11 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
     fun set(t: (ThemeConfig) -> ThemeConfig) = ThemeState.update(t)
     var resetAsk by remember { mutableStateOf(false) }
 
-    // Opening the page builds it a piece at a time, so the slide-in stays smooth (it all used to
-    // be built in one go inside the first frame of the animation). Where you were is restored after.
-    val scroll = rememberScrollState()
-    val restoreTo = remember { scroll.value }
-    var stage by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (stage < 7) {
-            androidx.compose.runtime.withFrameNanos { }
-            androidx.compose.runtime.withFrameNanos { }
-            stage++
-        }
-        if (restoreTo > 0) scroll.scrollTo(restoreTo)
-    }
-
-    CompositionLocalProvider(com.ltots.app.ui.components.LocalSliderThrottle provides 48L) {
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = topInset()).padding(horizontal = 14.dp)) {
+    // A new value redraws the whole app: while a slider is held only its thumb follows the finger at once.
+    CompositionLocalProvider(com.ltots.app.ui.components.LocalSliderThrottle provides LOOK_THROTTLE_MS) {
+    // Only the cards on screen are built: there are more than thirty sliders and switches on this page.
+    LazyColumn(Modifier.fillMaxSize().testTag("look page"), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = topInset(), bottom = bottomChrome())) {
+        item("top") {
         top()
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -121,10 +112,11 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                 Icon(androidx.compose.material.icons.Icons.Rounded.RestartAlt, "Reset the look to default", tint = pal.text, modifier = Modifier.size(22.dp))
             }
         }
-        if (resetAsk) ResetLookDialog(onDismiss = { resetAsk = false })
         Spacer(Modifier.height(14.dp))
+        }
 
         // Theme presets
+        item("themes") {
         GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
             Column(Modifier.padding(vertical = 16.dp)) {
                 SectionTitle("Themes", Modifier.padding(horizontal = 16.dp))
@@ -153,14 +145,12 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                 }
             }
         }
-
-
-        if (stage > 0) {
+        }
+        item("colours") {
         Spacer(Modifier.height(12.dp))
         ColorCard(cfg, ::set)
-
         }
-        if (stage > 1) {
+        item("glass") {
         Spacer(Modifier.height(12.dp))
         GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
             Column(Modifier.padding(16.dp)) {
@@ -177,8 +167,8 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                     if (level == Effects.LIGHT) "Smoothness is on Light (Profile tab): the glass is plain frosted, without blur or bending, so these two are off for now."
                     else if (level == Effects.BALANCED) "Smoothness is on Balanced (Profile tab): the glass bends without blurring, so Blur is off for now." +
                         (if (cfg.pureBlack) " On the AMOLED themes the bars sit on pure black too." else "")
-                    else if (cfg.pureBlack) "Blur and Refraction show on the bars at the bottom, bending the page as it scrolls under them. The panels sit on pure black, which looks the same bent or not."
-                    else "Blur and Refraction bend what's behind the glass: the animated colours under the panels, and the page scrolling under the bars at the bottom.",
+                    else if (cfg.pureBlack) "Blur and Refraction show on the bars at the bottom, bending the page as it scrolls under them. The panels sit on pure black, which looks the same bent or not. (On this page the bars stay plain, so that the sliders move smoothly.)"
+                    else "Blur and Refraction bend what's behind the glass: the animated colours under the panels, and the page scrolling under the bars at the bottom (except on this one, so that the sliders move smoothly).",
                     color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp),
                 )
                 LabeledSlider("Frost / tint", cfg.glassTint, { v -> set { it.copy(glassTint = v) } }, 0f..0.7f, pct(cfg.glassTint / 0.7f))
@@ -200,6 +190,14 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                     "Glass Library top", cfg.libraryHeaderGlass, { on -> set { it.copy(libraryHeaderGlass = on) } },
                     sub = "The top of the Library page (title, search, buttons) floats on one glass panel, like the bars at the bottom: the songs scroll on under it, blurred. Off: it sits straight on the background above the list.",
                 )
+            }
+        }
+        }
+        item("shape") {
+        Spacer(Modifier.height(12.dp))
+        GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
+            Column(Modifier.padding(16.dp)) {
+                SectionTitle("Corners & cover")
                 LabeledSlider("Corner roundness", cfg.cornerDp, { v -> set { it.copy(cornerDp = v) } }, 4f..44f, "%.0f dp".format(Locale.ROOT, cfg.cornerDp))
                 LabeledSlider("Cover opacity", cfg.coverOpacity, { v -> set { it.copy(coverOpacity = v) } }, 0.1f..1f, pct(cfg.coverOpacity))
                 // Only where the bars pass behind the cover: the cover can stay solid and still
@@ -222,12 +220,12 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
         }
 
         }
-        if (stage > 2) {
+        item("pages") {
         Spacer(Modifier.height(12.dp))
         PagesSetting(cfg.swipeTabs) { on -> set { it.copy(swipeTabs = on) } }
 
         }
-        if (stage > 3) {
+        item("library") {
         Spacer(Modifier.height(12.dp))
         GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
             Column(Modifier.padding(16.dp)) {
@@ -255,7 +253,7 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
         }
 
         }
-        if (stage > 4) {
+        item("background") {
         Spacer(Modifier.height(12.dp))
         GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
             Column(Modifier.padding(16.dp)) {
@@ -293,7 +291,7 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
         }
 
         }
-        if (stage > 5) {
+        item("visualizer") {
         Spacer(Modifier.height(12.dp))
         GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
             Column(Modifier.padding(16.dp)) {
@@ -335,6 +333,14 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                     modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
                 )
                 if (cfg.iconMode) IconSettings(cfg, artwork, ::set)
+            }
+        }
+        }
+        item("light") {
+        Spacer(Modifier.height(12.dp))
+        GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
+            Column(Modifier.padding(16.dp)) {
+                SectionTitle("Beat & light")
                 SwitchRow(
                     "Move with the beat", cfg.coverBeat, { on -> set { it.copy(coverBeat = on) } },
                     enabled = !cfg.iconMode,
@@ -408,7 +414,14 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                         color = LocalPalette.current.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp),
                     )
                 }
-                Spacer(Modifier.height(6.dp))
+            }
+        }
+        }
+        item("style") {
+        Spacer(Modifier.height(12.dp))
+        GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
+            Column(Modifier.padding(16.dp)) {
+                SectionTitle("Visualizer style")
                 Text("Style", color = LocalPalette.current.textDim, style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -432,7 +445,7 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                     }
                 }
                 Text(
-                    "45 looks smooth and is easy on the battery; 120 is only worth it on a 120 Hz screen and costs the most. Battery Saver caps it at 30. " +
+                    "30 runs evenly on every screen and is the easiest on the battery; 120 is only worth it on a 120 Hz screen and costs the most. Battery Saver caps it at 30. " +
                         "The visualizer stops completely with the screen off and sleeps while nothing is playing.",
                     color = LocalPalette.current.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp),
                 )
@@ -450,16 +463,19 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
         }
 
         }
-        if (stage > 6) {
+        item("reset") {
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             Pill("Reset everything to default", false, { resetAsk = true })
         }
         }
-        Spacer(Modifier.height(bottomChrome()))
     }
     }
+    if (resetAsk) ResetLookDialog(onDismiss = { resetAsk = false })
 }
+
+/** How often a held slider on this page changes the look itself. */
+private const val LOOK_THROTTLE_MS = 150L
 
 private const val MIN_ACCENT_BRIGHTNESS = 0.5f
 

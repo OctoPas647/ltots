@@ -19,8 +19,10 @@ import kotlin.math.pow
  *  - knows which song it is processing (from Media3's stream metadata) and uses that song's
  *    own EQ from its first sample;
  *  - copies the signal before and after the EQ to the analyzer for the live view;
- *  - with nothing to change it only converts the samples (no trip through 64-bit), or isn't in the
- *    path at all ([LToTSProcessorChain]).
+ *  - with nothing to change it only converts the samples (no trip through 64-bit), or, where every
+ *    stage has nothing to do ([LToTSProcessorChain]), hands the decoder's own bytes on as they are.
+ *    A live view that opens then only has the samples copied to it: the output isn't set up again,
+ *    so nothing is heard, and the song isn't decoded a second time to have something to show.
  */
 @UnstableApi
 class EqProcessor(
@@ -66,18 +68,19 @@ class EqProcessor(
      */
     var drivesCores = false
 
-    /** Whether this stage can be left out of the path (set by [LToTSProcessorChain]; null: it's always in). */
+    /** Whether the sound may go through untouched, in the decoder's format (set by [LToTSProcessorChain]; null: never). */
     internal var mayBypass: (() -> Boolean)? = null
-
-    /** A live view is open: the sound has to come past here for it. */
-    internal val watched: Boolean get() = analyzerTap.watching
+    /** What [mayBypass] said for the format set up last, and what holds for the sound coming through now. */
+    private var nextUntouched = false
+    @Volatile internal var untouched = false; private set
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         val enc = inputAudioFormat.encoding
         if (enc != C.ENCODING_PCM_16BIT && enc != C.ENCODING_PCM_FLOAT &&
             enc != C.ENCODING_PCM_24BIT && enc != C.ENCODING_PCM_32BIT
         ) throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
-        if (mayBypass?.invoke() == true) return AudioFormat.NOT_SET
+        nextUntouched = mayBypass?.invoke() == true
+        if (nextUntouched) return inputAudioFormat
         return AudioFormat(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, C.ENCODING_PCM_FLOAT)
     }
 
@@ -92,9 +95,10 @@ class EqProcessor(
         // memory so the join stays seamless. A seek or format change starts clean.
         val gapless = newId != mediaId && streamMetadata.positionOffsetUs == 0L && !formatChanged
         mediaId = newId
-        if (!isActive) {
-            // Left out of the path: nothing comes through here. Only what the Sound page and the USB
-            // routing go by is noted, and the player's thread is put on its cores.
+        untouched = nextUntouched
+        if (untouched) {
+            // The bytes go on as they are. Only what the Sound page, the USB routing and a live view
+            // go by is noted, and the player's thread is put on its cores.
             plan = null
             fadingFrom = null
             seenVersion = -1
@@ -115,6 +119,8 @@ class EqProcessor(
     }
 
     override fun onReset() {
+        nextUntouched = false
+        untouched = false
         plan = null
         fadingFrom = null
         mediaId = null
@@ -160,9 +166,6 @@ class EqProcessor(
         if (!inputBuffer.hasRemaining()) return
         val timed = drivesCores && run { EfficiencyCores.onAudioThread(); EfficiencyCores.measuring }
         val started = if (timed) System.nanoTime() else 0L
-        if (plan == null) plan = buildPlan(source.eqFor(mediaId), null)
-        maybeUpdate()
-
         val ch = channels
         val inBytes = when (inEncoding) {
             C.ENCODING_PCM_16BIT -> 2
@@ -171,6 +174,14 @@ class EqProcessor(
         }
         val frames = inputBuffer.remaining() / (inBytes * ch)
         val n = frames * ch
+        if (untouched) {
+            handOn(inputBuffer, n, frames)
+            if (timed) EfficiencyCores.onBlockDone(System.nanoTime() - started, frames * 1_000_000_000L / sampleRate)
+            return
+        }
+        if (plan == null) plan = buildPlan(source.eqFor(mediaId), null)
+        maybeUpdate()
+
         if (outScratch.size < n) outScratch = FloatArray(n)
         if (fadingFrom == null && plan!!.let { it.sections.isEmpty() && it.gain == 1.0 }) {
             passOn(inputBuffer, n, frames)
@@ -244,23 +255,45 @@ class EqProcessor(
         if (timed) EfficiencyCores.onBlockDone(System.nanoTime() - started, frames * 1_000_000_000L / sampleRate)
     }
 
+    /**
+     * No stage has anything to do: the bytes, in one copy (they can't be handed on without it: the
+     * decoder takes its buffer back before the phone has played it). The samples are only looked at
+     * while a live view is open, and then only to copy them there.
+     */
+    private fun handOn(input: ByteBuffer, n: Int, frames: Int) {
+        val tap = analyzerTap
+        if (tap.watching) {
+            if (outScratch.size < n) outScratch = FloatArray(n)
+            val at = input.position()
+            readFloats(input, outScratch, n)
+            input.position(at)
+            show(outScratch, frames)
+        }
+        tap.commit(frames)
+        replaceOutputBuffer(input.remaining()).put(input).flip()
+    }
+
+    /** The samples in [o], mixed down, to the live view: the same before the EQ as after it. */
+    private fun show(o: FloatArray, frames: Int) {
+        val tap = analyzerTap
+        tap.prepareWrite()
+        val ch = channels
+        var i = 0
+        for (f in 0 until frames) {
+            var m = 0f
+            for (c in 0 until ch) m += o[i++]
+            m /= ch
+            tap.write(m, m)
+        }
+    }
+
     /** Nothing to change: the samples as they are, only as 32-bit float (which holds them exactly). */
     private fun passOn(input: ByteBuffer, n: Int, frames: Int) {
         val o = outScratch
         readFloats(input, o, n)
         input.position(input.limit())
         val tap = analyzerTap
-        if (tap.watching) {
-            tap.prepareWrite()
-            val ch = channels
-            var i = 0
-            for (f in 0 until frames) {
-                var m = 0f
-                for (c in 0 until ch) m += o[i++]
-                m /= ch
-                tap.write(m, m)
-            }
-        }
+        if (tap.watching) show(o, frames)
         tap.commit(frames)
         val out = replaceOutputBuffer(n * 4).order(ByteOrder.nativeOrder())
         out.asFloatBuffer().put(o, 0, n)

@@ -34,7 +34,11 @@ object YtmAccount {
 
     private fun file() = Store.userFile("ytm_account.json")
 
-    /** Loads the saved session of the LToTS user in use (again after switching user). */
+    private val _loaded = MutableStateFlow(false)
+    /** Whether the saved session has been read: until then [account] being null says nothing. */
+    val loaded: StateFlow<Boolean> = _loaded
+
+    /** Loads the saved session of the LToTS user in use (again after switching user). Reads a file. */
     @Synchronized
     fun load() {
         val f = file()
@@ -47,6 +51,7 @@ object YtmAccount {
             o.optString("handle").ifBlank { null },
             o.optString("photo").ifBlank { null },
         )
+        _loaded.value = true // last: whoever waits for it sees the account too
     }
 
     val signedIn: Boolean get() { load(); return cookie != null }
@@ -73,6 +78,7 @@ object YtmAccount {
         if (sapisid(c) == null) return false
         cookie = c
         loadedFor = file().path
+        _loaded.value = true
         _account.value = _account.value ?: Account("YouTube Music", null, null)
         persist()
         return true

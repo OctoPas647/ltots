@@ -3,6 +3,8 @@ package com.ltots.app.ui.components
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.ceil
 
 /**
@@ -24,6 +26,15 @@ class SpectrumBrushes {
             this.color = color; this.a = a; this.b = b; this.c = c
             return make().also { brush = it }
         }
+    }
+
+    private val strokes = arrayOfNulls<Stroke>(4)
+    private var nextStroke = 0
+
+    /** A line this wide: the few widths a visualizer uses are kept. */
+    fun stroke(width: Float, cap: StrokeCap = StrokeCap.Butt): Stroke {
+        for (s in strokes) if (s != null && s.width == width && s.cap == cap) return s
+        return Stroke(width = width, cap = cap).also { strokes[nextStroke] = it; nextStroke = (nextStroke + 1) % strokes.size }
     }
 
     private val bars = arrayOfNulls<Brush>(STEPS + 1)
@@ -61,15 +72,6 @@ class SpectrumBrushes {
     /** Round the cover, brightest at it: [color] up to the share [inner] of [radius], a quarter of it at the edge. */
     fun ring(color: Color, centre: Offset, inner: Float, radius: Float): Brush = ring.get(color, centre.x + centre.y * 7f, inner, radius) {
         Brush.radialGradient(0f to color, inner to color, 1f to color.copy(alpha = color.alpha * 0.25f), center = centre, radius = radius)
-    }
-
-    private val ringFill = Kept()
-    /** The inside of the curve round the cover. */
-    fun ringFill(color: Color, centre: Offset, inner: Float, radius: Float): Brush = ringFill.get(color, centre.x + centre.y * 7f, inner, radius) {
-        Brush.radialGradient(
-            0f to color.copy(alpha = color.alpha * 0.4f), inner to color.copy(alpha = color.alpha * 0.32f), 1f to color.copy(alpha = 0f),
-            center = centre, radius = radius,
-        )
     }
 
     private companion object {

@@ -181,8 +181,11 @@ data class ThemeConfig(
     val spectrumStyle: SpectrumStyle = SpectrumStyle.CURVE,
     val spectrumOpacity: Float = 0.85f,
     val showPreEqGhost: Boolean = false,
-    /** Visualizer refresh rate in frames per second (0 = off). Lower uses less battery. */
-    val visualizerFps: Int = 45,
+    /**
+     * Visualizer refresh rate in frames per second (0 = off). Lower uses less battery. 30 is every fourth
+     * picture of a 120 Hz screen, so it runs evenly; 45 fits none.
+     */
+    val visualizerFps: Int = 30,
     /** Playing tab: the visualizer wraps around the (smaller) cover; off = behind the cover. */
     val spectrumAroundCover: Boolean = true,
     val ringLayout: RingLayout = RingLayout.LOOP,
@@ -359,7 +362,7 @@ data class AppSettings(
     /** Resting: the moving background stands still. */
     val restBackground: Boolean = true,
     /** Resting: the visualizer runs at most this fast (0 = as fast as always). */
-    val restVisualizerFps: Int = 30,
+    val restVisualizerFps: Int = 15,
     /** The moving background's frame rate (0 = every frame the screen shows). It drifts slowly, so 30 looks the same. */
     val backgroundFps: Int = 30,
     /**
@@ -590,7 +593,7 @@ object Json {
         batteryStats = o.optBoolean("batteryStats", true),
         restAfterSeconds = o.optInt("restAfter", 10).coerceIn(0, 600),
         restBackground = o.optBoolean("restBg", true),
-        restVisualizerFps = o.optInt("restVisFps", 30).coerceIn(0, 240),
+        restVisualizerFps = o.optInt("restVisFps", 15).coerceIn(0, 240),
         backgroundFps = o.optInt("bgFps", 30).coerceIn(0, 240),
         visualSyncOffsetMs = o.optInt("visSync", 0).coerceIn(-MAX_VISUAL_SYNC_MS, MAX_VISUAL_SYNC_MS),
         motion = runCatching { MotionFeel.valueOf(o.optString("motion")) }.getOrDefault(MotionFeel.FIRM),

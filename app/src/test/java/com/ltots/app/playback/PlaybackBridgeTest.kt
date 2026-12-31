@@ -194,7 +194,7 @@ class PlaybackBridgeTest {
     }
 
     @Test fun phoneEqStatusRoundTrip() {
-        for (s in listOf(PhoneEq.Status.Off, PhoneEq.Status.Unavailable("Another app has it.")))
+        for (s in listOf(PhoneEq.Status.Off, PhoneEq.Status.Idle, PhoneEq.Status.Unavailable("Another app has it.")))
             assertEquals(s, PlaybackBridge.phoneEqOf(JSONObject(PlaybackBridge.phoneEqJson(s).toString())))
         assertEquals(OutputDevice.Kind.USB, OutputDevice.Kind.valueOf(OutputDevice.Kind.USB.name))
     }

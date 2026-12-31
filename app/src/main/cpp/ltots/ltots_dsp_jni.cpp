@@ -213,6 +213,20 @@ JNIEXPORT jlong JNICALL Java_com_ltots_app_audio_NativeDsp_pickEfficiencyCores(J
     return (jlong)ltots::pickEfficiencyCores(cap.data(), (int)n, (uint64_t)allowed);
 }
 
+// Whether a thread allowed only these cores is kept off the fast ones by Android itself (for tests).
+JNIEXPORT jboolean JNICALL Java_com_ltots_app_audio_NativeDsp_alreadyEfficient(JNIEnv* env, jclass, jlongArray jcap, jlong allowed, jlong online) {
+    const jsize n = std::min<jsize>(env->GetArrayLength(jcap), 64);
+    std::vector<jlong> in((size_t)n);
+    env->GetLongArrayRegion(jcap, 0, n, in.data());
+    const std::vector<long> cap(in.begin(), in.end());
+    return ltots::alreadyEfficient(cap.data(), (int)n, (uint64_t)allowed, (uint64_t)online) ? JNI_TRUE : JNI_FALSE;
+}
+
+// Whether the calling thread was on the efficiency cores before it was asked to be.
+JNIEXPORT jboolean JNICALL Java_com_ltots_app_audio_NativeDsp_restrictedBySystem(JNIEnv*, jclass) {
+    return ltots::restrictedBySystem() ? JNI_TRUE : JNI_FALSE;
+}
+
 // How many efficiency cores the phone has (0: all its cores are the same kind).
 JNIEXPORT jint JNICALL Java_com_ltots_app_audio_NativeDsp_efficiencyCoreCount(JNIEnv*, jclass) {
     return ltots::efficiencyCores();

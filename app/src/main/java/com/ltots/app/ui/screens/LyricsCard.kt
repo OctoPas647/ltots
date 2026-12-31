@@ -42,7 +42,11 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,6 +59,7 @@ import com.ltots.app.lyrics.LyricsState
 import com.ltots.app.lyrics.SongQuery
 import com.ltots.app.ui.PlayerUi
 import com.ltots.app.ui.WhileOnScreen
+import com.ltots.app.ui.bottomChrome
 import com.ltots.app.ui.components.Pill
 import com.ltots.app.ui.components.SectionTitle
 import com.ltots.app.ui.glass.GlassPanel
@@ -75,11 +80,14 @@ private val KeepFlingInLyrics = object : NestedScrollConnection {
  * Lyrics under the player, Spotify-style: the line being sung is highlighted and kept in view,
  * tap any line to jump there. Found once per song (then saved), so it also works offline.
  *
+ * Nothing happens until the card is scrolled to: on most phones it's below the fold, and a song that
+ * plays with nobody reading along needs no lyrics looked up, and no line followed.
+ *
  * Opening a song only ever looks its lyrics up. What listens to the song itself (recognising it,
  * timing or fine-tuning the lines) takes minutes of processor time, so each has its own button.
  */
 @Composable
-fun LyricsCard(player: PlayerUi) {
+fun LyricsCard(player: PlayerUi, active: Boolean = true) {
     val context = LocalContext.current
     val pal = LocalPalette.current
     val key = player.mediaId
@@ -87,7 +95,15 @@ fun LyricsCard(player: PlayerUi) {
     val hasLength = player.durationMs > 0
     fun query() = key?.let { SongQuery(it, player.title, player.artist.ifBlank { null }, player.album.ifBlank { null }, player.durationMs) }
     // Only once the song's length is known: it's how a match is checked.
-    LaunchedEffect(key, hasLength) { if (hasLength) query()?.let { Lyrics.show(context, it, player.trackId) } }
+    val inView = remember { mutableStateOf(false) }
+    val seen = active && inView.value
+    val bars = with(LocalDensity.current) { bottomChrome().toPx() }
+    val enough = with(LocalDensity.current) { SEEN_FROM.toPx() }
+    LaunchedEffect(key, hasLength, seen) {
+        if (seen && hasLength) query()?.let { Lyrics.show(context, it, player.trackId) }
+        else Lyrics.leave(key) // another song: what was still being looked up for the last one isn't wanted
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { Lyrics.leave() } }
     val state = current?.takeIf { it.first == key }?.second ?: LyricsState.Idle
     var big by rememberSaveable { mutableStateOf(false) }
     val height by animateDpAsState(if (big) 560.dp else 340.dp, label = "lyricsHeight")
@@ -103,7 +119,12 @@ fun LyricsCard(player: PlayerUi) {
         }
     }
 
-    GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
+    GlassPanel(
+        Modifier.fillMaxWidth().onGloballyPositioned { c ->
+            inView.value = c.isAttached && lyricsInView(c.boundsInWindow(), c.findRootCoordinates().size.height - bars, enough)
+        },
+        tintBoost = 0.05f,
+    ) {
         Column(Modifier.padding(top = 14.dp, start = 16.dp, end = 16.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SectionTitle("Lyrics", Modifier.weight(1f))
@@ -144,7 +165,7 @@ fun LyricsCard(player: PlayerUi) {
                     )
                     Box(Modifier.fillMaxWidth().height(if (lines != null) height else 340.dp)) {
                         when {
-                            lines != null -> SyncedLyrics(lines, player)
+                            lines != null -> SyncedLyrics(lines, player, seen)
                             doc.instrumental && doc.plain.isNullOrBlank() -> Message("♪  Instrumental")
                             else -> Text(
                                 doc.plain.orEmpty(), color = pal.text, fontSize = 17.sp, lineHeight = 26.sp,
@@ -241,18 +262,39 @@ private fun Message(text: String) {
     Text(text, color = pal.textDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 18.dp, horizontal = 4.dp))
 }
 
+/** This much of the card has to show above the bars at the bottom: its title row alone isn't reading. */
+private val SEEN_FROM = 96.dp
+
+/** Whether the card is on screen: [bounds] is what isn't clipped away, [bottom] where the floating bars begin. */
+internal fun lyricsInView(bounds: androidx.compose.ui.geometry.Rect, bottom: Float, enough: Float): Boolean =
+    bounds.width > 0f && minOf(bounds.bottom, bottom) - bounds.top >= minOf(enough, bounds.height).coerceAtLeast(1f)
+
+/**
+ * How long nothing changes on screen, in ms: until the line after [at] (the one lit at [posMs]) is due.
+ * At most two seconds, so that a clock that's off is put right soon.
+ */
+internal fun untilNextLine(lines: List<LyricLine>, at: Int, posMs: Long, speed: Float): Long {
+    val next = lines.getOrNull(at + 1)?.timeMs ?: return 2_000L
+    // (A hair past it, so that the line has really begun when it's looked at.)
+    return ((next - LEAD_MS - posMs) / speed.coerceAtLeast(0.1f)).toLong().plus(8L).coerceIn(100L, 2_000L)
+}
+
 @Composable
-private fun SyncedLyrics(lines: List<LyricLine>, player: PlayerUi) {
+private fun SyncedLyrics(lines: List<LyricLine>, player: PlayerUi, seen: Boolean) {
     val pal = LocalPalette.current
     // The line follows the player's own clock (not the seek bar's four updates a second, which
     // made a line light up as much as a quarter of a second late), and only a new line redraws.
     var now by remember(lines) { mutableIntStateOf(Lrc.lineAt(lines, player.positionMs + LEAD_MS)) }
-    // Only while it can be seen: 25 looks a second would keep the processor up behind a dark screen.
-    WhileOnScreen(lines, player.isPlaying) {
+    // Only while it can be seen, and from one line straight to the next: nothing changes in between.
+    // (A jump in the song, or a pause, starts it over.)
+    WhileOnScreen(lines, player.isPlaying, player.jumps, seen) {
+        if (!seen) return@WhileOnScreen
         while (true) {
-            val at = Lrc.lineAt(lines, (player.controller?.currentPosition ?: player.positionMs) + LEAD_MS)
+            val pos = player.controller?.currentPosition ?: player.positionMs
+            val at = Lrc.lineAt(lines, pos + LEAD_MS)
             if (at != now) now = at
-            kotlinx.coroutines.delay(if (player.isPlaying) 40 else 250)
+            if (!player.isPlaying) break
+            kotlinx.coroutines.delay(untilNextLine(lines, at, pos, player.controller?.playbackParameters?.speed ?: 1f))
         }
     }
     val list = rememberLazyListState()

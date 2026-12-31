@@ -56,9 +56,13 @@ object NativeDsp {
     /**
      * Pins the calling thread to the efficiency cores (at least two of those Android allows it),
      * or gives it back exactly the cores it had before that. Returns how many cores it may use
-     * now, 0 if there was nothing to do, or -errno.
+     * now, 0 if there was nothing to do, or -errno. A thread that Android already keeps off the
+     * phone's fast cores (an app out of sight) stays as it is, and what it has is returned
+     * ([restrictedBySystem] says so).
      */
     @JvmStatic external fun setThreadEfficiency(efficient: Boolean): Int
+    /** Whether the calling thread's last `setThreadEfficiency(true)` found Android keeping it on the efficiency cores already. */
+    @JvmStatic external fun restrictedBySystem(): Boolean
     /** How many efficiency cores the phone has; 0 when all its cores are the same kind. */
     @JvmStatic external fun efficiencyCoreCount(): Int
     /** Like `setThreadEfficiency(false)`, for a [THREAD_BACKGROUND] thread too. True if it was pinned. */
@@ -68,6 +72,8 @@ object NativeDsp {
      * core, <= 0: unknown) when only [allowed] may be used; 0: nothing to gain. (For tests.)
      */
     @JvmStatic external fun pickEfficiencyCores(capacities: LongArray, allowed: Long): Long
+    /** Whether a thread that may use only [allowed] of the [online] cores is kept off the fastest ones as it is. (For tests.) */
+    @JvmStatic external fun alreadyEfficient(capacities: LongArray, allowed: Long, online: Long): Boolean
 
     /** The live spectrum (the bars, the cover's spectrum, the icon ring). */
     const val SUSPEND_VISUALS = 1

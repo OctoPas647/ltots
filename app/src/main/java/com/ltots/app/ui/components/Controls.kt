@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -52,11 +54,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -116,10 +120,12 @@ internal fun Modifier.knob(
     rimWidth: Dp,
 ): Modifier {
     if (look == KnobLook.PLAIN || backdrop == null) {
+        // The lightest there is: no shadow (a blur, drawn again with every move), only an edge that
+        // tells white from a light page.
         return this
             .graphicsLayer { this.scaleX = scaleX(); this.scaleY = scaleY() }
-            .dropShadow(shape) { radius = 6.dp.toPx(); color = Color.Black; alpha = 0.3f; offset = Offset(0f, 2.dp.toPx()) }
             .background(Color.White, shape)
+            .then(if (LocalPalette.current.dark) Modifier else Modifier.border(0.5.dp, Color.Black.copy(alpha = 0.18f), shape))
     }
     val blur = look == KnobLook.BLUR
     return this.drawBackdrop(
@@ -150,6 +156,15 @@ internal fun Modifier.knob(
         },
     )
 }
+
+/**
+ * Moves a knob or thumb sideways by [px]. A plain one as a layer: the picture that's there is shown
+ * somewhere else, and nothing is laid out or drawn again. A glass one while placing it, because what
+ * it bends depends on where it is.
+ */
+private fun Modifier.moved(look: KnobLook, px: Density.() -> Float): Modifier =
+    if (look == KnobLook.PLAIN) graphicsLayer { translationX = px().roundToInt().toFloat() }
+    else offset { IntOffset(px().roundToInt(), 0) }
 
 // ---- switch ----------------------------------------------------------------------------------
 
@@ -247,10 +262,13 @@ fun LSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = 
         // The track: grey, filling with the accent and glowing as the knob comes across.
         Box(
             Modifier.matchParentSize()
-                .dropShadow(pill) {
-                    radius = 20.dp.toPx(); color = accent
-                    alpha = if (enabled) 0.75f * pos.value.coerceIn(0f, 1f) else 0f
-                }
+                // (The glow is a wide blur: not on plain controls.)
+                .then(
+                    if (look == KnobLook.PLAIN) Modifier.graphicsLayer() else Modifier.dropShadow(pill) {
+                        radius = 20.dp.toPx(); color = accent
+                        alpha = if (enabled) 0.75f * pos.value.coerceIn(0f, 1f) else 0f
+                    }
+                )
                 .then(if (trackBackdrop != null) Modifier.layerBackdrop(trackBackdrop) else Modifier)
                 .drawBehind {
                     val p = pos.value.coerceIn(0f, 1f)
@@ -263,13 +281,11 @@ fun LSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = 
                     )
                 },
         )
-        // The knob, placed while laying out (no rebuilding as it moves).
+        // The knob, moved without rebuilding anything.
         Box(
             Modifier
-                .offset {
-                    val travel = (SwitchW - KnobW - KnobInset * 2).toPx()
-                    IntOffset((KnobInset.toPx() + travel * pos.value).roundToInt(), KnobInset.roundToPx())
-                }
+                .offset(y = KnobInset)
+                .moved(look) { KnobInset.toPx() + (SwitchW - KnobW - KnobInset * 2).toPx() * pos.value }
                 .size(KnobW, KnobH)
                 .knob(
                     trackBackdrop, pill, look,
@@ -305,6 +321,7 @@ fun LCheckbox(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier:
     val tick = pal.onAccent
     val edge = pal.textFaint
     val shape = RoundedCornerShape(6.dp)
+    val glows = knobLook() != KnobLook.PLAIN
     Box(
         modifier
             .size(48.dp)
@@ -322,7 +339,10 @@ fun LCheckbox(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier:
         Box(
             Modifier.size(22.dp)
                 .graphicsLayer { scaleX = bounce.value; scaleY = bounce.value }
-                .dropShadow(shape) { radius = 12.dp.toPx(); color = accent; alpha = if (enabled) 0.6f * p.value.coerceIn(0f, 1f) else 0f }
+                .then(
+                    if (!glows) Modifier
+                    else Modifier.dropShadow(shape) { radius = 12.dp.toPx(); color = accent; alpha = if (enabled) 0.6f * p.value.coerceIn(0f, 1f) else 0f }
+                )
                 .drawBehind {
                     val v = p.value.coerceIn(0f, 1f)
                     val r = CornerRadius(6.dp.toPx())
@@ -414,9 +434,9 @@ fun LSlider(
             if (shown == null) GlassThumb(barBackdrop, look, { held.value }, cfg.thumbRim)
             // The slider puts the thumb at its value; from there it's moved to where it's shown.
             else Box(
-                Modifier.offset {
+                Modifier.moved(look) {
                     val to = shown()
-                    IntOffset(if (to == null) 0 else (barPx.intValue * to).roundToInt() - (barPx.intValue * state.fraction()).roundToInt(), 0)
+                    if (to == null) 0f else ((barPx.intValue * to).roundToInt() - (barPx.intValue * state.fraction()).roundToInt()).toFloat()
                 },
             ) { GlassThumb(barBackdrop, look, { held.value }, cfg.thumbRim) }
         },
@@ -437,38 +457,41 @@ private fun SliderState.fraction(): Float {
     return ((value - valueRange.start) / span).coerceIn(0f, 1f)
 }
 
-/** The bar: [rest] colour with the [level] filling it up to [fraction], its front edge glowing. */
+/**
+ * The bar: [rest] colour with the [level] filling it up to [fraction], its front edge glowing. A layer
+ * of its own, with its shape and gradients made once for its size and colours: as the level moves, only
+ * they are drawn again, somewhere else.
+ */
 @Composable
 internal fun GlowBar(fraction: () -> Float, level: Color, rest: Color, outline: Color?, modifier: Modifier = Modifier) {
     Box(
-        modifier.fillMaxWidth().height(BarH).drawBehind {
+        modifier.fillMaxWidth().height(BarH).graphicsLayer().drawWithCache {
             val r = BarCorner.toPx()
             val clip = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r))) }
-            clipPath(clip) {
-                drawRect(rest)
-                val x = size.width * fraction()
-                if (x > 0f) drawRect(level, size = Size(x, size.height))
-                // Uiverse's glow: the level's front edge shines softly into the empty bar…
-                val glow = 40.dp.toPx()
-                drawRect(
-                    Brush.horizontalGradient(
-                        0f to level.copy(alpha = 0.9f), 0.35f to level.copy(alpha = 0.45f), 1f to Color.Transparent,
-                        startX = x, endX = x + glow,
-                    ),
-                    topLeft = Offset(x, 0f), size = Size(glow, size.height),
-                )
-                // …and is a little brighter just behind it.
-                val lit = 12.dp.toPx().coerceAtMost(x)
-                if (lit > 0f) drawRect(
-                    Brush.horizontalGradient(listOf(Color.Transparent, lerp(level, Color.White, 0.35f)), startX = x - lit, endX = x),
-                    topLeft = Offset(x - lit, 0f), size = Size(lit, size.height),
-                )
-            }
-            if (outline != null) {
-                val w = 1.dp.toPx()
-                drawRoundRect(
+            // Uiverse's glow: the level's front edge shines softly into the empty bar…
+            val glowW = 40.dp.toPx()
+            val glow = Brush.horizontalGradient(
+                0f to level.copy(alpha = 0.9f), 0.35f to level.copy(alpha = 0.45f), 1f to Color.Transparent,
+                startX = 0f, endX = glowW,
+            )
+            // …and is a little brighter just behind it. (Both start at the front edge: they're moved there.)
+            val litW = 12.dp.toPx()
+            val lit = Brush.horizontalGradient(listOf(Color.Transparent, lerp(level, Color.White, 0.35f)), startX = -litW, endX = 0f)
+            val w = 1.dp.toPx()
+            val edge = Stroke(w)
+            onDrawBehind {
+                clipPath(clip) {
+                    drawRect(rest)
+                    val x = size.width * fraction()
+                    if (x > 0f) drawRect(level, size = Size(x, size.height))
+                    translate(left = x) {
+                        drawRect(glow, size = Size(glowW, size.height))
+                        if (x > 0f) drawRect(lit, topLeft = Offset(-litW, 0f), size = Size(litW, size.height))
+                    }
+                }
+                if (outline != null) drawRoundRect(
                     outline, topLeft = Offset(w / 2, w / 2), size = Size(size.width - w, size.height - w),
-                    cornerRadius = CornerRadius(r), style = Stroke(w),
+                    cornerRadius = CornerRadius(r), style = edge,
                 )
             }
         }

@@ -213,7 +213,9 @@ class ScreenOffTest {
         var s = AudioEngine.powerState
         assertFalse(s.longBuffers)
         assertEquals(NativeDsp.SHORT_BLOCK_FRAMES, s.blockFrames)
-        assertFalse(s.visualsSuspended); assertFalse(s.beatsSuspended); assertFalse(s.efficiencyCores)
+        assertTrue("no visualizer is open", s.visualsSuspended); assertFalse(s.beatsSuspended); assertFalse(s.efficiencyCores)
+        AudioEngine.tap.watch().also { assertFalse("one is", AudioEngine.powerState.visualsSuspended) }()
+        assertTrue(AudioEngine.powerState.visualsSuspended)
 
         // Screen off: straight from the broadcast, before any coroutine runs.
         AudioEngine.setAppInFront(false)
@@ -237,7 +239,7 @@ class ScreenOffTest {
         // Screen on, another app in front: DSP back, still background playback.
         ScreenState.setScreenOnForTest(true)
         s = AudioEngine.powerState
-        assertFalse(s.visualsSuspended); assertFalse(s.beatsSuspended)
+        assertFalse(s.beatsSuspended)
         assertTrue(s.longBuffers); assertTrue(s.efficiencyCores)
 
         // LToTS opened: everything as normal.
@@ -245,7 +247,7 @@ class ScreenOffTest {
         s = AudioEngine.powerState
         assertFalse(s.longBuffers); assertFalse(s.efficiencyCores)
         assertEquals(NativeDsp.SHORT_BLOCK_FRAMES, s.blockFrames)
-        assertEquals(0, NativeDsp.suspendMask())
+        assertEquals("only the live spectrum, for want of a view", NativeDsp.SUSPEND_VISUALS, NativeDsp.suspendMask())
     }
 
     @Test fun upcomingSongsCanBeReadFromAnyThread() {
@@ -300,7 +302,7 @@ class ScreenOffTest {
         assertFalse(old.preRender)
         assertTrue("the phone's EQ unless asked otherwise", old.batteryEq)
         assertFalse(old.aiLyrics)
-        assertEquals(30, old.restVisualizerFps)
+        assertEquals(15, old.restVisualizerFps)
         assertEquals(0, old.visualSyncOffsetMs)
     }
 }

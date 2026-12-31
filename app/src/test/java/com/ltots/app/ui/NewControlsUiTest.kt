@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -71,7 +72,6 @@ class NewControlsUiTest {
             }
             fun set(name: String, v: Any?) = LocalLibrary::class.java.getDeclaredField(name).apply { isAccessible = true }.set(LocalLibrary, v)
             set("cache", songs); set("stale", false)
-            set("cachedVersion", com.ltots.app.download.DownloadManager.libraryVersion.value)
         }
 
         override fun after() {
@@ -112,7 +112,11 @@ class NewControlsUiTest {
         idle(500)
     }
 
+    /** On the Look page: scrolled to where [what] is. */
+    private fun look(what: androidx.compose.ui.test.SemanticsMatcher) = rule.lookFor(what) { idle(it) }
+
     private fun click(text: String) {
+        if (rule.onAllNodesWithTag("look page").fetchSemanticsNodes().isNotEmpty()) look(hasText(text))
         rule.onNodeWithText(text).performSemanticsAction(SemanticsActions.OnClick)
         idle(500)
     }
@@ -180,10 +184,10 @@ class NewControlsUiTest {
         // 3. Look: AMOLED grays out Glow (no background to colour); Blur and Refraction stay on:
         // they shape the bars at the bottom.
         tab("Look")
-        rule.onNodeWithText("AMOLED").performClick(); idle(1000)
+        look(hasText("AMOLED")); rule.onNodeWithText("AMOLED").performClick(); idle(1000)
         assertTrue(ThemeState.config.value.pureBlack)
-        rule.onNode(hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(ThemeState.config.value.blurDp, 0f..60f))).assertIsEnabled()
-        rule.onNodeWithText("Glow").assertIsNotEnabled()
+        look(hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(ThemeState.config.value.blurDp, 0f..60f))); rule.onNode(hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(ThemeState.config.value.blurDp, 0f..60f))).assertIsEnabled()
+        look(hasText("Glow")); rule.onNodeWithText("Glow").assertIsNotEnabled()
         rule.onAllNodesWithText("Prism edges").fetchSemanticsNodes().let { assertTrue("Prism edges removed", it.isEmpty()) }
         shot("13_look_amoled_grayed")
 
@@ -196,12 +200,12 @@ class NewControlsUiTest {
         assertTrue(ThemeState.config.value.pureBlack)
 
         // Make Custom 2 Aurora with cover colours off: the glow is in use and can be changed.
-        rule.onNodeWithText("Aurora").performClick(); idle(1000)
+        look(hasText("Aurora")); rule.onNodeWithText("Aurora").performClick(); idle(1000)
         assertTrue(!ThemeState.config.value.pureBlack)
         assertTrue("cover colours belong to AMOLED Cover only", !ThemeState.config.value.dynamicColors)
         rule.onAllNodesWithText("Colours from the song's cover").fetchSemanticsNodes().let { assertTrue("cover switch removed", it.isEmpty()) }
-        rule.onNodeWithText("Glow").assertIsEnabled()
-        rule.onNode(hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(ThemeState.config.value.blurDp, 0f..60f))).assertIsEnabled()
+        look(hasText("Glow")); rule.onNodeWithText("Glow").assertIsEnabled()
+        look(hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(ThemeState.config.value.blurDp, 0f..60f))); rule.onNode(hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(ThemeState.config.value.blurDp, 0f..60f))).assertIsEnabled()
         shot("15_look_aurora_glow")
         val aurora = ThemeState.config.value
 
@@ -226,14 +230,14 @@ class NewControlsUiTest {
         tab("Look")
         val moving = hasText("Animations") and hasClickAction()
         fun speed() = hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(ThemeState.config.value.animationSpeed, 0.1f..3f))
-        rule.onNodeWithText("AMOLED Cover").performClick(); idle(1000)
-        rule.onNode(moving).assertIsNotEnabled()
-        rule.onNode(speed()).assertIsNotEnabled()
-        rule.onNodeWithText("AMOLED").performClick(); idle(1000)
-        rule.onNode(moving).assertIsNotEnabled()
-        rule.onNodeWithText("Aurora").performClick(); idle(1000)
-        rule.onNode(moving).assertIsEnabled()
-        rule.onNode(speed()).assertIsEnabled()
+        look(hasText("AMOLED Cover")); rule.onNodeWithText("AMOLED Cover").performClick(); idle(1000)
+        look(moving); rule.onNode(moving).assertIsNotEnabled()
+        look(speed()); rule.onNode(speed()).assertIsNotEnabled()
+        look(hasText("AMOLED")); rule.onNodeWithText("AMOLED").performClick(); idle(1000)
+        look(moving); rule.onNode(moving).assertIsNotEnabled()
+        look(hasText("Aurora")); rule.onNodeWithText("Aurora").performClick(); idle(1000)
+        look(moving); rule.onNode(moving).assertIsEnabled()
+        look(speed()); rule.onNode(speed()).assertIsEnabled()
         assertTrue(ThemeState.config.value.animateBackground)
 
         click("Behind the cover")
@@ -247,8 +251,8 @@ class NewControlsUiTest {
         click("Light")
         assertEquals(com.ltots.app.data.EffectsMode.LIGHT, ThemeState.config.value.effects)
         tab("Look")
-        rule.onNode(moving).assertIsEnabled() // still moves on Light, at up to 30 fps (said under it)
-        rule.onNodeWithText("The colours behind the glass drift around. Smoothness: Light moves them at up to 30 fps.").assertExists()
+        look(moving); rule.onNode(moving).assertIsEnabled() // still moves on Light, at up to 30 fps (said under it)
+        look(hasText("The colours behind the glass drift around. Smoothness: Light moves them at up to 30 fps.")); rule.onNodeWithText("The colours behind the glass drift around. Smoothness: Light moves them at up to 30 fps.").assertExists()
         shot("18_look_smoothness_light")
         tab("Profile")
         click("Automatic")
@@ -266,21 +270,21 @@ class NewControlsUiTest {
         // Move with the beat, and its strength.
         click("Move with the beat")
         assertTrue(ThemeState.config.value.coverBeat)
-        rule.onNodeWithText("Beat strength").assertExists()
+        look(hasText("Beat strength")); rule.onNodeWithText("Beat strength").assertExists()
         // Cover opacity with bars: only with the visualizer behind the cover.
         ThemeState.update { it.copy(coverOpacity = 0.73f) }; idle() // a value no other slider has
         val withBars = androidx.compose.ui.test.hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(ThemeState.config.value.coverOpacity, 0f..1f))
-        rule.onNode(withBars).assertIsNotEnabled()
+        look(withBars); rule.onNode(withBars).assertIsNotEnabled()
         click("Behind the cover")
-        rule.onNode(withBars).assertIsEnabled()
+        look(withBars); rule.onNode(withBars).assertIsEnabled()
         ThemeState.update { it.copy(coverBarsOpacity = 0.4f) }; idle()
         shot("22_look_beat_cover_bars")
 
         // Reset, top right: asks first, then everything is back to the default look.
         ThemeState.update { it.copy(analyzerBands = 160, artworkBackground = true) }; idle()
-        rule.onNodeWithContentDescription("Reset the look to default").performClick(); idle()
+        look(androidx.compose.ui.test.hasContentDescription("Reset the look to default")); rule.onNodeWithContentDescription("Reset the look to default").performClick(); idle()
         shot("20_look_reset_dialog")
-        click("Reset Custom 1")
+        rule.onNodeWithText("Reset Custom 1").performSemanticsAction(SemanticsActions.OnClick); idle(500)
         assertEquals(com.ltots.app.data.Hsv(180f, 1f, 1f), ThemeState.config.value.accentHsv)
         assertTrue(ThemeState.config.value.pureBlack)
         assertEquals(96, ThemeState.config.value.analyzerBands)
@@ -288,7 +292,7 @@ class NewControlsUiTest {
         // The one at the bottom of the page opens the same question.
         click("Reset everything to default")
         rule.onNodeWithText("Reset the look?").assertExists()
-        click("Cancel")
+        rule.onNodeWithText("Cancel").performSemanticsAction(SemanticsActions.OnClick); idle(500)
 
         // EQ: the preamp's own reset, back to 0 dB in one tap.
         tab("EQ")
@@ -305,8 +309,8 @@ class NewControlsUiTest {
         rule.mainClock.autoAdvance = false
         idle()
         tab("Look")
-        rule.onNodeWithText("AMOLED").performClick(); idle(1000)
-        rule.onNodeWithText("Aurora").performClick(); idle(1000)
+        look(hasText("AMOLED")); rule.onNodeWithText("AMOLED").performClick(); idle(1000)
+        look(hasText("Aurora")); rule.onNodeWithText("Aurora").performClick(); idle(1000)
         assertTrue(ThemeState.config.value.animateBackground)
         fun gutter(): IntArray {
             val img = rule.onRoot().captureToImage().asAndroidBitmap()
@@ -334,10 +338,10 @@ class NewControlsUiTest {
         rule.mainClock.autoAdvance = false
         idle()
         tab("Look")
-        rule.onNodeWithText("AMOLED").performClick(); idle(1000)
-        rule.onNodeWithText("Frost / tint").assertIsDisplayed()
+        look(hasText("AMOLED")); rule.onNodeWithText("AMOLED").performClick(); idle(1000)
+        look(hasText("Frost / tint")); rule.onNodeWithText("Frost / tint").assertIsDisplayed()
         // Refraction works on AMOLED too: it bends the page under the bars at the bottom.
-        rule.onNode(hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(ThemeState.config.value.refraction, 0f..1f))).assertIsEnabled()
+        look(hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(ThemeState.config.value.refraction, 0f..1f))); rule.onNode(hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(ThemeState.config.value.refraction, 0f..1f))).assertIsEnabled()
         shot("13b_look_glass_amoled")
     }
 
@@ -398,6 +402,9 @@ class NewControlsUiTest {
         click("Song number 1") // a song in the player shows the pitch controls
         idle(1500)
         tab("Playing")
+        // On a screen this tall the lyrics card is in view: they're looked for by themselves.
+        for (i in 0 until 50) { if (rule.onAllNodesWithText("No internet", substring = true).fetchSemanticsNodes().isNotEmpty()) break; Thread.sleep(20); idle(50) }
+        rule.onNodeWithText("No internet", substring = true).assertExists()
         AudioEngine.setPitch(0)
         idle()
         // Fine slider: 1-cent resolution, on top of the semitone.

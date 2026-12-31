@@ -129,7 +129,9 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     var hasPerm by remember { mutableStateOf(granted()) }
     var reload by remember { mutableIntStateOf(0) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        hasPerm = granted(); reload++
+        hasPerm = granted()
+        LocalLibrary.invalidate() // what was read without the permission isn't all there is
+        reload++
     }
     LaunchedEffect(Unit) {
         if (!hasPerm) {
@@ -144,7 +146,7 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     val downloadsDone by com.ltots.app.download.DownloadManager.libraryVersion.collectAsStateWithLifecycle()
     // Shown straight from memory when the tab opens again; only re-read when something changed.
     val allTracks by produceState(if (hasPerm) LocalLibrary.cached() ?: emptyList() else emptyList(), hasPerm, reload, downloadsDone) {
-        value = if (hasPerm) LocalLibrary.loadForScreen(context, version = reload * 100_003 + downloadsDone) else emptyList()
+        value = if (hasPerm) LocalLibrary.loadForScreen(context) else emptyList()
     }
 
     // Songs or All: what isn't a song (recordings, voice notes, call recordings, ringtones, short
@@ -155,16 +157,24 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     val aiModels by com.ltots.app.identify.AiModels.status.collectAsStateWithLifecycle()
     val kindsAi = com.ltots.app.identify.AiModels.Model.MOODS in aiModels.installed
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.ltots.app.data.SongKinds.load() } }
-    val songsOnly = remember(allTracks, kindVerdicts) { com.ltots.app.data.SongKinds.songs(allTracks, kindVerdicts) }
-    val tracks = if (showAll) allTracks else songsOnly
-    // The same recording saved more than once (worked out off the screen's thread).
-    val duplicates by produceState(emptyList<List<Track>>(), songsOnly) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { com.ltots.app.data.Duplicates.groups(songsOnly) }
+    // (Sorted out off the main thread; the same library again is there from the first picture. Null: not yet.)
+    val sortedOut by produceState(com.ltots.app.data.SongKinds.peekSongs(allTracks, kindVerdicts), allTracks, kindVerdicts) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { com.ltots.app.data.SongKinds.songs(allTracks, kindVerdicts) }
     }
+    val songsOnly = sortedOut ?: emptyList<Track>()
+    val tracks = if (showAll) allTracks else songsOnly
 
     var query by rememberSaveable { mutableStateOf("") }
     var view by rememberSaveable { mutableStateOf(LibView.SONGS) }
     var openGroup by remember { mutableStateOf<Group?>(null) }
+    // The same recording saved more than once: looked for when it's asked for, not each time the page
+    // opens. Null: not looked yet (for these songs).
+    var duplicates by remember(songsOnly) { mutableStateOf<List<List<Track>>?>(null) }
+    LaunchedEffect(songsOnly, view) {
+        if (view == LibView.DUPLICATES && duplicates == null) {
+            duplicates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { com.ltots.app.data.Duplicates.groups(songsOnly) }
+        }
+    }
 
     // The order of the Songs list (and so what plays next): a button's pick on this page, kept
     // until the app restarts, or else the one in App settings. Neither changes the other.
@@ -242,7 +252,7 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
                 Text("LToTS", style = MaterialTheme.typography.displaySmall, color = pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     when {
-                        allTracks.isEmpty() -> "Your music"
+                        allTracks.isEmpty() || sortedOut == null -> "Your music"
                         showAll -> "${allTracks.size} audio files · ${songsOnly.size} songs"
                         else -> "${songsOnly.size} songs on this phone"
                     },
@@ -272,6 +282,7 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
             Spacer(Modifier.width(10.dp))
             val sortNote = when {
                 sorting != null -> "${if (kindsAi) "AI is sorting" else "Sorting"} ${sorting!!.done}/${sorting!!.total} files…"
+                sortedOut == null -> null
                 showAll && allTracks.size > songsOnly.size -> "${allTracks.size - songsOnly.size} aren't songs"
                 !showAll && allTracks.size > songsOnly.size -> "${allTracks.size - songsOnly.size} recordings & sounds hidden"
                 else -> null
@@ -314,7 +325,7 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
             Pill("Mixes", view == LibView.MIXES, { view = LibView.MIXES; openGroup = null })
             // The same recording saved more than once (remixes, live and sped-up versions don't count).
             Pill(
-                if (duplicates.isEmpty()) "Duplicates" else "Duplicates · ${duplicates.sumOf { it.size - 1 }}",
+                duplicates.orEmpty().sumOf { it.size - 1 }.let { if (it == 0) "Duplicates" else "Duplicates · $it" },
                 view == LibView.DUPLICATES, { view = LibView.DUPLICATES; openGroup = null },
             )
         }
@@ -337,14 +348,17 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
                 "Allow \"Music and audio\" so the app can find songs on your phone.",
                 "Allow access",
             ) { launcher.launch(arrayOf(audioPerm)) }
+            sortedOut == null && !showAll -> {} // a moment
             tracks.isEmpty() && allTracks.isNotEmpty() -> EmptyState("No songs yet", "Only recordings and sounds were found. Tap All to see them.", "Show all") { showAll = true }
             tracks.isEmpty() -> EmptyState("No songs found", "Put some music files on your phone (any folder) and they'll show up here.", null) {}
             openGroup != null -> com.ltots.app.ui.components.SwipeBackPage("Library group", onBack = { openGroup = null }) {
                 GroupDetail(openGroup!!, player, bottom, onBack = { openGroup = null }, onPlayed = onOpenPlayer)
             }
-            view == LibView.DUPLICATES -> DuplicatesView(duplicates, player, bottom, onOpenPlayer) {
-                reload++
-                com.ltots.app.download.DownloadManager.onLibraryFilesDeleted()
+            view == LibView.DUPLICATES -> duplicates?.let { found ->
+                DuplicatesView(found, player, bottom, onOpenPlayer) {
+                    reload++
+                    com.ltots.app.download.DownloadManager.onLibraryFilesDeleted()
+                }
             }
             view == LibView.SONGS -> SongList(
                 remember(filtered, sortBy, if (sortBy == SongSort.COLOR) colors else null) { SongSorter.sort(filtered, sortBy, colors) },

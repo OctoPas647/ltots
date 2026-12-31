@@ -61,23 +61,50 @@ abstract class SpectrumOutline(
 }
 
 /**
- * Adds a smooth closed curve per outline, "level × reach" away from each point: outwards, or
- * into the shape when [inward]. Allocation-free.
+ * A spectrum in few enough bands for a ring: neighbours averaged down to at most [MAX]. More than
+ * that can't be told apart round a cover, and each one costs. Kept between frames.
+ */
+class RingLevels {
+    private var out = FloatArray(0)
+
+    /** [levels] as they are when there are few, else averaged into this object's own array. */
+    fun of(levels: FloatArray): FloatArray {
+        val n = levels.size
+        if (n <= MAX) return levels
+        if (out.size != MAX) out = FloatArray(MAX)
+        for (b in 0 until MAX) {
+            val from = b * n / MAX
+            val to = max(from + 1, (b + 1) * n / MAX)
+            var sum = 0f
+            for (i in from until to) sum += levels[i]
+            out[b] = sum / (to - from)
+        }
+        return out
+    }
+
+    companion object {
+        const val MAX = 64
+        /** Points round the cover for a spectrum of [bands]. */
+        fun points(bands: Int): Int = (min(bands, MAX) * 2).coerceIn(48, 96)
+    }
+}
+
+/**
+ * Adds one closed line per outline, "level × reach" away from each point: outwards, or into the shape
+ * when [inward]. Straight from point to point: they're close enough together to look like a curve, and
+ * real curves are several times the work for the graphics chip. Allocation-free.
  */
 fun Path.addOutlineCurve(o: SpectrumOutline, levels: FloatArray, layout: RingLayout, inward: Boolean = false) {
     val starts = o.contourStarts
     for (c in starts.indices) {
         val s = starts[c]
         val e = o.contourEnd(c)
-        val n = e - s
-        if (n < 3) continue
-        fun len(k: Int) = o.levelAt(k, levels, layout) * if (inward) -o.reachIn(k) else o.reachOut(k)
-        fun qx(k: Int) = o.x[k] + o.nx[k] * len(k)
-        fun qy(k: Int) = o.y[k] + o.ny[k] * len(k)
-        moveTo((qx(e - 1) + qx(s)) / 2, (qy(e - 1) + qy(s)) / 2)
+        if (e - s < 3) continue
         for (k in s until e) {
-            val nk = if (k + 1 == e) s else k + 1
-            quadraticTo(qx(k), qy(k), (qx(k) + qx(nk)) / 2, (qy(k) + qy(nk)) / 2)
+            val out = o.levelAt(k, levels, layout) * if (inward) -o.reachIn(k) else o.reachOut(k)
+            val px = o.x[k] + o.nx[k] * out
+            val py = o.y[k] + o.ny[k] * out
+            if (k == s) moveTo(px, py) else lineTo(px, py)
         }
         close()
     }

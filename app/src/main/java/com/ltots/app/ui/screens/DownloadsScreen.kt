@@ -144,9 +144,7 @@ fun DownloadsScreen(player: PlayerUi, onOpenPlayer: () -> Unit) {
     var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(3200); toast = null } }
 
-    // Warm up the engine in the background and check for a newer yt-dlp once a week.
-    // Weekly engine update — never while songs are downloading (it replaces yt-dlp's file).
-    LaunchedEffect(Unit) { if (Engine.ensureReady() && !DownloadManager.hasWork()) Engine.autoUpdateIfDue() }
+    // (The download engine isn't started for this page: the first download or link does that.)
 
     val page = stack.lastOrNull()
     val finderEntries by SongFinder.entries.collectAsStateWithLifecycle()

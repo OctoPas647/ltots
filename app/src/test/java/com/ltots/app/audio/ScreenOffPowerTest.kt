@@ -166,7 +166,8 @@ class ScreenOffPowerTest {
             assertEquals(0, freed)
         } else {
             assertTrue(pinned == cores || pinned < 0)
-            assertTrue(freed > cores || freed < 0)
+            // (Kept on them by the system to begin with: nothing was pinned, so nothing is given back.)
+            assertTrue("$freed after $cores", freed == 0 || freed > cores || freed < 0)
         }
         // The audio thread's hook: applies once per change, then costs nothing.
         EfficiencyCores.setEfficient(true)

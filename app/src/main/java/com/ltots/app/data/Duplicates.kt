@@ -27,11 +27,16 @@ object Duplicates {
     private val bracket = Regex("""[(\[{]([^)\]}]*)[)\]}]""")
     private val dashTail = Regex("""\s[-–—|]\s([^-–—|]+)$""")
 
-    private fun norm(s: String) = s.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    /** (Made once: a library is tens of thousands of names, and this is by far the slowest part of each.) */
+    private val notWord = Regex("[^\\p{L}\\p{N}]+")
+
+    private fun norm(s: String) = s.lowercase(Locale.ROOT).replace(notWord, " ").trim()
+
+    private val versionWords = VERSION_WORDS.map { " " + norm(it) + " " }
 
     private fun isVersion(text: String): Boolean {
         val n = " " + norm(text) + " "
-        return VERSION_WORDS.any { n.contains(" " + norm(it) + " ") }
+        return versionWords.any { n.contains(it) }
     }
 
     /** The song's plain name and what version it is ("" = the original). */

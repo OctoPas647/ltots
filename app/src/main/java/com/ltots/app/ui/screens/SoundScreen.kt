@@ -132,7 +132,7 @@ fun SoundScreen(onBack: () -> Unit, onOpenRooms: () -> Unit = {}) {
                     )
                 }
                 PathRow("Decoded", if (info.sampleRate > 0) "${"%.1f".format(Locale.ROOT, info.sampleRate / 1000.0)} kHz · ${info.channels} ch" else "—")
-                PathRow("EQ & limiter", if (batteryEq) "Phone's built-in EQ · $bands bands" else "64-bit floating point")
+                PathRow("EQ & limiter", if (batteryEq) (if (bands > 0) "Phone's built-in EQ · $bands bands" else "Nothing to do (the EQ is flat)") else "64-bit floating point")
                 PathRow("Pitch & speed", (if (com.ltots.app.audio.TimePitchProcessor.usesFaster(settings.efficientPitch, settings.preserveFormants)) "Rubber Band R2" else "Rubber Band R3") + " (only when changed)")
                 PathRow("Limiter", "Soft, above −1 dBFS only")
                 PathRow("Sent to Android", if (settings.bitPerfectUsb) "16-bit, dithered" else "32-bit float")

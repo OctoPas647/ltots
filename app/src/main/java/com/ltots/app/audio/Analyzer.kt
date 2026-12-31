@@ -59,9 +59,14 @@ class AnalyzerTap(
      * the ring entirely (it still keeps time, so the view lines up the moment it reappears).
      */
     val watching: Boolean get() = watched && !suspended
-    @Volatile private var watched = false
+    @Volatile var watched = false; private set
+    /** Told (on whichever thread it happens) when the first live view appears and when the last one goes. */
+    @Volatile var onWatched: ((Boolean) -> Unit)? = null
     private var watchers = 0
     @Volatile private var clearPending = false
+    @Volatile private var clearedAt = 0L
+    /** The first sample in the ring that belongs to this view: what's heard may still be from before it opened. */
+    val validFrom: Long get() = if (clearPending) Long.MAX_VALUE else clearedAt
 
     /**
      * Screen off: the audio thread copies nothing for the live view, even if a view is still
@@ -75,20 +80,23 @@ class AnalyzerTap(
 
     /** A live view appeared; returns the function to call when it goes away. */
     fun watch(): () -> Unit {
-        synchronized(this) {
+        val first = synchronized(this) {
             if (watchers++ == 0) {
                 clearPending = true // old audio in the ring is stale; start from silence
                 watched = true
-            }
+                true
+            } else false
         }
+        if (first) onWatched?.invoke(true)
         var released = false
         return {
-            synchronized(this) {
-                if (!released) {
+            val last = synchronized(this) {
+                if (released) false else {
                     released = true
-                    if (--watchers == 0) watched = false
+                    if (--watchers == 0) { watched = false; true } else false
                 }
             }
+            if (last) onWatched?.invoke(false)
         }
     }
 
@@ -115,9 +123,10 @@ class AnalyzerTap(
     /** Audio thread: call before writing a block. */
     fun prepareWrite() {
         if (clearPending) {
-            clearPending = false
             pre.fill(0f)
             post.fill(0f)
+            clearedAt = writeIdx
+            clearPending = false
         }
         preCursor = writeIdx
         postCursor = writeIdx
@@ -176,6 +185,12 @@ class SpectrumFrame(
     /** Peak level of the newest audio (0..1), for the meter. */
     var peak: Float = 0f,
 ) {
+    /**
+     * False while the music plays but what's heard now never came past the analyzer: a view that has
+     * just opened, with up to a few seconds in the phone's buffer from before.
+     */
+    var live: Boolean = true
+
     /** Everything falls towards rest: [k] is what's left of it. */
     fun decay(k: Float) {
         for (b in 0 until bands) { post[b] *= k; pre[b] *= k }
@@ -275,11 +290,14 @@ class Analyzer(private val tap: AnalyzerTap, override val bands: Int = 96) : Spe
         // Screen off: no FFTs at all (the native side refuses them too); the bars just fall.
         if (!playing || NativeDsp.visualsSuspended) {
             decay(dt)
+            frame.live = true
             return frame
         }
         if (sr != planRate) plan(sr)
-        if (head < res.size) {
+        val from = tap.validFrom
+        if (head < res.size || from == Long.MAX_VALUE) {
             decay(dt)
+            frame.live = false
             return frame
         }
 
@@ -296,6 +314,12 @@ class Analyzer(private val tap: AnalyzerTap, override val bands: Int = 96) : Spe
             delayFrames = (0.25 * sr).toLong()
         }
         val now0 = head - delayFrames.coerceIn(0, maxDelay)
+        if (from > 0 && minOf(now0 + res.size / 2, head) - res.size < from) {
+            decay(dt)
+            frame.live = false
+            return frame
+        }
+        frame.live = true
 
         analyse(tap.post, now0, head, smoothPost, frame.post, dt)
         if (pre) analyse(tap.pre, now0, head, smoothPre, frame.pre, dt)

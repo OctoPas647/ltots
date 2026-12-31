@@ -158,7 +158,8 @@ class OffScreenUiTest {
 
     @Test fun seekBarSteps() {
         assertEquals("4 minutes over 1000 pixels", 120L, glideStepMs(240_000, 2000))
-        assertEquals("never faster than a 60 Hz screen", 16L, glideStepMs(1_000, 2000))
+        assertEquals("a dozen a second at most, however short the song", 83L, glideStepMs(1_000, 2000))
+        assertTrue(1000 / glideStepMs(20_000, 2000) <= 12)
         assertEquals(250L, glideStepMs(3_600_000, 2000))
         assertEquals("nothing new to draw, nothing changes", glideFraction(60_000, 240_000, 2000), glideFraction(60_100, 240_000, 2000), 0f)
         assertEquals(0.25f, glideFraction(60_000, 240_000, 2000), 1e-6f)

@@ -9,6 +9,7 @@ import com.ltots.app.identify.ClipLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -45,7 +46,7 @@ object BeatIndex {
         }, "ltots-beats").apply { isDaemon = true }
     }.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + thread + com.ltots.app.CrashReport.guard("beats"))
-    private val pending = HashSet<String>()
+    private val pending = HashMap<String, kotlinx.coroutines.Job>()
 
     private val _ready = MutableStateFlow(0)
     /** Goes up whenever a song's beats become ready. */
@@ -103,17 +104,30 @@ object BeatIndex {
         if (useAi && !aiInstalled) return
         val app = context.applicationContext
         val tag = "$uri|$useAi"
-        synchronized(pending) { if (!pending.add(tag)) return }
-        if (useAi) _aiBusy.value = uri
-        scope.launch {
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 build(app, uri, useAi)
             } finally {
-                synchronized(pending) { pending.remove(tag) }
+                val me = coroutineContext[kotlinx.coroutines.Job]
+                synchronized(pending) { if (pending[tag] === me) pending.remove(tag) }
                 if (useAi) _aiBusy.compareAndSet(uri, null)
             }
         }
+        synchronized(pending) {
+            if (pending[tag]?.isActive == true) { job.cancel(); return }
+            // Only the playing song's are wanted. (What the AI was asked to hear by hand, it finishes.)
+            if (!useAi) pending.entries.filter { it.key.endsWith("|false") }.forEach { it.value.cancel() }
+            pending[tag] = job
+            if (useAi) _aiBusy.value = uri
+            job.start()
+        }
     }
+
+    /** The cover of [uri] isn't on screen any more: beats that aren't finished are dropped at once. */
+    fun cancel(uri: Uri) = synchronized(pending) { pending.remove("$uri|false") }?.cancel()
+
+    /** Whether [uri]'s beats are being worked out for the screen. (For tests.) */
+    internal fun isWorkingOn(uri: Uri): Boolean = synchronized(pending) { pending["$uri|false"]?.isActive == true }
 
     private val _aiBusy = MutableStateFlow<Uri?>(null)
     /** The song the beat AI is listening to right now. */
@@ -134,6 +148,7 @@ object BeatIndex {
             val pcm = runCatching {
                 ClipLoader.decode(context, uri, maxSeconds = MAX_SECONDS, outRate = BeatTracker.RATE, normalized = false)
             }.getOrNull() ?: return@withContext have
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             var map = have
             if (map == null && !ai) {
                 map = runCatching { BeatTracker.classic(pcm) }.getOrNull()

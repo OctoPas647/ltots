@@ -23,6 +23,10 @@ data class EngineState(
     val error: String? = null,
 )
 
+/**
+ * yt-dlp with its Python, and FFmpeg. Unpacking and starting them takes seconds of processor time, so
+ * that's done by whatever first needs them (a download, a link to read), never by opening a page.
+ */
 object Engine {
     private const val TAG = "LToTSEngine"
     const val BUNDLED_YTDLP = "2026.08.19"
@@ -109,8 +113,9 @@ object Engine {
     suspend fun update(): String {
         if (!ensureReady()) return _state.value.error ?: "Engine not ready"
         _state.value = _state.value.copy(updating = true, error = null)
-        val result = withContext(Dispatchers.IO) {
-            runCatching { YoutubeDL.updateYoutubeDL(app, YoutubeDL.UpdateChannel.STABLE) }
+        // (A download that starts meanwhile waits in [ensureReady] until the file has been replaced.)
+        val result = mutex.withLock {
+            withContext(Dispatchers.IO) { runCatching { YoutubeDL.updateYoutubeDL(app, YoutubeDL.UpdateChannel.STABLE) } }
         }
         val prefs = readPrefs().put("lastCheck", System.currentTimeMillis())
         val msg = result.fold(

@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
@@ -23,11 +22,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
@@ -187,12 +185,13 @@ object GradientFlow {
  * [reachDown]: how far the light reaches below the cover compared with its other sides (the part
  * of the light under the cover is stretched downwards). [scale]: the cover's size right now (it
  * moves with the beat), read while drawing. On the Playing tab the light also fades into black
- * at the top of the screen ([TopFade]): a still mask fixed to the screen, not to the light, so
- * the light pumps under it while the fade stays where it is.
+ * at the top of the screen ([TopFade]).
  *
- * Fading it takes a layer of its own, which the graphics chip has to draw again in every frame the
- * screen shows, whether the light changed or not. So unless it [moves], light and fade are painted
- * into one small picture once, and only that is drawn.
+ * Fading it while drawing would take a layer of its own as big as the light, for the graphics chip to
+ * fill and blend again in every frame. So light and fade are painted into one small picture, once
+ * per cover (and again where the page comes to rest after scrolling), and only that is drawn: moving
+ * with the beat, it's drawn a little bigger or smaller. The fade over the whole page
+ * (TopFadeOverlay) is the one that stays exactly still.
  */
 @Composable
 fun GradientFlowLight(
@@ -202,7 +201,6 @@ fun GradientFlowLight(
     modifier: Modifier = Modifier,
     reachDown: Float = 1f,
     scale: () -> Float = { 1f },
-    moves: Boolean = false,
 ) {
     val map by produceState<Bitmap?>(null, artwork, into) {
         value = if (artwork == null) null else withContext(Dispatchers.Default) {
@@ -213,47 +211,49 @@ fun GradientFlowLight(
     val cfg = com.ltots.app.ui.theme.LocalThemeConfig.current
     val fade = com.ltots.app.ui.TopFade.on(cfg)
     val screenHeight = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toFloat()
-    // Where this area is on the screen (it scrolls with the page), read while drawing.
-    val windowY = androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     // The map row at the cover's bottom edge: everything below it is stretched by [reachDown].
     val n = img.height
     val art = androidx.compose.runtime.remember(img) { GlowArt(img) }
-    // The page has stopped scrolling (the fade stays on the screen while the light goes with the page).
-    var still by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    if (fade && !moves) androidx.compose.runtime.LaunchedEffect(Unit) {
-        androidx.compose.runtime.snapshotFlow { windowY.floatValue }.collectLatest { still = false; delay(STILL_AFTER_MS); still = true }
+    // Where this area is on the screen (it scrolls with the page), and where it was when the page last
+    // stood still: that's what the fade is painted for. Only the second is read while drawing.
+    val windowY = androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(Float.NaN) }
+    val restY = androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(Float.NaN) }
+    if (fade) androidx.compose.runtime.LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { windowY.floatValue }.collectLatest { y -> delay(STILL_AFTER_MS); restY.floatValue = y }
     }
     val splitRow = (n * (1 + GradientFlow.REACH) / (1 + 2 * GradientFlow.REACH)).roundToInt().coerceIn(1, n - 1)
-    Canvas(modifier.then(if (fade) Modifier.onGloballyPositioned { windowY.floatValue = it.positionInWindow().y } else Modifier)) {
-        val s = scale()
-        val cover = size.width * coverFraction * s
-        val reach = cover * GradientFlow.REACH
-        val c = Offset(size.width / 2, size.height / 2)
-        val left = c.x - cover / 2 - reach
-        val right = c.x + cover / 2 + reach
-        val top = c.y - cover / 2 - reach
-        val coverBottom = c.y + cover / 2
-        val bottom = coverBottom + reach * reachDown.coerceAtLeast(1f)
-        val light = Rect(left, top, right, bottom)
-        if (!fade) { glow(img, splitRow, light, coverBottom, 1f, Offset.Zero); return@Canvas }
-        val screen = if (screenHeight > 0f) screenHeight else size.height * 2f
-        if (!moves && still) {
-            val pic = art.faded(splitRow, light, coverBottom, cfg, -windowY.floatValue, screen)
-            drawImage(
-                pic, srcOffset = IntOffset.Zero, srcSize = IntSize(pic.width, pic.height),
-                dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
-                dstSize = IntSize((pic.width / GlowArt.SCALE).roundToInt(), (pic.height / GlowArt.SCALE).roundToInt()),
-                filterQuality = FilterQuality.High,
+    Canvas(
+        modifier
+            .then(
+                if (fade) Modifier.onGloballyPositioned {
+                    val y = it.positionInWindow().y
+                    windowY.floatValue = y
+                    if (restY.floatValue.isNaN()) restY.floatValue = y
+                } else Modifier
             )
-            return@Canvas
+            // Its own layer: the beat redraws this, never the page around it.
+            .graphicsLayer(),
+    ) {
+        val s = scale()
+        fun lightFor(cover: Float): Rect {
+            val reach = cover * GradientFlow.REACH
+            return Rect(
+                center.x - cover / 2 - reach, center.y - cover / 2 - reach,
+                center.x + cover / 2 + reach, center.y + cover / 2 + reach * reachDown.coerceAtLeast(1f),
+            )
         }
-        // Drawn on its own layer (as big as the light), then the fade cuts it away at the top.
-        drawIntoCanvas { canvas ->
-            canvas.saveLayer(light, art.layerPaint)
-            glow(img, splitRow, light, coverBottom, 1f, Offset.Zero)
-            drawRect(art.mask(cfg, -windowY.floatValue, screen), topLeft = light.topLeft, size = light.size, blendMode = BlendMode.DstIn)
-            canvas.restore()
-        }
+        val cover = size.width * coverFraction
+        if (!fade) { glow(img, splitRow, lightFor(cover * s), center.y + cover * s / 2, 1f, Offset.Zero); return@Canvas }
+        val screen = if (screenHeight > 0f) screenHeight else size.height * 2f
+        val top = restY.floatValue.let { if (it.isNaN()) 0f else -it }
+        val pic = art.faded(splitRow, lightFor(cover), center.y + cover / 2, cfg, top, screen)
+        val now = lightFor(cover * s)
+        drawImage(
+            pic, srcOffset = IntOffset.Zero, srcSize = IntSize(pic.width, pic.height),
+            dstOffset = IntOffset(now.left.roundToInt(), now.top.roundToInt()),
+            dstSize = IntSize((pic.width / GlowArt.SCALE * s).roundToInt(), (pic.height / GlowArt.SCALE * s).roundToInt()),
+            filterQuality = FilterQuality.Low,
+        )
     }
 }
 
@@ -282,28 +282,22 @@ private fun DrawScope.glow(img: ImageBitmap, splitRow: Int, light: Rect, coverBo
     )
 }
 
-/** What drawing one song's light needs, kept between frames. */
+/** One song's light, kept between frames. */
 private class GlowArt(private val img: ImageBitmap) {
-    val layerPaint = Paint()
-
-    private var maskFor: List<Any>? = null
-    private var maskBrush: Brush? = null
-
-    /** The top fade as a mask, for a screen [height] high whose top is at [top]. */
-    fun mask(cfg: ThemeConfig, top: Float, height: Float): Brush {
-        val key = listOf(cfg.topFadeStart, cfg.topFadeLength, cfg.topFadeDarkness, top, height)
-        maskBrush?.let { if (key == maskFor) return it }
-        maskFor = key
-        return TopFade.mask(cfg, top, height).also { maskBrush = it }
-    }
-
-    private var pictureFor: List<Any>? = null
+    private var light = Rect.Zero
+    private var screenTop = 0f
+    private var screenHeight = 0f
+    private var start = 0f
+    private var length = 0f
+    private var darkness = 0f
     private var picture: ImageBitmap? = null
 
     /** The light with the fade already in it, at [SCALE] of its size (it's all soft: that's plenty). */
     fun faded(splitRow: Int, light: Rect, coverBottom: Float, cfg: ThemeConfig, screenTop: Float, screenHeight: Float): ImageBitmap {
-        val key = listOf(light, coverBottom, screenTop, screenHeight, cfg.topFadeStart, cfg.topFadeLength, cfg.topFadeDarkness)
-        picture?.let { if (key == pictureFor) return it }
+        picture?.let {
+            if (light == this.light && screenTop == this.screenTop && screenHeight == this.screenHeight &&
+                cfg.topFadeStart == start && cfg.topFadeLength == length && cfg.topFadeDarkness == darkness) return it
+        }
         val w = (light.width * SCALE).roundToInt().coerceAtLeast(1)
         val h = (light.height * SCALE).roundToInt().coerceAtLeast(1)
         val out = ImageBitmap(w, h)
@@ -311,7 +305,8 @@ private class GlowArt(private val img: ImageBitmap) {
             glow(img, splitRow, light, coverBottom, SCALE, light.topLeft)
             drawRect(TopFade.mask(cfg, (screenTop - light.top) * SCALE, screenHeight * SCALE), blendMode = BlendMode.DstIn)
         }
-        pictureFor = key
+        this.light = light; this.screenTop = screenTop; this.screenHeight = screenHeight
+        start = cfg.topFadeStart; length = cfg.topFadeLength; darkness = cfg.topFadeDarkness
         picture = out
         return out
     }

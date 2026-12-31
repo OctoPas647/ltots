@@ -152,6 +152,7 @@ class AppUiTest {
         shot("05_look_amoled")
         // New visualizer refresh-rate choice (clicked via its accessibility action; the screen
         // is long). All four options must fit across the screen.
+        rule.lookFor(androidx.compose.ui.test.hasText("30 fps")) { idle(it) }
         rule.onNodeWithText("30 fps").performSemanticsAction(SemanticsActions.OnClick)
         idle(400)
         assertEquals(30, com.ltots.app.ui.theme.ThemeState.config.value.visualizerFps)
@@ -272,6 +273,7 @@ class AppUiTest {
             // Swiping off: the bar still moves between tabs, a swipe doesn't.
             tab("Look")
             assertTrue(ui(), "profile tab shows: Look" in ui())
+            rule.lookFor(androidx.compose.ui.test.hasText("Swipe between pages")) { idle(it) }
             rule.onNodeWithText("Swipe between pages").performSemanticsAction(SemanticsActions.OnClick)
             idle()
             assertTrue(!com.ltots.app.ui.theme.ThemeState.config.value.swipeTabs)

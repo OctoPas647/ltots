@@ -51,7 +51,7 @@ class PowerMigrationTest {
 
         for (u in listOf("a", "b")) {
             val s = Json.settings(json(u, "settings.json"))
-            assertTrue(s.batteryEq); assertFalse(s.preRender); assertFalse(s.aiLyrics); assertEquals(30, s.restVisualizerFps)
+            assertTrue(s.batteryEq); assertFalse(s.preRender); assertFalse(s.aiLyrics); assertEquals(15, s.restVisualizerFps)
             assertEquals("BG", s.chartsRegion)
             assertEquals("what this version doesn't know stays", 7, json(u, "settings.json").getInt("fromTheFuture"))
             val t = Json.theme(json(u, "theme.json"))
@@ -60,7 +60,7 @@ class PowerMigrationTest {
             assertEquals("""{"mine":1}""", File(File(users, u), "default_eq.json").readText())
             assertEquals(120, json(u, "look_profiles.json").getJSONArray("items").getJSONObject(0).getJSONObject("look").getInt("vfps"))
         }
-        assertEquals(45, Json.theme(json("a", "theme.json")).visualizerFps)
+        assertEquals(30, Json.theme(json("a", "theme.json")).visualizerFps)
         assertEquals("a visualizer that was off stays off", 0, Json.theme(json("b", "theme.json")).visualizerFps)
         assertFalse(prefs("icon_color").getBoolean("enabled", true))
         assertFalse(prefs("rooms").getBoolean("available", true))
@@ -90,6 +90,33 @@ class PowerMigrationTest {
         File(File(users, "a"), "settings.json").writeText("{ not json")
         PowerMigration.runOnce(ctx)
         assertEquals("{ not json", File(File(users, "a"), "settings.json").readText())
+        assertEquals(30, Json.theme(json("a", "theme.json")).visualizerFps)
+    }
+
+    /** Phones that had the first round already: only the visualizer's rates change, once. */
+    @Test fun theSecondRoundOnItsOwn() {
+        user("a", 45); user("b", 0); user("c", 120)
+        prefs(PowerMigration.PREFS).edit().putBoolean(PowerMigration.KEY, true).commit()
+        PowerMigration.runOnce(ctx)
+        assertEquals(listOf(30, 0, 30), listOf("a", "b", "c").map { Json.theme(json(it, "theme.json")).visualizerFps })
+        val s = Json.settings(json("a", "settings.json"))
+        assertEquals(15, s.restVisualizerFps)
+        assertFalse("what the first round decided isn't decided again", s.batteryEq)
+        assertTrue(s.preRender)
+        assertTrue(Json.theme(json("a", "theme.json")).maxRefresh)
+        assertTrue(prefs(PowerMigration.PREFS).getBoolean(PowerMigration.KEY_V2, false))
+
+        // Picked by hand from now on: it stays.
+        user("a", 45)
+        PowerMigration.runOnce(ctx)
         assertEquals(45, Json.theme(json("a", "theme.json")).visualizerFps)
+        assertEquals(60, Json.settings(json("a", "settings.json")).restVisualizerFps)
+    }
+
+    @Test fun theDefaultsAreTheSame() {
+        assertEquals(30, ThemeConfig().visualizerFps)
+        assertEquals(15, AppSettings().restVisualizerFps)
+        assertEquals(15, Json.settings(JSONObject()).restVisualizerFps)
+        assertEquals(30, Json.theme(JSONObject()).visualizerFps)
     }
 }

@@ -112,12 +112,13 @@ fun Modifier.glass(
             surface = surface,
             // AMOLED: what's behind the glass is plain black, and blurring, bending or boosting
             // black still gives black. So that work is skipped on the graphics chip entirely and
-            // the black is painted directly; it looks exactly the same (rim light and shadow stay).
+            // the black is painted directly; it looks exactly the same (the rim light stays).
             plainBlack = cfg.pureBlack && !bendsPage,
             blurDp = if (withBlur) cfg.blurDp * strength else 0f,
             refraction = if (refract) cfg.refraction * strength else 0f,
             rimLight = cfg.rimLight,
-            shadowAlpha = if (pal.dark) 0.22f else 0.08f,
+            // (A black shadow on the AMOLED themes' black shows nothing, and is a wide blur to draw.)
+            shadowAlpha = if (cfg.pureBlack) 0f else if (pal.dark) 0.22f else 0.08f,
         )
     )
     val effects: BackdropEffectScope.() -> Unit = remember(look) {
@@ -145,7 +146,7 @@ fun Modifier.glass(
         }
     }
     val highlight = remember(look) { { look.value.rimLight.let { if (it > 0.01f) Highlight.Default.copy(alpha = it) else null } } }
-    val shadow = remember(look) { { Shadow(radius = 20.dp, color = Color.Black.copy(alpha = look.value.shadowAlpha)) } }
+    val shadow = remember(look) { { look.value.shadowAlpha.let { if (it > 0f) Shadow(radius = 20.dp, color = Color.Black.copy(alpha = it)) else null } } }
     val shapeOf = remember(shape) { { shape } }
     val source = if (cfg.pureBlack && !bendsPage) remember { emptyBackdrop() } else backdrop
     return this.drawBackdrop(

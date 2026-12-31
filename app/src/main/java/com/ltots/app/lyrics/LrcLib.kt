@@ -91,10 +91,48 @@ class LrcLib(private val base: String = "https://lrclib.net/api", private val bu
 
     /**
      * Finds lyrics for [q]: exact lookups first, then searches. A synced result is preferred;
-     * plain lyrics are used only when no trustworthy synced version is available.
+     * plain lyrics are used only when no trustworthy synced version is available. [requests]: the most
+     * questions to ask; the likeliest come first.
      */
-    suspend fun find(q: SongQuery): Pair<Candidate, String>? {
-        return findStrict(q)
+    suspend fun find(q: SongQuery, requests: Int = Int.MAX_VALUE): Pair<Candidate, String>? =
+        if (requests == Int.MAX_VALUE) findStrict(q) else findQuick(q, requests)
+
+    private class Ask(val artist: String?, val title: String, val run: suspend () -> List<Candidate>)
+
+    /**
+     * The likeliest ways to ask, a few at most: exactly as the file is tagged, then a search by artist and
+     * title (which finds the same song on another album too), then by the title's other reading
+     * ("Artist - Song"), or the exact lookup without the album.
+     */
+    private suspend fun findQuick(q: SongQuery, requests: Int): Pair<Candidate, String>? {
+        val secs = (q.durationMs / 1000).takeIf { it > 0 }
+        val tries = SongMatch.interpretations(q)
+        val named = tries.filter { it.first != null }
+        val (artist, title) = named.firstOrNull() ?: tries.firstOrNull() ?: return null
+        val asks = ArrayList<Ask>()
+        if (artist != null) asks += Ask(artist, title) { listOfNotNull(get(artist, title, q.album, secs)) }
+        asks += Ask(artist, title) { search(artist, title) }
+        val other = named.drop(1).firstOrNull { it.second != title }
+        if (other != null) asks += Ask(other.first, other.second) { search(other.first, other.second) }
+        else if (artist != null && !q.album.isNullOrBlank()) asks += Ask(artist, title) { listOfNotNull(get(artist, title, null, secs)) }
+
+        var reached = false
+        var lastError: NetworkError? = null
+        var best: Pair<Candidate, String>? = null
+        for (ask in asks.take(requests)) {
+            val found = try {
+                ask.run().also { reached = true }
+            } catch (e: NetworkError) {
+                lastError = e
+                continue
+            }
+            val c = SongMatch.best(q, ask.artist, ask.title, found.filter { LyricsQuality.ok(q, it) }) ?: continue
+            val hit = c to listOfNotNull(ask.artist, ask.title).joinToString(" — ")
+            if (c.synced != null) return hit
+            if (best == null) best = hit
+        }
+        if (!reached) lastError?.let { throw it }
+        return best
     }
 
     /**

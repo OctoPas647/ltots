@@ -121,7 +121,21 @@ object SongKinds {
         }
     }
 
-    fun songs(tracks: List<Track>, verdicts: Map<String, Verdict> = _verdicts.value): List<Track> = tracks.filter { isSong(it, verdicts) }
+    /** An answer for one library (the very same list) and what was known about its files then. */
+    private class Sorted(val tracks: List<Track>, val verdicts: Map<String, Verdict>, val ai: Boolean, val result: List<Track>)
+    @Volatile private var lastSongs: Sorted? = null
+    @Volatile private var lastUnheard: Sorted? = null
+
+    /** The songs of [tracks] if they were sorted out already: for a screen's first picture. */
+    fun peekSongs(tracks: List<Track>, verdicts: Map<String, Verdict> = _verdicts.value): List<Track>? =
+        lastSongs?.takeIf { (it.tracks === tracks || it.result === tracks) && it.verdicts === verdicts }?.result
+
+    /**
+     * Only the songs of [tracks]. Goes through folders and names file by file, so not on the main thread;
+     * asked about the same library again, the answer is there.
+     */
+    fun songs(tracks: List<Track>, verdicts: Map<String, Verdict> = _verdicts.value): List<Track> =
+        peekSongs(tracks, verdicts) ?: tracks.filter { isSong(it, verdicts) }.also { if (tracks.isNotEmpty()) lastSongs = Sorted(tracks, verdicts, false, it) }
 
     // ---- listening -------------------------------------------------------------------------
 
@@ -148,12 +162,15 @@ object SongKinds {
 
     /**
      * The files among [tracks] neither the rules nor an earlier listen could tell. ([ai]: also those
-     * only the simple check heard, now that the AI could.)
+     * only the simple check heard, now that the AI could.) As with [songs]: not on the main thread, and
+     * remembered.
      */
     fun unheard(tracks: List<Track>, verdicts: Map<String, Verdict> = _verdicts.value, ai: Boolean = false): List<Track> =
-        tracks.filter { byRules(it).first == Kind.UNSURE }
-            .filter { t -> verdicts[t.fileKey].let { it == null || (ai && !it.byAi) } }
-            .distinctBy { it.fileKey }
+        lastUnheard?.takeIf { it.tracks === tracks && it.verdicts === verdicts && it.ai == ai }?.result
+            ?: tracks.filter { byRules(it).first == Kind.UNSURE }
+                .filter { t -> verdicts[t.fileKey].let { it == null || (ai && !it.byAi) } }
+                .distinctBy { it.fileKey }
+                .also { lastUnheard = Sorted(tracks, verdicts, ai, it) }
 
     /**
      * Listens to the unsure files among [tracks] that haven't been heard yet (each file once).

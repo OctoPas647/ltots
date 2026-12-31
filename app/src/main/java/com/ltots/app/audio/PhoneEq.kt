@@ -18,6 +18,12 @@ class PhoneEq {
     sealed interface Status {
         /** Battery EQ is off. */
         data object Off : Status
+        /**
+         * Battery EQ is on, but the EQ is flat: there's nothing for the phone's EQ to do, and no
+         * effect is on LToTS's audio. (Some phones take the music off the audio chip just because
+         * an effect is there, switched on or not.)
+         */
+        data object Idle : Status
         /** The phone has no EQ LToTS can use, or another app is in control of it. */
         data class Unavailable(val reason: String) : Status
         /** Attached; [levels] are what the phone's bands are set to (all 0 = switched off). */
@@ -118,6 +124,15 @@ class PhoneEq {
         val eq = effect ?: return null
         val l = layout ?: return null
         return runCatching { eq.enabled to FloatArray(l.bandCount) { eq.getBandLevel(it.toShort()) / 100f } }.getOrNull()
+    }
+
+    /** Whether an effect is on LToTS's audio right now. */
+    val attached: Boolean get() = effect != null
+
+    /** Let go of it because the EQ is flat ([Status.Idle]). A phone without an EQ to use stays known as one. */
+    fun rest() {
+        release()
+        if (_status.value !is Status.Unavailable) _status.value = Status.Idle
     }
 
     /** Let go of the phone's EQ (Battery EQ off, or the player closed). */

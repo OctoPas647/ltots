@@ -152,6 +152,58 @@ class EfficiencyCoresTest {
 
     // ---- which cores ---------------------------------------------------------------------------
 
+    /** Snapdragon 8 Elite: six cores and two faster ones. Out of sight, Android leaves an app the six. */
+    @Test fun aThreadAndroidKeepsOffTheFastCoresIsWhereItShouldBe() {
+        val elite = longArrayOf(700, 700, 700, 700, 700, 700, 1024, 1024)
+        val all = 0b1111_1111L; val six = 0b0011_1111L
+        fun already(cap: LongArray, allowed: Long, online: Long = all) = NativeDsp.alreadyEfficient(cap, allowed, online)
+        assertEquals("nothing to pick among six alike", 0L, NativeDsp.pickEfficiencyCores(elite, six))
+        assertTrue("because they're the slow ones", already(elite, six))
+        assertFalse("all of them allowed", already(elite, all))
+        assertEquals("then there is something to pick", six, NativeDsp.pickEfficiencyCores(elite, all))
+        assertFalse("kept on the fast ones", already(elite, 0b1100_0000L))
+        assertFalse("one of them among the rest", already(elite, 0b0111_1111L))
+        assertFalse("the fast ones are switched off: nobody keeps it from anything", already(elite, six, online = six))
+        val silent = LongArray(8) { -1 }
+        assertTrue("speeds that can't be read: fewer than are on", already(silent, six))
+        assertFalse(already(silent, all))
+        assertFalse("one kind of core, and not all of them", already(LongArray(8) { 5 }, 0b1111L))
+        assertFalse(already(elite, 0L))
+    }
+
+    @Test fun beingKeptThereCountsAsBeingThere() {
+        EfficiencyCores.pin = { on -> if (on) 6 else 0 }
+        EfficiencyCores.restricted = { true }
+        playInBackground()
+        blocks(1)
+        assertTrue(EfficiencyCores.audioThreadEfficient)
+        assertTrue(EfficiencyCores.alreadyRestricted)
+        assertEquals(6, EfficiencyCores.lastResult)
+        assertTrue(EfficiencyCores.summary, "kept there by Android" in EfficiencyCores.summary)
+        assertEquals("the power hint goes with it", 1, hints.size)
+        EfficiencyCores.setEfficient(false)
+        blocks(1)
+        assertFalse(EfficiencyCores.audioThreadEfficient)
+        assertFalse(EfficiencyCores.alreadyRestricted)
+    }
+
+    /** Nothing comes through LToTS while the audio chip plays: the thread is told, not waited for. */
+    @Test fun everyChangeHasTheThreadLook() {
+        var pokes = 0
+        EfficiencyCores.poke = { pokes++; EfficiencyCores.onAudioThread() }
+        EfficiencyCores.setEfficient(true)
+        assertEquals(1, pokes)
+        assertEquals(listOf(true), pins)
+        assertTrue(EfficiencyCores.audioThreadEfficient)
+        EfficiencyCores.setEfficient(true)
+        assertEquals("nothing changed", 1, pokes)
+        EfficiencyCores.setWorking(true)
+        assertEquals("the hint without a block of sound", 1, hints.size)
+        EfficiencyCores.setEfficient(false)
+        assertTrue(hints.single().closed)
+        assertFalse(EfficiencyCores.audioThreadEfficient)
+    }
+
     private fun pick(vararg cap: Long, allowed: Long = -1L) = NativeDsp.pickEfficiencyCores(cap, allowed)
 
     @Test fun efficiencyCoresAreAtLeastTwoOfTheAllowedOnes() {

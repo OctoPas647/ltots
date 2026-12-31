@@ -120,17 +120,20 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
     val account by YtmAccount.account.collectAsStateWithLifecycle()
     val preview by SongPreview.state.collectAsStateWithLifecycle()
     val history by ListenHistory.items.collectAsStateWithLifecycle()
+    val accountKnown by YtmAccount.loaded.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
-        YtmAccount.load()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { YtmAccount.load() }
         // The history file can be big: read off the main thread (it froze the first screen).
         // (The download engine isn't unpacked for this page: the first download, or the Get tab, does that.)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ListenHistory.ensureLoaded() }
     }
-    LaunchedEffect(account) { Recommender.load(context) }
+    // Not before it's known who's signed in: else the picks were begun once without the account, and
+    // dropped for another try the moment it was read.
+    LaunchedEffect(accountKnown, account) { if (accountKnown) Recommender.load(context) }
     // Popular music (charts, new albums, radios) for the chosen country.
     val settings by com.ltots.app.audio.AudioEngine.settings.collectAsStateWithLifecycle()
     val discover by com.ltots.app.recs.Discover.feed.collectAsStateWithLifecycle()
-    LaunchedEffect(settings.chartsRegion, account) { com.ltots.app.recs.Discover.load(context) }
+    LaunchedEffect(settings.chartsRegion, accountKnown, account) { if (accountKnown) com.ltots.app.recs.Discover.load(context) }
     // The all-time numbers start with what's already in the history (once).
     LaunchedEffect(history.isNotEmpty()) {
         if (history.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.ltots.app.data.ListenStats.backfill(history); com.ltots.app.data.ListenStats.backfillExtras(history) }
@@ -158,7 +161,9 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
     val mixes by produceState(Mixes.peek(library, moods)?.take(10) ?: emptyList(), library, moods) {
         value = Mixes.buildAsync(context, library, moods).take(10)
     }
-    val local = remember(history, library) { localPicks(history, library) }
+    val local by produceState(LocalPicks(emptyList(), emptyList()), history, library) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { localPicks(history, library) }
+    }
 
     var mood by rememberSaveable { mutableStateOf<String?>(null) }
     var moodSongs by remember { mutableStateOf<List<RecSong>?>(null) }
@@ -175,9 +180,12 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
         onOpenPlayer()
     }
     // A song started from Home carries on with the songs on the phone most like it.
-    val playable = remember(library, settings.hiddenArtists) {
-        val hidden = settings.hiddenArtists.map { com.ltots.app.lyrics.SongMatch.norm(it) }.toSet()
-        com.ltots.app.data.SongKinds.songs(library).filter { com.ltots.app.lyrics.SongMatch.norm(it.artist) !in hidden }
+    val playable by produceState(emptyList<Track>(), library, settings.hiddenArtists) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val hidden = settings.hiddenArtists.map { com.ltots.app.lyrics.SongMatch.norm(it) }.toSet()
+            val songs = com.ltots.app.data.SongKinds.songs(library)
+            if (hidden.isEmpty()) songs else songs.filter { com.ltots.app.lyrics.SongMatch.norm(it.artist) !in hidden }
+        }
     }
     fun playWithSimilar(t: Track) = playLocal(listOf(t) + com.ltots.app.recs.LibraryRadio.similarTo(t, playable, moods))
     fun playMix(m: Mix) {
@@ -205,24 +213,28 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
     // Songs you've played most of all (all time, imports included), from the phone.
     // Worked out off the main thread: the all-time numbers can be large (imported histories) and
     // their lock may be held by an update in progress — on the main thread that froze Home.
-    val most by produceState(emptyList<Pair<Track, com.ltots.app.data.SongStat>>(), statsVersion, library) {
+    // (One look at them for both rows.)
+    val allTime by produceState(emptyList<com.ltots.app.data.SongStat>(), statsVersion) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            runCatching {
-                val byKey = library.associateBy { com.ltots.app.data.ListenStats.key(it.title, it.artist) }
-                com.ltots.app.data.ListenStats.summary(null).songs.mapNotNull { s -> byKey[s.key]?.let { it to s } }.take(15)
-            }.getOrDefault(emptyList())
+            runCatching { com.ltots.app.data.ListenStats.summary(null).songs }.getOrDefault(emptyList())
+        }
+    }
+    val most by produceState(emptyList<Pair<Track, com.ltots.app.data.SongStat>>(), allTime, library) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            if (allTime.isEmpty() || library.isEmpty()) return@withContext emptyList()
+            val byKey = library.associateBy { com.ltots.app.data.ListenStats.key(it.title, it.artist) }
+            allTime.mapNotNull { s -> byKey[s.key]?.let { it to s } }.take(15)
         }
     }
 
     // Loved once, not played for two months.
-    val forgotten by produceState(emptyList<Track>(), statsVersion, playable, history) {
+    val forgotten by produceState(emptyList<Track>(), allTime, playable, history) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            runCatching {
-                val since = System.currentTimeMillis() - 60L * 24 * 3600_000L
-                val recent = history.filter { it.at >= since }.mapTo(HashSet()) { it.key }
-                val byKey = playable.associateBy { com.ltots.app.data.ListenStats.key(it.title, it.artist) }
-                com.ltots.app.data.ListenStats.summary(null).songs.take(200).mapNotNull { byKey[it.key] }.filter { it.profileKey !in recent }.take(15)
-            }.getOrDefault(emptyList())
+            if (allTime.isEmpty() || playable.isEmpty()) return@withContext emptyList()
+            val since = System.currentTimeMillis() - 60L * 24 * 3600_000L
+            val recent = history.filter { it.at >= since }.mapTo(HashSet()) { it.key }
+            val byKey = playable.associateBy { com.ltots.app.data.ListenStats.key(it.title, it.artist) }
+            allTime.take(200).mapNotNull { byKey[it.key] }.filter { it.profileKey !in recent }.take(15)
         }
     }
     val fromLibrary = remember(playable) {

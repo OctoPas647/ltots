@@ -109,10 +109,11 @@ interface ChainNeeds {
  * accepts 16-bit audio and whose Sonic pitch shifter is built for speech).
  *
  * With [needs], stages with nothing to do are left out altogether when Media3 sets the output up:
- * the decoder's samples then go to the phone as they are, without being copied or converted. Media3
- * only asks at that moment, so whoever gives [needs] also has to have the output set up again once
- * a stage that was left out is wanted after all ([missing]). Without [needs] every stage is always
- * in the path and follows changes live.
+ * the decoder's samples then go to the phone as they are, without being converted; the EQ stage
+ * only hands the bytes on, so that a live view can open and close without the output being set up
+ * again (which can be heard). Media3 only asks at that moment, so whoever gives [needs] also has
+ * to have the output set up again once a stage that was left out is wanted after all ([missing]).
+ * Without [needs] every stage is always in the path and follows changes live.
  */
 @UnstableApi
 class LToTSProcessorChain(
@@ -120,12 +121,12 @@ class LToTSProcessorChain(
     val timePitch: TimePitchProcessor,
     val output: OutputStage,
     private val needs: ChainNeeds? = null,
-    /** Told, on the player's thread, whether the sound passes LToTS by. */
+    /** Told, on the player's thread, whether the sound goes through untouched. */
     private val onBypass: (Boolean) -> Unit = {},
 ) : AudioProcessorChain {
     private val processors: Array<AudioProcessor> = arrayOf(eq, timePitch, output)
 
-    /** The sound goes past the EQ (and so past everything) untouched. */
+    /** The sound goes through the EQ stage (and so past everything) untouched. */
     @Volatile var eqBypassed = false; private set
     @Volatile var pitchBypassed = false; private set
 
@@ -135,7 +136,7 @@ class LToTSProcessorChain(
             // that they agree even when a setting changes in between.
             eq.mayBypass = {
                 // (Pitch and the limiter work on what the EQ stage makes of the samples, so it's in for them too.)
-                (!needs.eq(coming = true) && !needs.pitch(coming = true) && !timePitch.speedWanted && !output.int16Output && !eq.watched).also { eqBypassed = it; onBypass(it) }
+                (!needs.eq(coming = true) && !needs.pitch(coming = true) && !timePitch.speedWanted && !output.int16Output).also { eqBypassed = it; onBypass(it) }
             }
             timePitch.mayBypass = { (eqBypassed || (!needs.pitch(coming = true) && !timePitch.speedWanted)).also { pitchBypassed = it } }
             output.mayBypass = { eqBypassed }

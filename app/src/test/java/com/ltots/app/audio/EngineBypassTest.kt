@@ -72,7 +72,7 @@ class EngineBypassTest {
         until("past LToTS") { AudioEngine.passedBy.value }
         assertFalse(AudioEngine.direct.value)
         assertEquals("16-bit all the way", C.ENCODING_PCM_16BIT, AudioEngine.tap.info.value.outputEncoding)
-        assertFalse(AudioEngine.eqProcessor.isActive)
+        assertTrue(AudioEngine.eqProcessor.untouched)
 
         // (The simulated output takes sound as fast as it comes, so the clock says nothing: what counts is
         // that setting the output up again doesn't move the song.)
@@ -82,7 +82,7 @@ class EngineBypassTest {
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) { jumps += new.positionMs - old.positionMs }
         })
         AudioEngine.updateEq { Store.builtInPresets.first { it.name == "Rock" }.eq }
-        until("LToTS's EQ is in") { !AudioEngine.passedBy.value && AudioEngine.eqProcessor.isActive && player.isPlaying }
+        until("LToTS's EQ is in") { !AudioEngine.passedBy.value && !AudioEngine.eqProcessor.untouched && AudioEngine.eqProcessor.isActive && player.isPlaying }
         assertEquals("song:bypass", player.currentMediaItem?.mediaId)
         assertTrue("carries on where it was: $jumps", jumps.isNotEmpty() && jumps.all { kotlin.math.abs(it) < 50 })
         assertTrue("$before -> ${player.currentPosition}", player.currentPosition >= before)
@@ -102,11 +102,54 @@ class EngineBypassTest {
         assertEquals(1.25f, player.playbackParameters.speed, 0f)
     }
 
-    @Test fun anOpenVisualizerKeepsTheSignal() {
-        val release = AudioEngine.tap.watch()
+    /** The Playing tab opens on a song nothing is done to: its samples are looked at as they pass, with no gap. */
+    @Test fun aVisualizerLooksAtTheSamplesAsTheyPass() {
         play()
-        until("set up") { AudioEngine.tap.info.value.outputEncoding == C.ENCODING_PCM_FLOAT }
-        assertFalse(AudioEngine.passedBy.value)
+        until("past LToTS") { AudioEngine.passedBy.value }
+        assertTrue("nobody looks, nothing is worked out", NativeDsp.visualsSuspended)
+        var jumps = 0
+        player.addListener(object : Player.Listener {
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) { jumps++ }
+        })
+        val release = AudioEngine.tap.watch()
+        assertFalse("there's a signal at once", AudioEngine.passedBy.value)
+        assertFalse(AudioEngine.powerState.visualsSuspended)
+        assertEquals("nothing was interrupted", 0, jumps)
+        // (The simulated output has taken the whole song by now: some more of it.)
+        player.seekTo(5_000)
+        until("samples arrive") { AudioEngine.tap.post.any { it != 0f } }
+        assertEquals("16-bit all the way", C.ENCODING_PCM_16BIT, AudioEngine.tap.info.value.outputEncoding)
+        assertTrue("still untouched", AudioEngine.eqProcessor.untouched)
         release()
+        assertTrue(AudioEngine.passedBy.value)
+        assertTrue(NativeDsp.visualsSuspended)
+        assertEquals("only the seek", 1, jumps)
+        // The screen goes dark with the view still there: as if nobody looked.
+        val again = AudioEngine.tap.watch()
+        assertFalse(AudioEngine.passedBy.value)
+        ScreenState.setScreenOnForTest(false)
+        assertTrue(AudioEngine.passedBy.value)
+        assertTrue(NativeDsp.visualsSuspended)
+        ScreenState.setScreenOnForTest(true)
+        assertFalse(AudioEngine.passedBy.value)
+        again()
+    }
+
+    /** Whatever the audio thread is doing (here: nothing at all), it's put on its cores from the player's looper. */
+    @Test fun thePlayersThreadIsMovedWithoutAnySoundToProcess() {
+        val moved = java.util.Collections.synchronizedList(ArrayList<Pair<Boolean, Thread>>())
+        val real = EfficiencyCores.pin
+        EfficiencyCores.pin = { on -> moved += on to Thread.currentThread(); if (on) 6 else 8 }
+        try {
+            AudioEngine.setAppInFront(false)
+            until("moved") { moved.lastOrNull()?.first == true }
+            assertEquals(player.playbackLooper.thread, moved.last().second)
+            assertTrue(EfficiencyCores.audioThreadEfficient)
+            AudioEngine.setAppInFront(true)
+            until("back on its own cores") { moved.last().first == false }
+            until("and it says so") { !EfficiencyCores.audioThreadEfficient }
+        } finally {
+            EfficiencyCores.pin = real
+        }
     }
 }

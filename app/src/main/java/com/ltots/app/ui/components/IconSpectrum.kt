@@ -318,10 +318,10 @@ private fun IconBarsCanvas(visual: LiveVisual, l: IconLayout) {
         val alpha = cfg.spectrumOpacity * 0.9f
         if (cfg.showPreEqGhost && !visual.preMirrorsPost) {
             drawIconSpectrum(l.ring, f.pre, SpectrumStyle.CURVE, pal.text.copy(alpha = 0.25f * alpha), ghost = true,
-                cfg.iconBars, cfg.ringLayout, visual.ghostCurve, visual.band)
+                cfg.iconBars, cfg.ringLayout, visual.ghostCurve, visual.band, visual.brushes)
         }
         drawIconSpectrum(l.ring, f.post, cfg.spectrumStyle, pal.accent.copy(alpha = alpha), ghost = false,
-            cfg.iconBars, cfg.ringLayout, visual.curve, visual.band)
+            cfg.iconBars, cfg.ringLayout, visual.curve, visual.band, visual.brushes)
     }
 }
 
@@ -340,6 +340,7 @@ fun DrawScope.drawIconSpectrum(
     layout: RingLayout,
     path: Path,
     band: Path,
+    brushes: SpectrumBrushes = SpectrumBrushes(),
 ) {
     if (levels.isEmpty() || levels.all { it < 0.01f }) return
     val out = bars != IconBars.IN
@@ -349,7 +350,7 @@ fun DrawScope.drawIconSpectrum(
         if (out) path.addOutlineCurve(ring, levels, layout)
         if (inn) path.addOutlineCurve(ring, levels, layout, inward = true)
         if (ghost) {
-            drawPath(path, color, style = Stroke(width = 1.5.dp.toPx()))
+            drawPath(path, color, style = brushes.stroke(1.5.dp.toPx()))
             return
         }
         // Fill only the band between the outline and the curve (or between the two curves).
@@ -359,7 +360,7 @@ fun DrawScope.drawIconSpectrum(
         if (inn) band.addOutlineCurve(ring, levels, layout, inward = true)
         if (!(out && inn)) band.addOutline(ring)
         drawPath(band, color.copy(alpha = color.alpha * 0.35f))
-        drawPath(path, color, style = Stroke(width = 2.dp.toPx()))
+        drawPath(path, color, style = brushes.stroke(1.5.dp.toPx()))
         return
     }
     // Bars (Mirror: centred halfway along their reach, pulsing both ways), each a thin quad so

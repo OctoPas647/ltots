@@ -123,8 +123,8 @@ newer APK updates the app and keeps your settings.
 - **Screen-on battery** (Profile > App settings · screen on) – most of the screen-on drain was
   the moving glass being redrawn up to 120 times a second with nobody touching the phone. Now:
   after **10 s** untouched (Never / 5 / 10 / 30 / 60 s) the app *rests* — the drifting
-  background stands still (so the glass isn't redrawn at all) and the visualizer runs at 60 fps
-  at most (Same / 60 / 30 / 15); any touch wakes it at once. The background's own motion is
+  background stands still (so the glass isn't redrawn at all) and the visualizer runs at 15 fps
+  at most (Same / 60 / 45 / 30 / 15); any touch wakes it at once. The background's own motion is
   capped at **30 fps** (Every frame / 60 / 30): it drifts slowly, so it looks the same. The
   Playing tab no longer rebuilds itself for the seek bar (it's redrawn when it has moved half a
   pixel, not with every frame), nothing on screen follows the app's state while it can't be seen,
@@ -493,7 +493,7 @@ newer APK updates the app and keeps your settings.
   - in Rooms, the processor and Wi-Fi are only held awake while music goes through the phone, not
     while it waits for a room;
   - the live spectrum's audio copy is only made while a spectrum is on screen;
-  - the live spectrum and wave run at 120 fps by default (30/60/120/off in Look); everything to
+  - the live spectrum and wave run at 30 fps by default (30/45/60/120/off in Look); everything to
     do with them is shut down completely when the screen turns off or the app goes to the
     background, and sleeps while nothing plays or while the audio chip plays directly;
   - they only analyse what's drawn (no wave on Now Playing, no separate "before EQ" analysis

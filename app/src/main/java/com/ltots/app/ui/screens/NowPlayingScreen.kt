@@ -53,7 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
@@ -100,6 +100,8 @@ fun NowPlayingScreen(
     onOpenRooms: () -> Unit = {},
     showHistory: Boolean = false,
     onShowHistory: (Boolean) -> Unit = {},
+    /** This is the page on screen. (The pager builds the tabs either side of the one that's shown, too.) */
+    active: Boolean = true,
 ) {
     // Nothing playing (or the history asked for): the songs played lately, YouTube Music style.
     if (!player.hasMedia || showHistory) {
@@ -110,7 +112,9 @@ fun NowPlayingScreen(
     }
     val pal = LocalPalette.current
     val device by AudioEngine.output.device.collectAsStateWithLifecycle()
-    val visual = rememberLiveVisual(wave = false) // no waveform on this screen
+    val look = com.ltots.app.ui.theme.LocalThemeConfig.current
+    // No waveform on this screen, and beats only while the cover moves with them.
+    val visual = rememberLiveVisual(wave = false, wantsBeat = look.coverBeat && !look.iconMode, active = active)
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topInset()).padding(horizontal = PAGE_PAD),
@@ -168,7 +172,7 @@ fun NowPlayingScreen(
             // Still working the icon out (a moment, once): keep its place empty.
             com.ltots.app.ui.components.IconLoad.Loading -> Spacer(Modifier.fillMaxWidth().aspectRatio(1f))
             // No icon (or it can't be read): the cover with the visualizer, as usual.
-            com.ltots.app.ui.components.IconLoad.None -> CoverWithSpectrum(visual, artwork)
+            com.ltots.app.ui.components.IconLoad.None -> CoverWithSpectrum(visual, artwork, active)
         }
         // Over the cover, under everything after it and the buttons at the top.
         TopFadeOverlay()
@@ -182,7 +186,7 @@ fun NowPlayingScreen(
 
         // Seek bar: its own piece, so the position ticking along redraws only the bar and the
         // time, never the whole Playing tab.
-        SeekBar(player)
+        SeekBar(player, active)
 
         // Transport
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -228,7 +232,7 @@ fun NowPlayingScreen(
         }
 
         Spacer(Modifier.height(8.dp))
-        LyricsCard(player)
+        LyricsCard(player, active)
         Spacer(Modifier.height(12.dp))
         PitchSpeedCard()
         Spacer(Modifier.height(12.dp))
@@ -251,13 +255,14 @@ private fun TopFadeOverlay() {
     Spacer(
         Modifier.fillMaxWidth().height(1.dp)
             .onGloballyPositioned { at.value = it.positionInWindow() }
-            .drawBehind {
+            // Its own layer, moved back to the top of the screen as the page scrolls: drawn once,
+            // and neither it nor the page has the other drawn again.
+            .graphicsLayer { translationX = -at.value.x; translationY = -at.value.y }
+            .drawWithCache {
                 val h = view.height.toFloat()
-                drawRect(
-                    com.ltots.app.ui.TopFade.overlay(cfg, -at.value.y, h),
-                    topLeft = androidx.compose.ui.geometry.Offset(-at.value.x, -at.value.y),
-                    size = androidx.compose.ui.geometry.Size(view.width.toFloat(), h),
-                )
+                val fade = com.ltots.app.ui.TopFade.overlay(cfg, 0f, h)
+                val whole = androidx.compose.ui.geometry.Size(view.width.toFloat(), h)
+                onDrawBehind { drawRect(fade, size = whole) }
             }
     )
 }
@@ -267,7 +272,7 @@ private fun TopFadeOverlay() {
  * full-size one (Look tab > Visualizer).
  */
 @Composable
-private fun CoverWithSpectrum(visual: com.ltots.app.ui.components.LiveVisual, artwork: Bitmap?) {
+private fun CoverWithSpectrum(visual: com.ltots.app.ui.components.LiveVisual, artwork: Bitmap?, active: Boolean) {
     val pal = LocalPalette.current
     val lookCfg = com.ltots.app.ui.theme.LocalThemeConfig.current
     val coverAlpha = lookCfg.coverOpacity
@@ -283,9 +288,16 @@ private fun CoverWithSpectrum(visual: com.ltots.app.ui.components.LiveVisual, ar
     // The playing song's beats, worked out while its cover is on screen to move with them.
     val context = androidx.compose.ui.platform.LocalContext.current
     val songUri by AudioEngine.songUri.collectAsStateWithLifecycle()
-    com.ltots.app.ui.WhileOnScreen(beatOn, songUri) {
+    com.ltots.app.ui.WhileOnScreen(beatOn && active, songUri) {
         val uri = songUri
-        if (beatOn && uri != null) com.ltots.app.audio.BeatIndex.request(context, uri)
+        if (!beatOn || !active || uri == null) return@WhileOnScreen
+        // Another song, another page or the screen off: what isn't finished is dropped at once.
+        try {
+            com.ltots.app.audio.BeatIndex.request(context, uri)
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            com.ltots.app.audio.BeatIndex.cancel(uri)
+        }
     }
     val beatScale = if (!beatOn) Modifier else Modifier.graphicsLayer {
         @Suppress("UNUSED_VARIABLE") val t = visual.tick
@@ -308,7 +320,6 @@ private fun CoverWithSpectrum(visual: com.ltots.app.ui.components.LiveVisual, ar
         // backlight. On AMOLED it melts into your own colour, elsewhere it fades out.
         if (lookCfg.gradientFlow && artwork != null) {
             val into = if (lookCfg.pureBlack && !lookCfg.dynamicColors) pal.accent.toArgb() else null
-            // It moves with the beat by itself (not as a layer), so the top fade over it stays still.
             com.ltots.app.ui.components.GradientFlowLight(
                 artwork, coverFraction, into, Modifier.matchParentSize(), reachDown = lookCfg.glowReachDown,
                 scale = {
@@ -317,7 +328,6 @@ private fun CoverWithSpectrum(visual: com.ltots.app.ui.components.LiveVisual, ar
                         1f + beatAmount * kotlin.math.sqrt(visual.beat)
                     }
                 },
-                moves = beatOn,
             )
         }
         if (wrap) CoverSpectrum(visual, coverFraction, coverCorner, Modifier.fillMaxSize().then(beatScale), intensity = 0.9f)
@@ -640,10 +650,10 @@ private const val COVER_WRAPPED = 0.62f
 
 /** The seek bar with the time played and the song's length under it. */
 @Composable
-private fun SeekBar(player: PlayerUi) {
+private fun SeekBar(player: PlayerUi, active: Boolean) {
     val resting by com.ltots.app.ui.ScreenRest.resting.collectAsStateWithLifecycle()
     GlidingSeekBar(
-        gliding = player.isPlaying && !resting,
+        gliding = player.isPlaying && !resting && active,
         durationMs = player.durationMs,
         polledMs = { player.positionMs },
         liveMs = { player.controller?.currentPosition },
@@ -657,8 +667,8 @@ private fun SeekBar(player: PlayerUi) {
  * when the *second* shown under it changes (or a finger moves it), not with every step.
  *
  * It takes a step each time the bar has moved about half a pixel, a few times a second for a
- * usual song, instead of asking for every frame the screen can show: more often than that there's
- * nothing new to see. The steps stop altogether when [gliding] is false (paused, or LToTS rests
+ * usual song and never more than [GLIDE_MAX_FPS], instead of asking for every frame the screen can
+ * show: more often than that there's nothing new to see. The steps stop altogether when [gliding] is false (paused, or LToTS rests
  * untouched), when the screen turns off, and when LToTS or this tab leaves the screen; the bar
  * then shows [polledMs].
  */
@@ -719,8 +729,11 @@ internal fun GlidingSeekBar(
     }
 }
 
+/** A very short song's bar moves further with each step instead of more often. */
+internal const val GLIDE_MAX_FPS = 12
+
 /** How long the bar takes to move one of its [steps] through a song of [durationMs]. */
-internal fun glideStepMs(durationMs: Long, steps: Int): Long = (durationMs / steps.coerceAtLeast(1)).coerceIn(16L, 250L)
+internal fun glideStepMs(durationMs: Long, steps: Int): Long = (durationMs / steps.coerceAtLeast(1)).coerceIn(1000L / GLIDE_MAX_FPS, 250L)
 
 /** [positionMs] as a fraction of the song, on a whole step: a position with nothing new to draw changes nothing. */
 internal fun glideFraction(positionMs: Long, durationMs: Long, steps: Int): Float =

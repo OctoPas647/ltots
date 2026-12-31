@@ -3,6 +3,7 @@ package com.ltots.app.recs
 import android.content.Context
 import com.ltots.app.audio.AudioEngine
 import com.ltots.app.data.Store
+import com.ltots.app.data.attempt
 import com.ltots.app.ytm.InnerTube
 import com.ltots.app.ytm.YtAlbum
 import com.ltots.app.ytm.YtArtist
@@ -12,8 +13,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -46,7 +45,9 @@ object Discover {
     val feed: StateFlow<DiscoverFeed?> = _feed
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
-    private val lock = Mutex()
+    private val refresh = Refresh("charts")
+    /** The country the last attempt was for: another one isn't kept waiting for its failure. */
+    @Volatile private var triedFor: String? = null
     private var loadedFrom: String? = null
 
     private fun file() = Store.userFile("discover.json")
@@ -57,37 +58,54 @@ object Discover {
 
     fun regionName(code: String): String = if (code == "ZZ") "Worldwide" else Locale("", code).getDisplayCountry(Locale.ENGLISH).ifBlank { code }
 
-    /** Shows what was found last at once, then looks again when that's old, for another country, or [force]. */
-    suspend fun load(context: Context, force: Boolean = false) = withContext(Dispatchers.IO) {
+    /**
+     * Shows what was found last at once, then looks again when that's old, for another country, or
+     * [force]: once the page has been there for a moment, and to the end (see [Refresh]).
+     */
+    suspend fun load(context: Context, force: Boolean = false) {
+        withContext(Dispatchers.IO) { showSaved() }
         val region = AudioEngine.settings.value.chartsRegion
-        if (loadedFrom != file().path) {
-            loadedFrom = file().path
-            _feed.value = runCatching { read(JSONObject(file().readText())) }.getOrNull()
-        }
         val f = _feed.value
-        if (!force && f != null && f.region == region && System.currentTimeMillis() - f.builtAt < MAX_AGE_MS) return@withContext
-        if (lock.isLocked) return@withContext
-        lock.withLock {
-            _loading.value = true
-            try {
-                val built = runCatching { build(context, region) }.getOrNull()
-                // Offline everything comes back empty: that's no reason to forget what's there, nor to
-                // take it for today's answer.
-                val nothing = built == null || (built.trending.isEmpty() && built.topSongs.isEmpty() && built.artists.isEmpty() && built.albums.isEmpty())
-                if (!nothing) {
-                    _feed.value = built
-                    Store.writeLater(file()) { write(built!!).toString() }
-                } else if (built != null && _feed.value?.region != region) _feed.value = built
-            } finally {
-                _loading.value = false
+        if (!force && f != null && f.region == region && System.currentTimeMillis() - f.builtAt < MAX_AGE_MS) return
+        if (triedFor != region) refresh.forgetFailure()
+        val app = context.applicationContext
+        // (The country was changed while another one's were on their way: once more, for this one.)
+        if (!refresh.run(force) { rebuild(app) } && triedFor != region) refresh.run(true) { rebuild(app) }
+    }
+
+    @Synchronized
+    private fun showSaved() {
+        if (loadedFrom == file().path) return
+        loadedFrom = file().path
+        _feed.value = runCatching { read(JSONObject(file().readText())) }.getOrNull()
+    }
+
+    /** False if there was nothing to be had. */
+    private suspend fun rebuild(context: Context): Boolean {
+        _loading.value = true
+        val region = AudioEngine.settings.value.chartsRegion
+        triedFor = region
+        val file = file()
+        try {
+            val built = attempt { build(context, region) }.getOrNull()
+            // Offline everything comes back empty: that's no reason to forget what's there, nor to
+            // take it for today's answer.
+            if (built == null || (built.trending.isEmpty() && built.topSongs.isEmpty() && built.artists.isEmpty() && built.albums.isEmpty())) {
+                if (built != null && _feed.value?.region != region) _feed.value = built
+                return false
             }
+            if (file.path == file().path) _feed.value = built
+            Store.writeLater(file) { write(built).toString() }
+            return true
+        } finally {
+            _loading.value = false
         }
     }
 
     private suspend fun build(context: Context, region: String): DiscoverFeed = coroutineScope {
-        val charts = async { runCatching { InnerTube.charts(region) }.getOrDefault(emptyList()) }
-        val releases = async { runCatching { InnerTube.newReleases() }.getOrDefault(emptyList()) }
-        val taste = async { runCatching { AccountTaste.load(context) }.getOrNull() }
+        val charts = async { attempt { InnerTube.charts(region) }.getOrDefault(emptyList()) }
+        val releases = async { attempt { InnerTube.newReleases() }.getOrDefault(emptyList()) }
+        val taste = async { attempt { AccountTaste.load(context) }.getOrNull() }
         val sections = charts.await()
         val artists = sections.flatMap { it.items.filterIsInstance<YtArtist>() }.distinctBy { it.browseId }.take(20)
         val songSections = sections.filter { s -> s.items.any { it is YtSong } }

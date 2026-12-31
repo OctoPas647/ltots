@@ -10,6 +10,9 @@ import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ltots.app.CrashReport
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -34,6 +37,7 @@ class LocalLibraryTest {
         override fun onCreate() = true
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
             asked += projection!!.toList()
+            slowMs.takeIf { it > 0 }?.let { Thread.sleep(it) }
             failure?.let { throw it() }
             projection.firstOrNull { it in QUALITY && !hasQuality }?.let { throw IllegalArgumentException("Invalid column $it") }
             return MatrixCursor(projection).apply {
@@ -58,9 +62,10 @@ class LocalLibraryTest {
 
     private companion object {
         val QUALITY = setOf(MediaStore.Audio.Media.SAMPLERATE, MediaStore.Audio.Media.BITS_PER_SAMPLE)
-        val asked = ArrayList<List<String>>()
+        val asked: MutableList<List<String>> = java.util.Collections.synchronizedList(ArrayList())
         var hasQuality = false
         var failure: (() -> RuntimeException)? = null
+        var slowMs = 0L
     }
 
     private val ctx: Context = ApplicationProvider.getApplicationContext()
@@ -70,6 +75,7 @@ class LocalLibraryTest {
         asked.clear()
         hasQuality = false
         failure = null
+        slowMs = 0L
         CrashReport.clearUi()
         Robolectric.setupContentProvider(Media::class.java, MediaStore.AUTHORITY)
     }
@@ -81,7 +87,6 @@ class LocalLibraryTest {
         fun set(name: String, v: Any?) = LocalLibrary::class.java.getDeclaredField(name).apply { isAccessible = true }.set(LocalLibrary, v)
         set("cache", null)
         set("stale", true)
-        set("cachedVersion", Int.MIN_VALUE)
         set("watching", false)
     }
 
@@ -128,9 +133,37 @@ class LocalLibraryTest {
         // Failing later on, the songs seen last stay, and are read again next time.
         val before = asked.size
         failure = { IllegalStateException("database closed") }
-        assertEquals("Tone", runBlocking { LocalLibrary.loadForScreen(ctx, version = 1) }.single().title)
+        LocalLibrary.invalidate()
+        assertEquals("Tone", runBlocking { LocalLibrary.loadForScreen(ctx) }.single().title)
         failure = null
-        runBlocking { LocalLibrary.loadForScreen(ctx, version = 1) }
+        runBlocking { LocalLibrary.loadForScreen(ctx) }
         assertEquals(before + 2, asked.size)
+    }
+
+    /** Home, Library, the downloads and the picks all want it as LToTS opens: one of them asks, the others wait. */
+    @Config(sdk = [34])
+    @Test fun everyoneAtOnceIsOneQuestion() {
+        slowMs = 200
+        val got = runBlocking {
+            List(8) { i ->
+                async(Dispatchers.Default) { if (i % 2 == 0) LocalLibrary.load(ctx) else LocalLibrary.loadSongsForScreen(ctx) }
+            }.awaitAll()
+        }
+        assertEquals(1, asked.size)
+        assertTrue(got.all { it.single().title == "Tone" })
+    }
+
+    /** Whoever asks, and however often: it's read again only once something has changed. */
+    @Config(sdk = [34])
+    @Test fun screensDoNotThrowOutEachOthersAnswer() {
+        val first = runBlocking { LocalLibrary.loadForScreen(ctx) }
+        repeat(5) {
+            runBlocking { LocalLibrary.loadSongs(ctx); LocalLibrary.loadSongsForScreen(ctx) }
+            org.junit.Assert.assertSame(first, runBlocking { LocalLibrary.loadForScreen(ctx) })
+        }
+        assertEquals(1, asked.size)
+        LocalLibrary.invalidate()
+        runBlocking { LocalLibrary.loadSongs(ctx); LocalLibrary.load(ctx) }
+        assertEquals(2, asked.size)
     }
 }

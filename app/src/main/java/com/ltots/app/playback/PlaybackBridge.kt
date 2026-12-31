@@ -143,6 +143,7 @@ object PlaybackBridge {
 
     internal fun phoneEqJson(s: PhoneEq.Status): JSONObject = when (s) {
         PhoneEq.Status.Off -> JSONObject()
+        PhoneEq.Status.Idle -> JSONObject().put("idle", true)
         is PhoneEq.Status.Unavailable -> JSONObject().put("why", s.reason)
         is PhoneEq.Status.Ready -> JSONObject().put("levels", floats(s.levels.asIterable())).put("bass", s.bassDb.toDouble())
             .put("c", floats(s.layout.centersHz)).put("lo", floats(s.layout.lowHz)).put("hi", floats(s.layout.highHz))
@@ -151,6 +152,7 @@ object PlaybackBridge {
 
     internal fun phoneEqOf(o: JSONObject): PhoneEq.Status = when {
         o.has("why") -> PhoneEq.Status.Unavailable(o.getString("why"))
+        o.optBoolean("idle") -> PhoneEq.Status.Idle
         o.has("levels") -> PhoneEq.Status.Ready(
             PhoneEqLayout(floats(o.optJSONArray("c")), floats(o.optJSONArray("lo")), floats(o.optJSONArray("hi")), o.optDouble("min", -15.0).toFloat(), o.optDouble("max", 15.0).toFloat()),
             floats(o.optJSONArray("levels")).toFloatArray(), o.optDouble("bass", 0.0).toFloat(),

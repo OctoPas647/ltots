@@ -20,6 +20,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -74,6 +75,11 @@ object DownloadManager {
     /** Bumped whenever a file lands in Music, so the library reloads. */
     private val _libraryVersion = MutableStateFlow(0)
     val libraryVersion: StateFlow<Int> = _libraryVersion
+
+    private fun libraryChanged() {
+        com.ltots.app.data.LocalLibrary.invalidate() // (Android's own word of it takes a moment)
+        _libraryVersion.value++
+    }
 
     private val running = HashMap<String, Job>()
     /** yt-dlp process name currently used by each task (a new one per attempt). */
@@ -237,6 +243,27 @@ object DownloadManager {
             ?.use { it.moveToFirst() } ?: true // no answer from the provider: assume it's still there
     }.getOrDefault(true)
 
+    /**
+     * Which of [uris] (files LToTS saved) aren't on the phone any more. Android is asked once for each
+     * place they're in, usually the one, rather than once for each file. No answer: they're still there.
+     */
+    internal fun missingFiles(uris: kotlin.collections.Collection<String>): Set<String> {
+        val gone = HashSet<String>()
+        val places = HashMap<String, HashMap<Long, String>>()
+        for (u in HashSet(uris)) {
+            val id = u.substringAfterLast('/').toLongOrNull()
+            if (id == null || !u.startsWith("content://")) { if (!fileExists(u)) gone.add(u) }
+            else places.getOrPut(u.substringBeforeLast('/')) { HashMap() }[id] = u
+        }
+        for ((place, files) in places) runCatching {
+            val c = app.contentResolver.query(Uri.parse(place), arrayOf(android.provider.MediaStore.MediaColumns._ID), null, null, null) ?: return@runCatching
+            val there = HashSet<Long>(c.count * 2)
+            c.use { while (it.moveToNext()) there += it.getLong(0) }
+            for ((id, u) in files) if (id !in there) gone.add(u)
+        }
+        return gone
+    }
+
     /** At most this many deleted songs are remembered (the oldest drop off). */
     private const val MAX_DELETED = 500
 
@@ -244,30 +271,32 @@ object DownloadManager {
     private suspend fun librarySnapshot(): List<com.ltots.app.data.Track>? =
         runCatching { com.ltots.app.data.LocalLibrary.load(app) }.getOrNull()?.takeIf { it.isNotEmpty() }
 
-    private fun inLibrary(lib: List<com.ltots.app.data.Track>?, m: TrackMeta): com.ltots.app.data.Track? =
-        lib?.let { com.ltots.app.data.Duplicates.find(it, m.title, m.artist, (m.durationSec ?: 0) * 1000L) }
-
     /**
      * Downloads whose files are gone from the phone: forgotten as "downloaded" (so they can be
      * downloaded again) and remembered as deleted, unless another copy of the same recording is
      * still on the phone (a duplicate was cleaned up: nothing is missing).
      */
     private suspend fun pruneMissing() {
-        val lib = librarySnapshot()
         // What each download was, for the ones saved before LToTS kept that: from the history.
         val known = HashMap(metaIndex)
         for (t in _tasks.value) if (t.state == TaskState.DONE) known.putIfAbsent(t.meta.videoId, t.meta)
-        val gone = _downloaded.value.filterValues { !fileExists(it) }
+        val done = if (deletedSeeded) emptyList() else _tasks.value.filter { it.state == TaskState.DONE && it.savedUri != null }
+        val missing = missingFiles(_downloaded.value.values + done.mapNotNull { it.savedUri })
+        val gone = _downloaded.value.filterValues { it in missing }
         val lost = ArrayList<TrackMeta>()
         // Several ids can point at one file (a music video and its official audio): one entry.
         gone.entries.groupBy { it.value }.values.forEach { ids -> ids.firstNotNullOfOrNull { known[it.key] }?.let { lost += it } }
         if (!deletedSeeded) {
             // First run with the Deleted list: songs in the download history that aren't on the
             // phone any more were deleted before LToTS remembered such things.
-            for (t in _tasks.value) {
-                if (t.state == TaskState.DONE && !_downloaded.value.containsKey(t.meta.videoId) &&
-                    t.savedUri != null && !fileExists(t.savedUri)) lost += t.meta
-            }
+            for (t in done) if (!_downloaded.value.containsKey(t.meta.videoId) && t.savedUri in missing) lost += t.meta
+        }
+        // The songs on the phone are only gone through when there's something to look for among them.
+        val lib = if (lost.isEmpty()) null else librarySnapshot()?.let { l ->
+            withContext(Dispatchers.Default) { l.groupBy { com.ltots.app.data.Duplicates.key(it.title, it.artist) } }
+        }
+        fun inLibrary(m: TrackMeta): Boolean = lib != null && com.ltots.app.data.Duplicates.key(m.title, m.artist).let { k ->
+            k.split('|')[1].isNotBlank() && lib[k].orEmpty().any { com.ltots.app.data.Duplicates.sameLength(it.durationMs, (m.durationSec ?: 0) * 1000L) }
         }
         val now = System.currentTimeMillis()
         synchronized(lock) {
@@ -275,7 +304,7 @@ object DownloadManager {
             metaIndex = (known - gone.keys).filterKeys { _downloaded.value.containsKey(it) }
             val have = _deleted.value.mapTo(HashSet()) { it.meta.videoId }
             val fresh = lost.distinctBy { it.videoId }
-                .filter { it.videoId !in have && !_downloaded.value.containsKey(it.videoId) && it.title != Downloader.PLACEHOLDER_TITLE && inLibrary(lib, it) == null }
+                .filter { it.videoId !in have && !_downloaded.value.containsKey(it.videoId) && it.title != Downloader.PLACEHOLDER_TITLE && !inLibrary(it) }
                 .map { DeletedSong(it, now) }
             if (fresh.isNotEmpty()) _deleted.value = (fresh + _deleted.value).take(MAX_DELETED)
             deletedSeeded = true
@@ -285,7 +314,7 @@ object DownloadManager {
 
     /** Files were deleted from the phone inside LToTS (the Duplicates view): catch up at once. */
     fun onLibraryFilesDeleted() {
-        _libraryVersion.value++
+        libraryChanged()
         scope.launch { runCatching { pruneMissing() } }
     }
 
@@ -320,7 +349,8 @@ object DownloadManager {
     fun enqueue(songs: List<TrackMeta>, sourcePlaylist: String? = null, anyway: Boolean = false, bringBack: Boolean = true): Int {
         // Re-check files the index thinks we have (the user may have deleted them).
         val claimed = songs.mapNotNull { s -> _downloaded.value[s.videoId]?.let { s.videoId to it } }
-        val missing = claimed.filter { !fileExists(it.second) }.map { it.first }
+        val lost = if (claimed.isEmpty()) emptySet() else missingFiles(claimed.map { it.second })
+        val missing = claimed.filter { it.second in lost }.map { it.first }
         if (missing.isNotEmpty()) synchronized(lock) { _downloaded.value = _downloaded.value - missing.toSet() }
         val deletedIds = if (bringBack) emptySet() else _deleted.value.mapTo(HashSet()) { it.meta.videoId }
         var fresh = songs.distinctBy { it.videoId }.filter { !isDownloaded(it.videoId) && !isQueued(it.videoId) && it.videoId !in deletedIds }
@@ -536,7 +566,7 @@ object DownloadManager {
                 it.copy(meta = result.meta, state = TaskState.DONE, progress = 1f, finishedAt = System.currentTimeMillis(),
                     savedUri = result.uri.toString(), qualityNote = result.qualityNote)
             }
-            _libraryVersion.value++
+            libraryChanged()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: YoutubeDL.CanceledException) {
@@ -554,6 +584,9 @@ object DownloadManager {
             processIds.remove(task.id)
             synchronized(running) { running.remove(task.id) }
             pump()
+            // The engine has been in use and has nothing left to do: once a week it's brought up to date
+            // now. (Never while songs download: that replaces yt-dlp's file.)
+            if (!_paused.value && !hasWork() && Engine.state.value.ready) scope.launch { runCatching { Engine.autoUpdateIfDue() } }
         }
     }
 

@@ -184,7 +184,12 @@ fun AppRoot() {
     // background like the panels do.
     val visualizerShown = cfg.visualizerFps > 0 &&
         (overlay == Overlay.EQ || (overlay == null && tab == Tab.PLAYER && player.hasMedia && !historyOpen))
-    val bendPage = full && !visualizerShown
+    // Nor on Look, where every step of a slider draws the whole page again.
+    val lookShown = overlay == null && tab == Tab.PROFILE && lookOpen
+    val bendPage = full && !visualizerShown && !lookShown
+    // Smoothness on Light draws no glass, and on the AMOLED themes there's only black behind it: no need
+    // to keep a picture of the background as big as the screen.
+    val backgroundUsed = !(effects == com.ltots.app.data.Effects.LIGHT && cfg.pureBlack)
 
     // Swiping between tabs: a setting (Profile > Look > Pages), and always off with gesture
     // navigation, whose back gesture owns the screen's edges.
@@ -345,7 +350,7 @@ fun AppRoot() {
         CompositionLocalProvider(LocalBackdrop provides backdrop, LocalBottomChrome provides chrome, LocalEffects provides effects, LocalTopInset provides top) {
           Box(Modifier.fillMaxSize().then(if (bendPage) Modifier.layerBackdrop(pageBackdrop) else Modifier)) {
             // The glass panels on the pages refract this layer.
-            AppBackground(artwork, Modifier.fillMaxSize().layerBackdrop(backdrop))
+            AppBackground(artwork, Modifier.fillMaxSize().then(if (backgroundUsed) Modifier.layerBackdrop(backdrop) else Modifier))
             // The pages reach up under the status bar, which stays transparent; each page leaves
             // room for it at its top (topInset()). A camera cutout at the side (landscape,
             // some phones) is kept clear here. Every vertical scroll on any page passes the
@@ -407,6 +412,9 @@ fun AppRoot() {
                                         onOpenSound = { CrashReport.step("open SOUND"); overlay = Overlay.SOUND },
                                         onOpenRooms = { CrashReport.step("open ROOMS (from Playing)"); overlay = Overlay.ROOMS },
                                         showHistory = historyOpen, onShowHistory = { historyOpen = it },
+                                        // The pager builds this page while Library or Get is on screen: it does
+                                        // nothing until it's the one that's shown.
+                                        active = pager.currentPage == Tab.PLAYER.ordinal && overlay == null,
                                     )
                                     Tab.DOWNLOADS -> DownloadsScreen(player, onOpenPlayer = { goTo(Tab.PLAYER, "from Get") })
                                     Tab.PROFILE -> ProfileTab(artwork, lookOpen, onOpenRooms = { CrashReport.step("open ROOMS (from Profile)"); overlay = Overlay.ROOMS }) { look ->

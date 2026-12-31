@@ -8,6 +8,7 @@ import com.ltots.app.data.LocalLibrary
 import com.ltots.app.data.PlayStats
 import com.ltots.app.data.Store
 import com.ltots.app.data.Track
+import com.ltots.app.data.attempt
 import com.ltots.app.download.DownloadManager
 import com.ltots.app.download.Suggestions
 import com.ltots.app.download.TaskState
@@ -27,9 +28,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -94,8 +93,10 @@ object Recommender {
     val loading: StateFlow<Boolean> = _loading
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
-    private val lock = Mutex()
-    @Volatile private var stale = false
+    private val refresh = Refresh("recommendations")
+    /** Goes up with [invalidate]; the picks are stale until they were built for the latest. */
+    @Volatile private var wanted = 0
+    @Volatile private var builtFor = 0
     private var loadedFrom: String? = null
 
     private fun feedFile() = Store.userFile("recommendations.json")
@@ -103,7 +104,7 @@ object Recommender {
     private fun idsFile() = File(Store.rootDir, "yt_ids.json")
 
     /** Forget the current picks (signed in/out, history cleared): the next load builds new ones. */
-    fun invalidate() { stale = true }
+    fun invalidate() { wanted++; refresh.forgetFailure() }
 
     // ---- feedback ----------------------------------------------------------------------------
 
@@ -140,38 +141,64 @@ object Recommender {
 
     // ---- loading -----------------------------------------------------------------------------
 
-    /** Shows the saved picks at once, then builds new ones when they're old (or [force]). */
-    suspend fun load(context: Context, force: Boolean = false) = withContext(Dispatchers.IO) {
-        if (loadedFrom != feedFile().path) {
-            loadedFrom = feedFile().path
-            _feed.value = runCatching { readFeed(JSONObject(feedFile().readText())) }.getOrNull()
-        }
+    /**
+     * Shows the saved picks at once, then builds new ones when they're old (or [force]): once the page has
+     * been there for a moment, and to the end even if it goes meanwhile (see [Refresh]).
+     */
+    suspend fun load(context: Context, force: Boolean = false) {
+        withContext(Dispatchers.IO) { showSaved() }
         val f = _feed.value
         // (Signing in or out by hand makes them stale, see [invalidate].)
-        if (!force && !stale && f != null && System.currentTimeMillis() - f.builtAt < MAX_AGE_MS) return@withContext
-        if (lock.isLocked) return@withContext
-        lock.withLock {
-            _loading.value = true
-            _error.value = null
-            try {
-                val built = build(context, force)
-                stale = false
-                _feed.value = built
-                Store.writeLater(feedFile()) { writeFeed(built).toString() }
-            } catch (e: NothingYet) {
-                _error.value = if (_feed.value == null) "Play or download a few songs and recommendations show up here." else null
-            } catch (e: Exception) {
-                _error.value = if (_feed.value == null) "Couldn't load recommendations. Check your connection and tap ↻." else null
-            } finally {
-                _loading.value = false
+        if (!force && wanted == builtFor && f != null && System.currentTimeMillis() - f.builtAt < MAX_AGE_MS) return
+        val app = context.applicationContext
+        // (Signed in while picks were being made without the account: once more, with it.)
+        if (!refresh.run(force) { rebuild(app, force) } && force && wanted != builtFor) refresh.run(true) { rebuild(app, true) }
+    }
+
+    @Synchronized
+    private fun showSaved() {
+        if (loadedFrom == feedFile().path) return
+        loadedFrom = feedFile().path
+        _feed.value = runCatching { readFeed(JSONObject(feedFile().readText())) }.getOrNull()
+    }
+
+    /** Builds new picks, shows and saves them. False if there was nothing to be had. */
+    private suspend fun rebuild(context: Context, force: Boolean): Boolean {
+        _loading.value = true
+        _error.value = null
+        val round = wanted
+        // (Another user may take over while this is going on: it's saved for the one it was made for.)
+        val file = feedFile()
+        try {
+            val built = build(context, force)
+            // Offline, every single request fails and the rows come out empty: that's no answer.
+            if (built.shelves.isEmpty()) {
+                _error.value = if (_feed.value == null) NOT_REACHED else null
+                return false
             }
+            builtFor = round
+            if (file.path == feedFile().path) _feed.value = built
+            Store.writeLater(file) { writeFeed(built).toString() }
+            return true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: NothingYet) {
+            _error.value = if (_feed.value == null) "Play or download a few songs and recommendations show up here." else null
+            return true // (Asked nobody anything: no reason to wait until the first song is played.)
+        } catch (e: Exception) {
+            _error.value = if (_feed.value == null) NOT_REACHED else null
+            return false
+        } finally {
+            _loading.value = false
         }
     }
+
+    private const val NOT_REACHED = "Couldn't load recommendations. Check your connection and tap ↻."
 
     private suspend fun build(context: Context, force: Boolean = false): HomeFeed = coroutineScope {
         ListenHistory.ensureLoaded()
         val history = ListenHistory.items.value
-        val library = runCatching { LocalLibrary.loadSongs(context) }.getOrDefault(emptyList())
+        val library = attempt { LocalLibrary.loadSongs(context) }.getOrDefault(emptyList())
         val plays = PlayStats.plays.value
         val fb = feedback()
         val settings = AudioEngine.settings.value
@@ -179,11 +206,11 @@ object Recommender {
 
         // YouTube Music, when signed in: its history adds seeds, its home adds shelves.
         val signed = YtmAccount.signedIn
-        val ytHome = if (signed) async { runCatching { InnerTube.home() }.getOrDefault(emptyList()) } else null
-        val ytHistory = if (signed) runCatching { InnerTube.history() }.getOrDefault(emptyList()) else emptyList()
+        val ytHome = if (signed) async { attempt { InnerTube.home() }.getOrDefault(emptyList()) } else null
+        val ytHistory = if (signed) attempt { InnerTube.history() }.getOrDefault(emptyList()) else emptyList()
         // The accounts the user signed in to: YouTube Music likes, playlists, subscriptions and
         // saved albums; Instagram's saved and liked reels; songs found with the song finder.
-        val account = runCatching { AccountTaste.load(context, force) }.getOrDefault(AccountTaste.Signals())
+        val account = attempt { AccountTaste.load(context, force) }.getOrDefault(AccountTaste.Signals())
 
         // 1. Taste: seed songs and how much the user likes each artist.
         val now = System.currentTimeMillis()
@@ -195,7 +222,7 @@ object Recommender {
             Seed(it.videoId?.let { v -> "yt:$v" } ?: Suggestions.key(it.title, it.artist), it.title, it.artist, it.weight, videoId = it.videoId)
         }
         // What they've played most of all time, imported plays (Spotify, Last.fm…) included.
-        val allTime = runCatching { com.ltots.app.data.ListenStats.summary(null).songs.take(40) }.getOrDefault(emptyList())
+        val allTime = attempt { com.ltots.app.data.ListenStats.summary(null).songs.take(40) }.getOrDefault(emptyList())
         val topMs = allTime.firstOrNull()?.ms?.takeIf { it > 0 }?.toDouble() ?: 1.0
         val fromStats = allTime.map { Seed(it.key, it.title, it.artist, 0.3 * (it.ms / topMs)) }
         val all = Taste.combine(local + downloads + fromYt + fromAccounts + fromStats)
@@ -212,8 +239,8 @@ object Recommender {
         val radios = seeds.map { s ->
             async {
                 gate.withPermit {
-                    val vid = s.videoId ?: ids[s.key] ?: runCatching { resolve(s) }.getOrNull()?.also { ids[s.key] = it }
-                    s to (vid?.let { v -> runCatching { InnerTube.radio(v) }.getOrDefault(emptyList()) } ?: emptyList())
+                    val vid = s.videoId ?: ids[s.key] ?: attempt { resolve(s) }.getOrNull()?.also { ids[s.key] = it }
+                    s to (vid?.let { v -> attempt { InnerTube.radio(v) }.getOrDefault(emptyList()) } ?: emptyList())
                 }
             }
         }.awaitAll()
@@ -245,10 +272,10 @@ object Recommender {
             }
         }
         // AI: the sound of what the user's been playing.
-        val vibes = runCatching { AiVibes.vibes(context, history, library, now) }.getOrDefault(emptyList())
+        val vibes = attempt { AiVibes.vibes(context, history, library, now) }.getOrDefault(emptyList())
         val vibeSongs = vibes.map { v ->
             async {
-                gate.withPermit { v to runCatching { searchSongs("${v.label} songs") }.getOrDefault(emptyList()).filterNot(::skip) }
+                gate.withPermit { v to attempt { searchSongs("${v.label} songs") }.getOrDefault(emptyList()).filterNot(::skip) }
             }
         }.awaitAll()
         for ((v, songs) in vibeSongs) songs.forEachIndexed { rank, s ->
@@ -287,10 +314,10 @@ object Recommender {
             val list = songs.distinctBy { it.videoId }.take(SHELF_SIZE).map { RecSong(it, 0.0, reason) }
             if (list.size >= 3) shelves += Shelf(id, small, big, Shelf.Kind.BECAUSE, list)
         }
-        suspend fun songsFor(q: String): List<YtSong> = gate.withPermit { runCatching { searchSongs(q) }.getOrDefault(emptyList()) }.filterNot(::skip)
+        suspend fun songsFor(q: String): List<YtSong> = gate.withPermit { attempt { searchSongs(q) }.getOrDefault(emptyList()) }.filterNot(::skip)
         // Videos too (long mixes, live performances), not only songs.
         suspend fun anythingFor(q: String): List<YtSong> = gate.withPermit {
-            runCatching { InnerTube.search(q).sections.flatMap { it.items }.filterIsInstance<YtSong>() }.getOrDefault(emptyList())
+            attempt { InnerTube.search(q).sections.flatMap { it.items }.filterIsInstance<YtSong>() }.getOrDefault(emptyList())
         }.filterNot(::skip)
         fun isBy(s: YtSong, artist: String) = s.artists.any { SongMatch.artistMatch(artist, it.name) >= 0.8 }
 
@@ -373,14 +400,14 @@ object Recommender {
     private suspend fun searchSongs(q: String): List<YtSong> {
         val r = InnerTube.search(q)
         val songsChip = r.chips.firstOrNull { it.text.equals("Songs", true) }?.params
-        val songs = songsChip?.let { p -> runCatching { InnerTube.search(q, p).sections.flatMap { it.items }.filterIsInstance<YtSong>() }.getOrNull() }.orEmpty()
+        val songs = songsChip?.let { p -> attempt { InnerTube.search(q, p).sections.flatMap { it.items }.filterIsInstance<YtSong>() }.getOrNull() }.orEmpty()
         return (songs + r.sections.flatMap { it.items }.filterIsInstance<YtSong>()).filter { !it.isVideo }.distinctBy { it.videoId }
     }
 
     /** Songs for a mood chip ("Energize", "Relax"…), leaning towards the artists the user plays. */
     suspend fun mood(context: Context, mood: String): List<RecSong> = withContext(Dispatchers.IO) {
         ListenHistory.ensureLoaded()
-        val library = runCatching { LocalLibrary.loadSongs(context) }.getOrDefault(emptyList())
+        val library = attempt { LocalLibrary.loadSongs(context) }.getOrDefault(emptyList())
         val love = Taste.artistAffinity(Taste.seeds(ListenHistory.items.value, PlayStats.plays.value, library, System.currentTimeMillis()))
         val onPhone = library.mapTo(HashSet()) { Suggestions.key(it.title, it.artist.takeIf { a -> a != Track.UNKNOWN }) }
         val fb = feedback()

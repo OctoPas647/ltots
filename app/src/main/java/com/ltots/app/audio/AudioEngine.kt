@@ -89,8 +89,8 @@ object AudioEngine : SoundSource {
 
     /**
      * True while the processor plays the song but LToTS has nothing to do with it, so the decoded
-     * sound goes straight past its stages ([LToTSProcessorChain]). Like [direct], there's no signal
-     * for the live view then.
+     * sound goes on untouched ([LToTSProcessorChain]) and nobody looks at it either. Once a live view
+     * opens it's false: the samples are copied for it on their way, the song isn't decoded again.
      */
     private val _passedBy = MutableStateFlow(false)
     val passedBy: StateFlow<Boolean> = _passedBy
@@ -158,6 +158,9 @@ object AudioEngine : SoundSource {
         EfficiencyCores.init(appContext)
         eqProcessor.drivesCores = true
         timePitch.drivesCores = true
+        // Nothing may be coming through the EQ stage to notice a change by itself (the audio chip plays).
+        EfficiencyCores.poke = ::pokeAudioThread
+        tap.onWatched = { visualsFollow() }
         // The power governor, straight from the screen-off broadcast (before any coroutine runs):
         // non-essential DSP stops, the buffers grow, the audio thread moves to the efficiency cores.
         ScreenState.init(appContext)
@@ -196,6 +199,7 @@ object AudioEngine : SoundSource {
         }
         takeSettings(Store.loadSettings())
         defaultEq.value = Store.loadDefaultEq()
+        syncPhoneEq()
         val item = _player.value?.currentMediaItem
         if (item != null) onSongChanged(item) else _songProfile.value = _songKey.value?.let { Store.loadProfile(it) }
         if (!settings.value.perSongPitchSpeed) {
@@ -265,7 +269,7 @@ object AudioEngine : SoundSource {
 
     fun buildPlayer(context: Context): ExoPlayer {
         check(!remote) { "The player lives in ${AppProcess.PLAYBACK_SUFFIX}, not in the screen's process" }
-        val chain = LToTSProcessorChain(eqProcessor, timePitch, outputStage, chainNeeds) { _passedBy.value = it }.also { playerChain = it }
+        val chain = LToTSProcessorChain(eqProcessor, timePitch, outputStage, chainNeeds) { showPassedBy(untouched = it) }.also { playerChain = it }
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
                 context: Context,
@@ -343,6 +347,7 @@ object AudioEngine : SoundSource {
             override fun onAudioSessionIdChanged(audioSessionId: Int) = syncPhoneEq()
         })
         _player.value = p
+        pokeAudioThread()
         onSongChanged(p.currentMediaItem)
         applySpeedToPlayer()
         syncPhoneEq()
@@ -406,6 +411,7 @@ object AudioEngine : SoundSource {
     fun releasePlayer() {
         directJob?.cancel()
         logJob?.cancel()
+        phoneEqRest?.cancel()
         phoneEq.release()
         phoneEqHandles = false
         _batteryEqActive.value = false
@@ -422,6 +428,27 @@ object AudioEngine : SoundSource {
         _passedBy.value = false
         syncClock()
         coresFollow()
+    }
+
+    /**
+     * Whether the sound passes by with nobody looking: known when the output is set up ([untouched]),
+     * and followed when a live view comes or goes. Any thread.
+     */
+    private fun showPassedBy(untouched: Boolean) {
+        if (remote) return
+        _passedBy.value = untouched && !tap.watching
+    }
+
+    /** A live view came or went, or the screen did. (Without a player there's nothing to say about its sound.) */
+    private fun visualsFollow() {
+        playerChain?.let { showPassedBy(it.eqBypassed) }
+        suspendUnused()
+    }
+
+    /** Has the player's own thread look at [EfficiencyCores] now, whether any sound comes through LToTS or not. */
+    private fun pokeAudioThread() {
+        val looper = _player.value?.playbackLooper ?: return
+        if (looper.thread.isAlive) android.os.Handler(looper).post { EfficiencyCores.onAudioThread() }
     }
 
     /** The audio thread's power hints are for while LToTS works on sound that's playing, and only then. */
@@ -562,6 +589,7 @@ object AudioEngine : SoundSource {
         _songUri.value = uriOf(item)
         val prof = key?.let { Store.loadProfile(it) }
         _songProfile.value = prof
+        syncPhoneEq()
         if (settings.value.perSongPitchSpeed) {
             _pitchCents.value = prof?.pitchCents ?: 0
             _speed.value = prof?.speed ?: 1f
@@ -595,6 +623,7 @@ object AudioEngine : SoundSource {
             Store.saveDefaultEq(updated)
             if (remote) PlaybackBridge.defaultEq(updated)
         }
+        syncPhoneEq()
         edited()
         updateDirect(settle = true)
     }
@@ -772,6 +801,7 @@ object AudioEngine : SoundSource {
 
     internal fun defaultEqFromScreen(eq: EqState) {
         defaultEq.value = eq
+        syncPhoneEq()
         edited()
         updateDirect(settle = true)
     }
@@ -781,6 +811,7 @@ object AudioEngine : SoundSource {
         if (key == _songKey.value) {
             _songProfile.value = p
             if (settings.value.perSongPitchSpeed) showPitchSpeed()
+            syncPhoneEq()
         }
         // As in [commit]: out of direct playback before a new speed reaches the player.
         updateDirect(settle = true)
@@ -842,36 +873,58 @@ object AudioEngine : SoundSource {
 
     // ---- Battery EQ (the phone's own EQ) ---------------------------------------------------
 
-    /** True while the phone's EQ is shaping the sound instead of LToTS's (read on the audio thread). */
+    /**
+     * True while the EQ is the phone's to play instead of LToTS's (read on the audio thread). While
+     * it's flat the phone's EQ isn't on the audio at all, but it's there for the first song or edit
+     * that needs it, so the audio chip may keep playing.
+     */
     @Volatile private var phoneEqHandles = false
 
-    /** True while Battery EQ is on and the phone's EQ is doing the work. */
+    /** True while Battery EQ is on and the EQ is left to the phone. */
     private val _batteryEqActive = MutableStateFlow(false)
     val batteryEqActive: StateFlow<Boolean> = _batteryEqActive
+
+    private var phoneEqRest: Job? = null
+
+    /** A flat EQ lets go of the phone's after this long: not at every pass of a slider through the middle. */
+    private const val PHONE_EQ_REST_MS = 1_500L
 
     /**
      * Battery EQ: hand the EQ to the phone's own EQ (fitted to its few bands), so nothing in
      * LToTS needs to touch the sound and the audio chip can keep playing by itself. If the
-     * phone's EQ can't be used, LToTS's own EQ simply carries on.
+     * phone's EQ can't be used, LToTS's own EQ simply carries on. With a flat EQ no effect is
+     * put on the audio: the mere presence of one keeps the music off the chip on some phones.
      */
     private fun syncPhoneEq() {
-        if (!initialized) return
+        if (!initialized || remote) return
         val p = _player.value
         val wanted = (settings.value.batteryEq || leanEq == ScreenOffEq.FIVE_BAND) && p != null
-        val ready = wanted && phoneEq.attach(p!!.audioSessionId)
+        // (Not [effectiveEq], which follows a moment later.)
+        val eq = _songProfile.value?.eq ?: defaultEq.value
+        val flat = EqMath.isNeutral(eq)
+        phoneEqRest?.cancel()
+        val ready = wanted && !flat && phoneEq.attach(p.audioSessionId)
         if (ready) phoneEq.layout?.let { layout ->
             val useBass = settings.value.bassBoostHelp && !bassBlocksChip && phoneEq.bassAvailable
             if (useBass) {
-                val (levels, bass) = BatteryEqFit.fitWithBass(effectiveEq.value, layout)
+                val (levels, bass) = BatteryEqFit.fitWithBass(eq, layout)
                 phoneEq.apply(levels)
                 applyBassChecked(bass)
             } else {
-                phoneEq.apply(BatteryEqFit.fit(effectiveEq.value, layout))
+                phoneEq.apply(BatteryEqFit.fit(eq, layout))
                 phoneEq.applyBass(0f)
             }
         }
         if (!wanted) phoneEq.release(off = true)
-        val handles = ready && phoneEq.status.value is PhoneEq.Status.Ready
+        else if (flat) {
+            if (phoneEq.attached) {
+                // Silent at once, gone in a moment.
+                phoneEq.layout?.let { phoneEq.apply(FloatArray(it.bandCount)) }
+                phoneEq.applyBass(0f)
+                phoneEqRest = scope.launch { delay(PHONE_EQ_REST_MS); phoneEq.rest() }
+            } else phoneEq.rest()
+        }
+        val handles = wanted && if (flat) phoneEq.status.value !is PhoneEq.Status.Unavailable else ready && phoneEq.status.value is PhoneEq.Status.Ready
         if (handles != phoneEqHandles) {
             phoneEqHandles = handles
             _batteryEqActive.value = handles
@@ -1083,10 +1136,11 @@ object AudioEngine : SoundSource {
      *  - **Buffers** (Kotlin + native): long whenever LToTS isn't on screen (nothing can change
      *    the sound then), so the processor wakes several times less often and works in bigger
      *    blocks when it does.
-     *  - **Non-essential DSP**: with the screen off the live spectrum and beat analysis are
-     *    suspended at the native level, and the audio thread stops copying audio for them
-     *    (beat analysis keeps going while charging: that's when library prep runs).
-     *  - **Cores**: background playback runs on the efficiency cores.
+     *  - **Non-essential DSP**: the live spectrum is suspended at the native level whenever no
+     *    visualizer is on screen, and with the screen off beat analysis is too (it keeps going
+     *    while charging: that's when library prep runs) and the audio thread stops copying audio.
+     *  - **Cores**: background playback runs on the efficiency cores, whether the sound comes
+     *    through LToTS's stages or not.
      */
     private fun applyPowerState() {
         val screenOn = ScreenState.screenOn.value
@@ -1094,11 +1148,14 @@ object AudioEngine : SoundSource {
         ScreenOffBuffer.setLong(background)
         EfficiencyCores.setEfficient(background)
         tap.suspended = !screenOn
+        visualsFollow()
+    }
+
+    /** The live spectrum's native half runs only while a view is on screen and lit; beat analysis also with the screen off, charging. */
+    private fun suspendUnused() {
         var mask = 0
-        if (!screenOn) {
-            mask = mask or NativeDsp.SUSPEND_VISUALS
-            if (!ScreenState.charging.value) mask = mask or NativeDsp.SUSPEND_BEATS
-        }
+        if (!tap.watching) mask = mask or NativeDsp.SUSPEND_VISUALS
+        if (!ScreenState.screenOn.value && !ScreenState.charging.value) mask = mask or NativeDsp.SUSPEND_BEATS
         NativeDsp.suspendNonEssential(mask)
     }
 

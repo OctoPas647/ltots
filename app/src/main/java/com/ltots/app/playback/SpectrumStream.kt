@@ -188,7 +188,7 @@ internal class SpectrumStream {
         private const val CLOCK_MS = 1_000L
 
         fun write(p: Parcel, f: SpectrumFrame, pre: Boolean, wave: Boolean) {
-            p.writeInt((if (pre) 1 else 0) or (if (wave) 2 else 0))
+            p.writeInt((if (pre) 1 else 0) or (if (wave) 2 else 0) or (if (f.live) 0 else 4))
             p.writeFloat(f.peak)
             p.writeFloatArray(f.post)
             if (pre) p.writeFloatArray(f.pre)
@@ -198,6 +198,7 @@ internal class SpectrumStream {
         /** Reads into [f]; throws if it's for another number of bands. */
         fun read(p: Parcel, f: SpectrumFrame) {
             val what = p.readInt()
+            f.live = what and 4 == 0
             f.peak = p.readFloat()
             p.readFloatArray(f.post)
             if (what and 1 != 0) p.readFloatArray(f.pre) else f.post.copyInto(f.pre)
@@ -256,10 +257,12 @@ internal class RemoteSpectrum(override val bands: Int) : Spectrum {
                 newest.pre.copyInto(frame.pre)
                 if (wave) { newest.waveMin.copyInto(frame.waveMin); newest.waveMax.copyInto(frame.waveMax) }
                 frame.peak = newest.peak
+                frame.live = newest.live
                 return frame
             }
         }
         frame.decay(kotlin.math.exp(-dt / 0.09f))
+        frame.live = !playing
         return frame
     }
 

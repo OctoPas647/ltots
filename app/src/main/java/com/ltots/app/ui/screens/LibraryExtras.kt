@@ -148,7 +148,9 @@ internal fun LibraryScanBar(songs: List<Track>, all: List<Track>, noGenreYet: In
     val lookingUp by GenreFinder.busy.collectAsStateWithLifecycle()
     val listening by SongKinds.progress.collectAsStateWithLifecycle()
     val verdicts by SongKinds.verdicts.collectAsStateWithLifecycle()
-    val unsure = remember(all, verdicts, ai) { SongKinds.unheard(all, verdicts, ai).size }
+    val unsure by androidx.compose.runtime.produceState(0, all, verdicts, ai) {
+        value = kotlinx.coroutines.withContext(Dispatchers.Default) { SongKinds.unheard(all, verdicts, ai).size }
+    }
     if (noGenreYet == 0 && unsure == 0 && !lookingUp && listening == null) return
     Row(
         Modifier.fillMaxWidth().padding(bottom = 6.dp).horizontalScroll(rememberScrollState()),

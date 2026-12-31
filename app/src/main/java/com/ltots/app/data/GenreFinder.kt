@@ -69,11 +69,25 @@ object GenreFinder {
     fun apply(tracks: List<Track>, genres: Map<Long, String>): List<Track> =
         if (genres.isEmpty()) tracks else tracks.map { t -> genres[t.id]?.takeIf { it != t.genre }?.let { t.copy(genre = it) } ?: t }
 
-    /** Shows the genres found earlier for [tracks] (and the files' own tags): from the phone, nothing is looked up. */
-    suspend fun showKnown(tracks: List<Track>) = withContext(Dispatchers.IO) {
-        load()
-        publish(tracks)
+    /**
+     * Shows the genres found earlier for [tracks] (and the files' own tags): from the phone, nothing is
+     * looked up. The same library again, with nothing found since: it's all shown already.
+     */
+    suspend fun showKnown(tracks: List<Track>) {
+        if (shown.let { it != null && it.first === tracks && it.second == version }) return
+        withContext(Dispatchers.IO) {
+            load()
+            publish(tracks)
+        }
     }
+
+    /** Goes up with everything the databases say. */
+    @Volatile private var version = 0
+    /** The library whose genres are shown, and the [version] they're from. */
+    @Volatile private var shown: Pair<List<Track>, Int>? = null
+    /** How many times the genres of a library were worked out. (For tests.) */
+    @Volatile internal var published = 0
+        private set
 
     private fun load() {
         synchronized(cache) {
@@ -114,6 +128,7 @@ object GenreFinder {
                                 runCatching { lookup(SongMatch.mainArtist(t.artist), Ranking.baseTitle(t.title)) }
                                     .onSuccess { f ->
                                         synchronized(cache) {
+                                            version++
                                             cache[k] = f.genre ?: ""
                                             f.rank?.let { ranks[k] = it }
                                         }
@@ -140,21 +155,34 @@ object GenreFinder {
         runCatching { Store.writeFileNow(file(), json) }
     }
 
+    @Synchronized
     private fun publish(tracks: List<Track>) {
-        val known = synchronized(cache) { HashMap(cache) }
-        val r = synchronized(cache) { HashMap(ranks) }
-        _genres.value = pick(tracks, known)
-        _missing.value = tracks.mapNotNullTo(HashSet()) { key(it) }.count { it !in known }
-        _popularity.value = tracks.mapNotNull { t -> key(t)?.let { r[it] }?.let { t.id to it } }.toMap()
+        // Each song's key, once: it takes a good look at its name.
+        val keys = arrayOfNulls<String>(tracks.size)
+        for (i in tracks.indices) keys[i] = key(tracks[i])
+        val wanted = keys.filterNotNullTo(HashSet())
+        val known = HashMap<String, String>()
+        val popular = HashMap<Long, Int>()
+        val at: Int
+        synchronized(cache) {
+            at = version
+            for (k in wanted) cache[k]?.let { known[k] = it }
+            for (i in tracks.indices) keys[i]?.let { ranks[it] }?.let { popular[tracks[i].id] = it }
+        }
+        _genres.value = pick(tracks, known, keys)
+        _missing.value = wanted.size - known.size
+        _popularity.value = popular
+        shown = tracks to at
+        published++
     }
 
     /**
      * The genre for each of [tracks]: the database's ([known], by [key]), else what most of
-     * the artist's other songs are, else the file's tag.
+     * the artist's other songs are, else the file's tag. [keys]: the tracks' own, where they're known.
      */
-    internal fun pick(tracks: List<Track>, known: Map<String, String>): Map<Long, String> {
+    internal fun pick(tracks: List<Track>, known: Map<String, String>, keys: Array<String?>? = null): Map<Long, String> {
         val fromDb = HashMap<Long, String>()
-        for (t in tracks) key(t)?.let { known[it] }?.takeIf { it.isNotBlank() }?.let { fromDb[t.id] = it }
+        for ((i, t) in tracks.withIndex()) (if (keys != null) keys[i] else key(t))?.let { known[it] }?.takeIf { it.isNotBlank() }?.let { fromDb[t.id] = it }
         // Each artist's most common family, and its most common genre name within that family.
         val byArtist = HashMap<String, String>()
         tracks.filter { it.id in fromDb }
@@ -168,7 +196,7 @@ object GenreFinder {
         val out = HashMap<Long, String>()
         for (t in tracks) {
             val g = fromDb[t.id]
-                ?: byArtist[SongMatch.norm(SongMatch.mainArtist(t.artist))].takeIf { t.artist != Track.UNKNOWN }
+                ?: (if (byArtist.isEmpty() || t.artist == Track.UNKNOWN) null else byArtist[SongMatch.norm(SongMatch.mainArtist(t.artist))])
                 ?: SongSorter.genreName(t.genre)?.takeIf { !it.equals("other", true) && !it.equals("music", true) && !it.equals("unknown", true) }
             if (g != null) out[t.id] = g
         }

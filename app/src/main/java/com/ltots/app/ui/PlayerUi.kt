@@ -23,7 +23,9 @@ import com.ltots.app.data.LocalLibrary
 import com.ltots.app.data.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Compose-friendly snapshot of the player, kept up to date from the media controller. */
 @Stable
@@ -42,6 +44,8 @@ class PlayerUi {
     var bufferedFraction by mutableFloatStateOf(0f)
     var shuffle by mutableStateOf(false)
     var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
+    /** Goes up whenever the song jumps to another place (a seek, another song), for who times things by it. */
+    var jumps by mutableIntStateOf(0)
 
     fun refresh() {
         val c = controller ?: return
@@ -81,6 +85,9 @@ class PlayerUi {
     }
 }
 
+/** How often the position is looked at while LToTS rests untouched. */
+private const val RESTING_POLL_MS = 1_000L
+
 @Composable
 fun rememberPlayerUi(controller: MediaController?): PlayerUi {
     val ui = remember { PlayerUi() }
@@ -92,7 +99,10 @@ fun rememberPlayerUi(controller: MediaController?): PlayerUi {
             return@DisposableEffect onDispose { }
         }
         val listener = object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) = ui.refresh()
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) ui.jumps++
+                ui.refresh()
+            }
         }
         controller.addListener(listener)
         ui.refresh()
@@ -105,7 +115,9 @@ fun rememberPlayerUi(controller: MediaController?): PlayerUi {
         while (true) {
             awaitOnScreen(lifecycle)
             ui.controller?.let { ui.positionMs = it.currentPosition; ui.bufferedFraction = it.bufferedPercentage / 100f }
-            delay(if (ui.isPlaying) 250 else 700)
+            // Resting (nobody has touched the screen for a while): once a second, until a touch.
+            if (ScreenRest.resting.value) withTimeoutOrNull(RESTING_POLL_MS) { ScreenRest.resting.first { !it } }
+            else delay(if (ui.isPlaying) 250 else 700)
         }
     }
     return ui

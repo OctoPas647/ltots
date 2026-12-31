@@ -15,6 +15,7 @@ import androidx.media3.common.MediaMetadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import java.util.Locale
 
@@ -52,8 +53,9 @@ data class Track(
      * song keeps its settings when it later comes from YouTube Music instead of a local file.
      */
     val profileKey: String
-        get() = if (artist.isBlank() || artist == UNKNOWN) "local:$id"
-        else "song:${norm(artist)}|${norm(title)}"
+        get() = keyMemo ?: (if (artist.isBlank() || artist == UNKNOWN) "local:$id" else "song:${norm(artist)}|${norm(title)}").also { keyMemo = it }
+    /** (Every list of songs is matched up by it, again and again. Always the same answer, so it doesn't matter who's first.) */
+    private var keyMemo: String? = null
 
     val qualityLabel: String?
         get() {
@@ -90,15 +92,18 @@ data class Track(
         const val KIND_ALARM = 16
         const val KIND_PODCAST = 32
         const val KIND_AUDIOBOOK = 64
-        private fun norm(s: String) = s.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
+        private fun norm(s: String) = s.lowercase(Locale.ROOT).replace(NOT_WORD, " ").trim()
     }
 }
 
 object LocalLibrary {
     @Volatile private var cache: List<Track>? = null
+    /** Something changed since [cache] was read, or while it was being read. */
     @Volatile private var stale = true
-    @Volatile private var cachedVersion = Int.MIN_VALUE
     private var watching = false
+    /** Held while Android is asked: everyone else who wants the library then waits for the same answer. */
+    private val reading = kotlinx.coroutines.sync.Mutex()
 
     /** The last loaded library (to show instantly when the Library tab opens again). */
     fun cached(): List<Track>? = cache
@@ -110,25 +115,32 @@ object LocalLibrary {
      * The phone's songs: [load] without recordings, voice notes, ringtones and other audio
      * that isn't music (see [SongKinds]). What waveforms, lyrics, moods and suggestions use.
      */
-    suspend fun loadSongs(context: Context, version: Int = 0): List<Track> {
+    suspend fun loadSongs(context: Context): List<Track> = withContext(Dispatchers.Default) {
         SongKinds.load()
-        return SongKinds.songs(load(context, version))
+        SongKinds.songs(load(context))
     }
 
     /**
-     * The phone's music. Kept in memory and only read again from Android's media database when
-     * something actually changed there (or [version] changes, e.g. after a download), instead
-     * of every time the Library tab is opened.
+     * What's in memory is out of date: songs were downloaded or deleted, or LToTS may read them only now.
+     * (Android says so itself as well, a moment later.) The next [load] reads them again.
      */
-    suspend fun load(context: Context, version: Int = 0): List<Track> {
-        val c = cache
-        if (c != null && !stale && version == cachedVersion) return c
-        watch(context)
-        stale = false // cleared before reading, so a change during the read marks it again
-        val fresh = try { query(context) } catch (e: Throwable) { stale = true; throw e }
-        cache = fresh
-        cachedVersion = version
-        return fresh
+    fun invalidate() { stale = true }
+
+    /**
+     * The phone's music. Kept in memory and only read again from Android's media database when
+     * something actually changed there ([invalidate]), instead of every time the Library tab is
+     * opened. Whoever asks while it's being read waits for that, rather than reading it as well.
+     */
+    suspend fun load(context: Context): List<Track> {
+        cache?.let { if (!stale) return it }
+        return reading.withLock {
+            cache?.let { if (!stale) return@withLock it }
+            watch(context)
+            stale = false // cleared before reading, so a change during the read marks it again
+            val fresh = try { query(context) } catch (e: Throwable) { stale = true; throw e }
+            cache = fresh
+            fresh
+        }
     }
 
     /**
@@ -136,8 +148,8 @@ object LocalLibrary {
      * can't answer (the permission just taken back, a phone's own version of it failing), the
      * library as last seen, or none. Background jobs use [load] and fail, to be tried again.
      */
-    suspend fun loadForScreen(context: Context, version: Int = 0): List<Track> = try {
-        load(context, version)
+    suspend fun loadForScreen(context: Context): List<Track> = try {
+        load(context)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -146,9 +158,9 @@ object LocalLibrary {
     }
 
     /** [loadSongs] for a screen (see [loadForScreen]). */
-    suspend fun loadSongsForScreen(context: Context): List<Track> {
+    suspend fun loadSongsForScreen(context: Context): List<Track> = withContext(Dispatchers.Default) {
         SongKinds.load()
-        return SongKinds.songs(loadForScreen(context))
+        SongKinds.songs(loadForScreen(context))
     }
 
     /**

@@ -16,7 +16,9 @@ import androidx.annotation.RequiresApi
  *
  * Two layers, both best-effort:
  *  - **Affinity** (native, every Android version): the thread may only be scheduled on those
- *    cores. Phones with one kind of core, or where the app isn't allowed, simply skip it.
+ *    cores. Phones with one kind of core, or where the app isn't allowed, simply skip it. Where
+ *    Android itself keeps LToTS off the fast cores while it's out of sight, the thread is on them
+ *    already ([alreadyRestricted]): nothing is moved, and it counts.
  *  - **ADPF power-efficiency hint** (Android 15+): tells the system's power HAL this thread
  *    prefers efficiency over speed, which also keeps its clock low on the cores it does use.
  *    Phones only follow it for a session that says how long its work really takes, so that's
@@ -29,8 +31,9 @@ import androidx.annotation.RequiresApi
  * [UNDERRUNS_TO_WIDEN] times while pinned, the thread gets all its cores back for the rest of the
  * song ([onNewSong]).
  *
- * The audio thread applies changes itself, the next time it processes a block (a thread can
- * only be moved reliably from inside), so nothing here blocks the main thread. Pre-render and
+ * The audio thread applies changes itself (a thread can only be moved reliably from inside): when
+ * it next processes a block, or, since with nothing to process none may come, when [poke] has it
+ * look. So nothing here blocks the main thread. Pre-render and
  * indexing threads are pinned for good when they start ([NativeDsp.THREAD_BACKGROUND]).
  */
 object EfficiencyCores {
@@ -59,6 +62,10 @@ object EfficiencyCores {
     @Volatile internal var pin: (Boolean) -> Int = ::pinNative
     /** Opens a session for the thread with this id, or null if the phone has none. */
     @Volatile internal var openHint: (Int, Long) -> Hint? = ::openAdpf
+    /** Whether the last move found the thread kept there by Android already (asked on that thread). */
+    @Volatile internal var restricted: () -> Boolean = ::restrictedNative
+    /** Has the audio thread call [onAudioThread] soon; called whenever there's something new for it. Any thread. */
+    @Volatile internal var poke: (() -> Unit)? = null
     /** How often the player's audio output has run dry (since it was made). */
     @Volatile internal var underruns: () -> Int = { ScreenOffBuffer.underruns() }
 
@@ -88,6 +95,17 @@ object EfficiencyCores {
     @Volatile var lastResult = 0; private set
     /** Whether the audio thread is on the efficiency cores right now. */
     @Volatile var audioThreadEfficient = false; private set
+    /** Whether it's there because Android keeps it off the fast cores, rather than pinned by LToTS. */
+    @Volatile var alreadyRestricted = false; private set
+    /** For diagnostics: where the audio thread is, in a few words. */
+    val summary: String get() = when {
+        !wanted -> "all cores (LToTS on screen)"
+        widened -> "all cores (the small ones were too slow for this song)"
+        audioThreadEfficient && alreadyRestricted -> "$lastResult efficiency cores (kept there by Android)"
+        audioThreadEfficient -> "$lastResult efficiency cores"
+        lastResult < 0 -> "not allowed to move (error ${-lastResult})"
+        else -> "one kind of core"
+    }
     /** Whether the small cores turned out too slow for this song, so it has them all. */
     val isWidened: Boolean get() = widened
 
@@ -103,6 +121,7 @@ object EfficiencyCores {
         if (on == wanted) return
         wanted = on
         generation++
+        poke?.invoke()
     }
 
     val isEfficientWanted: Boolean get() = wanted
@@ -117,6 +136,7 @@ object EfficiencyCores {
         working = on
         generation++
         if (!on) closeHint()
+        poke?.invoke()
     }
 
     /** A song starts: it's given a fresh try on the efficiency cores. Any thread. */
@@ -124,11 +144,12 @@ object EfficiencyCores {
         if (!widened) return
         widened = false
         generation++
+        poke?.invoke()
     }
 
     /**
-     * Called by the player's first audio processor for every block: brings this thread in line
-     * with [setEfficient] and [setWorking]. Costs two field reads when nothing changed.
+     * Called by the player's first audio processor for every block, and by [poke]: brings this
+     * thread in line with [setEfficient] and [setWorking]. Costs two field reads when nothing changed.
      */
     fun onAudioThread() {
         val g = generation
@@ -146,7 +167,9 @@ object EfficiencyCores {
     private fun apply() {
         val on = wanted && !widened
         lastResult = pin(on)
+        alreadyRestricted = on && lastResult > 0 && restricted()
         audioThreadEfficient = on && lastResult > 0
+        com.ltots.app.CrashReport.note("audio thread", summary)
         if (on && working) openSession() else closeHint()
     }
 
@@ -215,6 +238,8 @@ object EfficiencyCores {
         return if (NativeDsp.available) runCatching { NativeDsp.setThreadEfficiency(on) }.getOrDefault(0) else 0
     }
 
+    private fun restrictedNative(): Boolean = NativeDsp.available && runCatching { NativeDsp.restrictedBySystem() }.getOrDefault(false)
+
     private fun openAdpf(tid: Int, targetNs: Long): Hint? {
         if (Build.VERSION.SDK_INT < 35) return null
         val session = appContext?.getSystemService(PerformanceHintManager::class.java)
@@ -234,6 +259,9 @@ object EfficiencyCores {
     internal fun resetForTest() {
         closeHint()
         pin = ::pinNative
+        restricted = ::restrictedNative
+        poke = null
+        alreadyRestricted = false
         openHint = ::openAdpf
         underruns = { ScreenOffBuffer.underruns() }
         wanted = false; working = false; widened = false

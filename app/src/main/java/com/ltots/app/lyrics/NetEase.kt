@@ -34,12 +34,17 @@ class NetEase(private val base: String = "https://music.163.com") {
         }
     }
 
-    /** Best matching song with synced lyrics for [q], or null. */
-    fun find(q: SongQuery): Pair<Candidate, String>? {
+    /**
+     * Best matching song with synced lyrics for [q], or null. [searches]: ways of naming the song to
+     * try; with fewer than [ALL] only the likeliest answer has its lyrics read. [goOn] is called before
+     * each request, and throws when nobody waits for the answer any more.
+     */
+    fun find(q: SongQuery, searches: Int = ALL, goOn: () -> Unit = {}): Pair<Candidate, String>? {
         val tries = SongMatch.interpretations(q)
         var best: Pair<Candidate, String>? = null
         var bestScore = 0.0
-        for ((artist, title) in tries.take(3)) {
+        for ((artist, title) in tries.take(searches)) {
+            goOn()
             val query = if (artist != null) "$artist $title" else title
             val body = runCatching {
                 fetch("$base/api/search/get/web?s=${enc(query)}&type=1&offset=0&limit=10")
@@ -55,8 +60,9 @@ class NetEase(private val base: String = "https://music.163.com") {
                 val c = Candidate(o.optString("name"), who, o.optJSONObject("album")?.optString("name").orEmpty(), o.optLong("duration") / 1000.0, null, null, false)
                 val fit = SongMatch.identity(q, artist, title, c)
                 if (fit > 0) Triple(id, c, fit) else null
-            }.sortedByDescending { it.third }.take(3)
+            }.sortedByDescending { it.third }.take(if (searches < ALL) 1 else 3)
             for ((id, c0, fit) in likely) {
+                goOn()
                 val lyricBody = runCatching {
                     fetch("$base/api/song/lyric?id=$id&lv=1&kv=1&tv=-1")
                 }.getOrNull() ?: continue
@@ -71,5 +77,10 @@ class NetEase(private val base: String = "https://music.163.com") {
             if (best?.first?.synced != null) return best
         }
         return best
+    }
+
+    companion object {
+        /** Every way worth trying. */
+        const val ALL = 3
     }
 }

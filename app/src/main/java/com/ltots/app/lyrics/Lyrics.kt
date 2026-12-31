@@ -6,7 +6,10 @@ import android.net.NetworkCapabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -57,11 +60,18 @@ object Lyrics {
     /** (song key, state) for the song most recently asked about by the UI. */
     val current: StateFlow<Pair<String, LyricsState>?> = _current
     var api = LrcLib()
-    private val netease = NetEase()
+    internal var netease = NetEase()
 
     const val RETRY_AFTER_MS = 14L * 24 * 3600 * 1000
     /** Bumped when the search gets better, so songs it missed before are tried again at once. */
     private const val SEARCH_VERSION = 3
+    /**
+     * A song that opens by itself gets this many questions to each database. Most songs that are in
+     * them are found by the first; one that isn't used to cost twenty requests each time one was
+     * skipped past. "Search again" asks in every way there is.
+     */
+    internal const val AUTO_LRCLIB_REQUESTS = 3
+    internal const val AUTO_NETEASE_SEARCHES = 1
 
     fun init(context: Context) {
         root = File(context.filesDir, "ltots/lyrics").apply { mkdirs() }
@@ -106,39 +116,42 @@ object Lyrics {
         return r
     }
 
-    /** "No lyrics" saved after the search by name alone had its turn too ("ai": it was the AI's once). */
-    private fun triedAll(key: String): Boolean =
-        runCatching { JSONObject(file(key).readText()).optBoolean("ai") }.getOrDefault(false)
+    /** "No lyrics" after only the few questions a song gets by itself: "Prepare now" and "Search again" may still find some. */
+    private fun quickMiss(key: String): Boolean =
+        runCatching { JSONObject(file(key).readText()).optBoolean("quick") }.getOrDefault(false)
 
-    fun hasLooked(key: String): Boolean = saved(key) !== Unknown
+    /** Whether [key] has been looked up as well as it can be. */
+    fun hasLooked(key: String): Boolean = saved(key).let { it is LyricsDoc || (it == null && !quickMiss(key)) }
 
-    private fun save(key: String, doc: LyricsDoc?, triedAll: Boolean = false) {
+    private fun save(key: String, doc: LyricsDoc?, quick: Boolean = false) {
         val f = file(key)
         val tmp = File(f.parentFile, f.name + ".tmp")
-        val o = (doc?.toJson() ?: JSONObject().put("none", true).put("at", System.currentTimeMillis()).put("ai", triedAll)).put("v", SEARCH_VERSION)
+        val o = (doc?.toJson() ?: JSONObject().put("none", true).put("at", System.currentTimeMillis()).put("quick", quick)).put("v", SEARCH_VERSION)
         tmp.writeText(o.toString()); tmp.renameTo(f)
         synchronized(memory) { memory[key] = doc; recheckMemo[key] = false }
     }
 
     /**
      * Looks [q] up online and saves the result. Only lyrics that really are this song (artist,
-     * title, length, and words that make sense). Throws [LrcLib.NetworkError] when offline.
+     * title, length, and words that make sense). [deep]: every way of asking there is, as when it was
+     * asked for by hand; otherwise the few likeliest. Throws [LrcLib.NetworkError] when offline.
      */
-    suspend fun fetch(q: SongQuery): LyricsDoc? = inTurn(q.key) {
+    suspend fun fetch(q: SongQuery, deep: Boolean = true): LyricsDoc? = inTurn(q.key) {
         withContext(Dispatchers.IO) {
             // Someone else may have just looked this song up (and found nothing, even).
             val have = saved(q.key)
-            if (have !== Unknown && !needsRecheck(q.key)) return@withContext have as? LyricsDoc
-            val doc = lookup(q)
+            if (have !== Unknown && !needsRecheck(q.key) && !(deep && have == null && quickMiss(q.key))) return@withContext have as? LyricsDoc
+            val doc = lookup(q, deep)
             // Being re-checked and nothing better found: keep them until the name alone has been tried.
-            if (doc != null || !needsRecheck(q.key)) save(q.key, doc)
+            if (doc != null || !needsRecheck(q.key)) save(q.key, doc, quick = !deep)
             doc
         }
     }
 
     /**
      * Nothing trustworthy: the song's name alone as a last resort (or what was saved before),
-     * marked as maybe wrong. Throws [LrcLib.NetworkError], with nothing saved, when offline.
+     * marked as maybe wrong. Only when asked for by hand. Throws [LrcLib.NetworkError], with nothing
+     * saved, when offline.
      */
     private suspend fun byNameOnly(q: SongQuery, previous: LyricsDoc?) {
         val hit = try {
@@ -162,7 +175,7 @@ object Lyrics {
         val doc = loose ?: previous?.copy(note = LOOSE_NOTE)
         // An .lrc file picked or an AI match made while this was looking: those stay.
         (saved(q.key) as? LyricsDoc)?.let { if (it != previous) return }
-        save(q.key, doc, triedAll = true)
+        save(q.key, doc)
         settle(q.key, doc?.let { LyricsState.Found(it) } ?: LyricsState.NotFound)
     }
 
@@ -171,12 +184,12 @@ object Lyrics {
         if (_current.value == key to LyricsState.Searching) _current.value = key to state
     }
 
-    /** Looks [q] up (exact name and length) without saving anything. Waits on [Dispatchers.IO]. */
-    suspend fun lookup(q: SongQuery): LyricsDoc? = withContext(Dispatchers.IO) {
+    /** Looks [q] up (exact name and length) without saving anything. [deep]: see [fetch]. Waits on [Dispatchers.IO]. */
+    suspend fun lookup(q: SongQuery, deep: Boolean = true): LyricsDoc? = withContext(Dispatchers.IO) {
         var doc: LyricsDoc? = null
         var unreachable: LrcLib.NetworkError? = null
         // LRCLIB first: exact lookups, then search. A synced result is preferred.
-        val hit = try { api.find(q) } catch (e: CancellationException) { throw e } catch (e: LrcLib.NetworkError) { unreachable = e; null } catch (e: Exception) { null }
+        val hit = try { api.find(q, if (deep) Int.MAX_VALUE else AUTO_LRCLIB_REQUESTS) } catch (e: CancellationException) { throw e } catch (e: LrcLib.NetworkError) { unreachable = e; null } catch (e: Exception) { null }
         if (hit != null) {
             val (c, asWhat) = hit
             doc = LyricsDoc(
@@ -187,7 +200,10 @@ object Lyrics {
         }
         // If LRCLIB only had plain (or nothing), try NetEase for a synced version.
         if (doc?.synced == null) {
-            val ne = runCatching { netease.find(q) }.getOrNull()
+            ensureActive()
+            val ne = try {
+                netease.find(q, if (deep) NetEase.ALL else AUTO_NETEASE_SEARCHES) { ensureActive() }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
             val neSynced = ne?.first?.synced?.takeIf { it.isNotBlank() }
             if (neSynced != null) {
                 doc = LyricsDoc(
@@ -251,42 +267,82 @@ object Lyrics {
         _current.value = key to LyricsState.MatchFailed(message, saved(key) as? LyricsDoc)
     }
 
+    /** The lookup the lyrics view is waiting for; there's only ever one. */
+    private class Lookup(val key: String, val job: Job)
+    private var active: Lookup? = null
+
     /**
-     * For the lyrics view: saved lyrics at once, otherwise a careful lookup online in the
-     * background. Only ever a lookup: recognising the song from its sound decodes and listens to
-     * all of it, so that waits for a tap ([com.ltots.app.identify.LyricsMatch.start]).
+     * For the lyrics view: saved lyrics at once, otherwise a careful lookup online in the background
+     * ([deep]: in every way there is, by the song's name alone too). A lookup for another song that's
+     * still going on is dropped. Files and network are read off the main thread. Only ever a lookup:
+     * recognising the song from its sound decodes and listens to all of it, so that waits for a tap
+     * ([com.ltots.app.identify.LyricsMatch.start]).
      */
     @Suppress("UNUSED_PARAMETER") // callers say which file it is; the lookup goes by name and length
-    fun show(context: Context, q: SongQuery, trackId: Long = -1L) {
-        val s = saved(q.key)
-        val recheck = s is LyricsDoc && needsRecheck(q.key)
-        if (s is LyricsDoc && !recheck) { _current.value = q.key to LyricsState.Found(s); return }
-        if (s == null && triedAll(q.key)) { _current.value = q.key to LyricsState.NotFound; return }
-        val previous = s as? LyricsDoc
-        if (!online(context)) {
-            _current.value = q.key to when {
-                previous != null -> LyricsState.Found(previous)
-                s == null -> LyricsState.NotFound
-                else -> LyricsState.Offline("No internet — lyrics will be looked up when you're online.")
+    fun show(context: Context, q: SongQuery, trackId: Long = -1L, deep: Boolean = false) {
+        val app = context.applicationContext
+        synchronized(turns) {
+            if (!deep) active?.let { if (it.key == q.key && it.job.isActive) return }
+            active?.job?.cancel()
+            active = null
+            // Read already, and nothing to check again: no need to go anywhere.
+            if (!deep) synchronized(memory) {
+                val doc = memory[q.key]
+                if (doc != null && recheckMemo[q.key] == false) { _current.value = q.key to LyricsState.Found(doc); return }
             }
-            return
+            val job = io.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { find(app, q, deep) }
+            active = Lookup(q.key, job)
+            job.start()
         }
-        _current.value = q.key to LyricsState.Searching
-        io.launch {
-            try {
-                // s == null: the databases were asked for this exact song before and don't have it.
-                val doc = if (s == null) null else fetch(q)
-                if (doc == null) byNameOnly(q, previous)
-                else settle(q.key, LyricsState.Found(doc))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                settle(q.key, when {
+    }
+
+    /** The lyrics view shows another song ([key]; null: none) without asking for its lyrics: a lookup for any other is dropped. */
+    fun leave(key: String? = null) = synchronized(turns) {
+        active?.takeIf { it.key != key }?.let { it.job.cancel(); active = null }
+    }
+
+    /** Whether a lookup for [key] is going on. (For tests.) */
+    internal fun isLookingUp(key: String): Boolean = synchronized(turns) { active?.let { it.key == key && it.job.isActive } == true }
+
+    private suspend fun find(context: Context, q: SongQuery, deep: Boolean) {
+        val s = saved(q.key)
+        val previous = s as? LyricsDoc
+        currentCoroutineContext().ensureActive()
+        when {
+            previous != null && !needsRecheck(q.key) -> { _current.value = q.key to LyricsState.Found(previous); return }
+            // The databases were asked for this song before and don't have it.
+            s == null && !deep -> { _current.value = q.key to LyricsState.NotFound; return }
+            !online(context) -> {
+                _current.value = q.key to when {
                     previous != null -> LyricsState.Found(previous)
                     s == null -> LyricsState.NotFound
-                    else -> LyricsState.Offline("Couldn't reach the lyrics database. Try again later.")
-                })
+                    else -> LyricsState.Offline("No internet — lyrics will be looked up when you're online.")
+                }
+                return
             }
+        }
+        _current.value = q.key to LyricsState.Searching
+        try {
+            val doc = fetch(q, deep)
+            when {
+                doc != null -> settle(q.key, LyricsState.Found(doc))
+                deep -> byNameOnly(q, previous)
+                // Saved by an older search and not found again: kept, with a word of warning.
+                previous != null -> {
+                    val kept = previous.copy(note = LOOSE_NOTE)
+                    if (saved(q.key) == previous) save(q.key, kept)
+                    settle(q.key, LyricsState.Found(kept))
+                }
+                else -> settle(q.key, LyricsState.NotFound)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            settle(q.key, when {
+                previous != null -> LyricsState.Found(previous)
+                s == null -> LyricsState.NotFound
+                else -> LyricsState.Offline("Couldn't reach the lyrics database. Try again later.")
+            })
         }
     }
 
@@ -320,12 +376,12 @@ object Lyrics {
         if ((_current.value?.second as? LyricsState.Found) != null && _current.value?.first == key) _current.value = key to LyricsState.Found(t)
     }
 
-    /** Forget the saved result for [key] and search again. */
+    /** Forget the saved result for [key] and search again, in every way there is. */
     fun retry(context: Context, q: SongQuery, trackId: Long = -1L) {
         runCatching { file(q.key).delete() }
         runCatching { backupFile(q.key).delete() }
         synchronized(memory) { memory.remove(q.key); recheckMemo.remove(q.key) }
-        show(context, q, trackId)
+        show(context, q, trackId, deep = true)
     }
 
     fun online(context: Context): Boolean {
