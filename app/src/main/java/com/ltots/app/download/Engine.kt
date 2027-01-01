@@ -29,7 +29,7 @@ data class EngineState(
  */
 object Engine {
     private const val TAG = "LToTSEngine"
-    const val BUNDLED_YTDLP = "2026.08.19"
+    const val BUNDLED_YTDLP = "2026.12.12"
     private const val WEEK = 7L * 24 * 3600_000L
 
     private val _state = MutableStateFlow(EngineState())
@@ -142,6 +142,17 @@ object Engine {
             message = msg,
         )
         return msg
+    }
+
+    /**
+     * A site couldn't be read: they change all the time, and yt-dlp follows within days. True if there was a
+     * newer one, so it's worth asking again. Looked for twice a day at most, and never while songs download.
+     */
+    suspend fun updateAfterFailure(): Boolean {
+        if (System.currentTimeMillis() - readPrefs().optLong("lastCheck") < 12 * 3600_000L || DownloadManager.hasWork()) return false
+        val before = _state.value.version
+        update()
+        return _state.value.version != before
     }
 
     suspend fun autoUpdateIfDue() {

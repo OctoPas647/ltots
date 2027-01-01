@@ -276,7 +276,26 @@ class Identifier(
                     app, listOfNotNull(id.title to id.artist, id.otherName), id.album, id.coverUrl, id.seconds))
             }
         } ?: throw java.io.IOException("The other sites took too long")
-        return answer.single()
+        return answer.single() ?: if (id.recognised) underAnotherName(app, id) else null
+    }
+
+    /**
+     * Nothing by that name: uploads with the same title are listened to the way the clip was. One that Shazam
+     * calls exactly the same is the same recording, whoever it says it's by.
+     */
+    private suspend fun underAnotherName(app: android.content.Context, id: Identity): YtSong? = kotlinx.coroutines.withTimeoutOrNull(ELSEWHERE_MS) {
+        val sources = com.ltots.app.download.OtherSources
+        val song = sources.notOnYouTube(id.title, id.artist, id.album, id.coverUrl)
+        set(Step.YOUTUBE, StepState.RUNNING, "Listening to uploads with that title…")
+        val likely = kotlinx.coroutines.runInterruptible(Dispatchers.IO) { sources.lookalikes(app, id.title, id.artist) }
+        for (c in likely) {
+            // (Kept where a streamed song looks for it: playing it afterwards needs no second fetch.)
+            val file = attempt { kotlinx.coroutines.runInterruptible(Dispatchers.IO) { sources.fetch(app, c.url, File(app.cacheDir, "stream-copies/${song.videoId}")) } }.getOrNull() ?: continue
+            val at = ((c.seconds ?: 60) * 0.4).coerceAtLeast(0.0)
+            val pcm = attempt { ClipLoader.decode(app, android.net.Uri.fromFile(file), maxSeconds = SEG, startSec = at) }.getOrNull() ?: continue
+            if (attempt { shazam(pcm) }.getOrNull()?.let { Ranking.key(it.title, it.artist) } == id.key) return@withTimeoutOrNull sources.keep(app, song, c)
+        }
+        null
     }
 
     /** What the separator made of the clip. */

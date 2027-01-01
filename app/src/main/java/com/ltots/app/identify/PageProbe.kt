@@ -79,14 +79,13 @@ object PageProbe {
 
     internal fun tagFrom(html: String): ClipTag? {
         // TikTok: "music":{"id":…,"title":"Song","playUrl":…,"authorName":"Artist",…,"original":false}
-        Regex(""""music"\s*:\s*\{([^{}]{0,4000})\}""").find(html)?.groupValues?.get(1)?.let { m ->
+        objects(html, "music").firstOrNull { field(it, "authorName") != null }?.let { m ->
             val title = field(m, "title"); val artist = field(m, "authorName")
             val original = Regex(""""original"\s*:\s*true""").containsMatchIn(m)
             if (title != null && artist != null && !original && !ClipTag.isOriginalSound(title)) return ClipTag(title, artist, field(m, "album"))
         }
         // Instagram: clips_music_attribution_info / music_asset_info
-        Regex(""""(?:clips_music_attribution_info|music_asset_info|music_info)"\s*:\s*\{([^{}]{0,4000})""").findAll(html).forEach { mm ->
-            val m = mm.groupValues[1]
+        listOf("clips_music_attribution_info", "music_asset_info", "music_info").flatMap { objects(html, it) }.forEach { m ->
             val title = field(m, "song_name") ?: field(m, "title")
             val artist = field(m, "artist_name") ?: field(m, "display_artist")
             val original = Regex(""""uses_original_audio"\s*:\s*true""").containsMatchIn(m)
@@ -131,6 +130,28 @@ object PageProbe {
     }
 
     // ---- helpers -----------------------------------------------------------------------------
+
+    /**
+     * The JSON objects called [key] in [html], braces inside them and all. (A pattern that stopped at the first
+     * brace lost TikTok's song names the day a small object was added to that one.)
+     */
+    internal fun objects(html: String, key: String, max: Int = 4): List<String> =
+        Regex(""""${Regex.escape(key)}"\s*:\s*\{""").findAll(html).take(max).mapNotNull { m ->
+            val from = m.range.last
+            var depth = 0; var inText = false; var i = from
+            val end = minOf(html.length, from + 60_000)
+            while (i < end) {
+                val c = html[i]
+                when {
+                    inText && c == '\\' -> i++
+                    c == '"' -> inText = !inText
+                    !inText && c == '{' -> depth++
+                    !inText && c == '}' -> if (--depth == 0) return@mapNotNull html.substring(from, i + 1)
+                }
+                i++
+            }
+            null
+        }.toList()
 
     private fun field(json: String, key: String): String? =
         Regex(""""$key"\s*:\s*"((?:[^"\\]|\\.)*)"""").find(json)?.groupValues?.get(1)?.let(::unescape)?.trim()?.ifBlank { null }

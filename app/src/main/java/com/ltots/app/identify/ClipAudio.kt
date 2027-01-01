@@ -82,8 +82,14 @@ object ClipLoader {
             onStatus("Starting the download engine…")
             if (Engine.ensureReady()) {
                 val cookies = Platforms.cookiesFor(context, File(work, "cookies.txt"))
-                for ((i, format) in listOf(FORMAT, "b/ba/bv*+ba/best").withIndex()) {
-                    onStatus(if (i == 0) "Getting the sound from ${platform.label}…" else "Trying another way…")
+                for ((i, format) in listOf(FORMAT, "b/ba/bv*+ba/best", FORMAT).withIndex()) {
+                    // (The third time only with a newer engine, if the site has changed since this one was made.)
+                    if (i == 2) {
+                        if (engineError?.let(Platforms::wantsLogin) == true && "unable to extract" !in engineError.orEmpty().lowercase()) break
+                        onStatus("Updating the download engine…")
+                        if (!Engine.updateAfterFailure()) break
+                    }
+                    onStatus(if (i == 1) "Trying another way…" else "Getting the sound from ${platform.label}…")
                     val req = YoutubeDLRequest(url).apply {
                         addOption("--no-playlist")
                         addOption("--cache-dir", Engine.cacheDir())

@@ -60,6 +60,14 @@ class OtherSourcesTest {
         assertEquals(listOf("f"), OtherSources.pick(espresso, "Espresso", "Sabrina Carpenter", 175).map { it.url.last().toString() })
     }
 
+    /** Shazam's name for a TikTok sound against what it's called on YouTube: candidates to listen to, by title only. */
+    @Test fun uploadsUnderAnotherNameAreCandidates() {
+        fun yt(t: String, by: String, s: Int?) = OtherSources.Copy("u" + t.hashCode() + by, t, by, s, OtherSources.YOUTUBE)
+        val found = listOf(yt("Paparazzi (Dubstep)", "Alximo", 165), yt("Something else", "Miki Stagger", 165), yt("PAPARAZZI [DUBSTEP] - Alximo [SLOWED]", "x", 184), yt("Paparazzi 1 hour", "y", 3600), yt("Paparazzi", "z", 170))
+        assertEquals(listOf("Alximo", "x"), OtherSources.likely(found, "Paparazzi").map { it.from })
+        assertTrue("not by name alone", OtherSources.pick(found, "Paparazzi", "Miki Stagger", null).isEmpty())
+    }
+
     /** YouTube wants to see a person: its other copies aren't asked for, SoundCloud's are. */
     @Test fun goesOnToTheNextSite() {
         val asked = ArrayList<String>()

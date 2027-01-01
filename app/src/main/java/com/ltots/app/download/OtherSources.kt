@@ -71,6 +71,30 @@ object OtherSources {
         return null
     }
 
+    /**
+     * Uploads with the song's title, whoever they say it's by: the same recording goes round under different names.
+     * Only its sound can tell ([keep] once it has). A few, the likeliest first. Blocking.
+     */
+    fun lookalikes(context: Context, title: String, artist: String): List<Copy> {
+        val what = SongMatch.cleanTitle(title).ifBlank { return emptyList() }
+        val found = ArrayList<Copy>()
+        orNull { results(WarmYtDlp.info(context, "ytsearch10:${SongMatch.mainArtist(artist)} $what", listOf("--flat-playlist")), YOUTUBE) }?.let { found += it }
+        orNull { results(WarmYtDlp.info(context, "scsearch10:$what", listOf("--flat-playlist")), "SoundCloud") }?.let { found += it }
+        return likely(found, title)
+    }
+
+    internal fun likely(found: List<Copy>, title: String): List<Copy> {
+        val want = words(SongMatch.cleanTitle(title)).ifEmpty { return emptyList() }
+        return found.filter { c -> words(c.title).containsAll(want) && c.seconds != null && c.seconds in 60..480 }
+            .distinctBy { it.url }.groupBy { it.site }.values.flatMap { it.take(2) }.sortedBy { it.site != YOUTUBE }
+    }
+
+    /** [c] is the song, as its sound showed: that's what's downloaded for it. */
+    fun keep(context: Context, song: YtSong, c: Copy): YtSong {
+        checked(context).edit().putString(song.videoId, c.site + "\n" + c.url).apply()
+        return song.copy(durationSec = c.seconds)
+    }
+
     /** There's sound in it to fetch. */
     internal fun playable(info: JSONObject): Boolean =
         info.optString("url").isNotBlank() || (info.optJSONArray("requested_downloads")?.length() ?: 0) > 0

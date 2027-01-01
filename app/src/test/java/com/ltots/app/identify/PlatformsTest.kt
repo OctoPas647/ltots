@@ -47,4 +47,14 @@ class PlatformsTest {
         val t = PageProbe.titleHint("Daft Punk - Get Lucky (Official Video)")!!
         assertEquals("Daft Punk", t.artist); assertEquals("Get Lucky", t.title)
     }
+
+    /** From a real TikTok page (1 January 2027): the small object inside hid the song's name, and it wasn't recognised. */
+    @Test fun tikToksSongIsReadWithObjectsInsideIt() {
+        val html = """<script>{"stats":{"a":1},"music":{"id":"7645119626641328129","title":"Paparazzi (Dubstep) (Slowed)","playUrl":"https:\u002F\u002Fsf16-music.tiktokcdn-eu.com\u002Fobj\u002Fx","coverLarge":"https:\u002F\u002Fp77-sg.tiktokcdn.com\u002Fy.jpeg","authorName":"Alximo","original":false,"private":false,"duration":60,"album":"Paparazzi (Dubstep)","preciseDuration":{"preciseDuration":60,"note":"a } in a text \" and"},"isCopyrighted":false},"challenges":[]}</script>"""
+        assertEquals(ClipTag("Paparazzi (Dubstep) (Slowed)", "Alximo", "Paparazzi (Dubstep)"), PageProbe.tagFrom(html))
+        assertEquals("https://sf16-music.tiktokcdn-eu.com/obj/x", PageProbe.mediaUrls(html).first())
+        // Someone's own sound names no song, and a page cut off half-way breaks nothing.
+        assertEquals(null, PageProbe.tagFrom("""{"music":{"title":"original sound","authorName":"me","original":true,"x":{"y":1}}}"""))
+        assertEquals(null, PageProbe.tagFrom("""{"music":{"title":"Song","authorName":"""))
+    }
 }
