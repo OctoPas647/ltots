@@ -130,6 +130,15 @@ class StreamSourceTest {
         assertTrue("connection" in StreamSource.problem("Off", IOException("Unable to resolve host")))
     }
 
+    /** A copy from SoundCloud is a file by the time it's played. */
+    @Test fun playsACopyFromElsewhere() {
+        val f = java.io.File(ctx.cacheDir, "copy.m4a").apply { writeBytes(song) }
+        StreamSource.finderForTest = { StreamSource.Found(Uri.fromFile(f).toString(), emptyMap(), System.currentTimeMillis() + 60_000) }
+        assertArrayEquals(song, read("elsewhere"))
+        f.delete()
+        assertArrayEquals("kept", song, read("elsewhere"))
+    }
+
     @Test fun readsWhatYtDlpSays() {
         val later = (System.currentTimeMillis() + 6 * 3_600_000L) / 1000
         val f = StreamSource.read(JSONObject("""{"id":"a","requested_downloads":[{"url":"https://x/v?expire=$later&a=1","http_headers":{"User-Agent":"UA"}}]}"""))!!

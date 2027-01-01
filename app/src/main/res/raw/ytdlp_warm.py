@@ -2,6 +2,8 @@
 # than asking about a song, so it's done once. A question is one line of JSON on stdin:
 #   {"id": 1, "args": ["-f", "bestaudio"], "url": "https://..."}
 # and its answer one line on stdout: {"id": 1, "info": {...}} or {"id": 1, "error": "..."}.
+# With "load" (a file with such an info) the song in it is downloaded and tagged instead, with lines
+# {"id": 1, "progress": 0.4} on the way and {"id": 1, "done": true} at the end; {"cancel": 1} stops it.
 # It ends when stdin is closed, or when LToTS's process is gone (the same thing).
 import json
 import os
@@ -14,6 +16,7 @@ sys.path.insert(0, sys.argv[1])
 import yt_dlp  # noqa: E402
 
 lock = threading.Lock()
+cancelled = set()
 
 
 class Log:
@@ -44,15 +47,36 @@ def ask(q):
     log = Log()
     try:
         opts = dict(yt_dlp.parse_options(q['args']).ydl_opts)
-        opts.update(logger=log, quiet=True, noprogress=True)
+        # (ignoreerrors: by itself yt-dlp only logs what went wrong, and answers nothing.)
+        opts.update(logger=log, quiet=True, noprogress=True, ignoreerrors=False)
+        if 'load' in q:
+            def hook(d):
+                if q['id'] in cancelled:
+                    raise yt_dlp.utils.DownloadCancelled('cancelled')
+                total = d.get('total_bytes') or d.get('total_bytes_estimate')
+                if total:
+                    say({'id': q['id'], 'progress': d.get('downloaded_bytes', 0) / total})
+            opts['progress_hooks'] = [hook]
+            with yt_dlp.YoutubeDL(opts) as y:
+                failed = y.download_with_info_file(q['load'])
+            if failed:
+                raise Exception('yt-dlp ended with %s' % failed)
+            say({'id': q['id'], 'done': True, 'log': '\n'.join(log.errors)})
+            return
         with yt_dlp.YoutubeDL(opts) as y:
             info = y.sanitize_info(y.extract_info(q['url'], download=False))
         say({'id': q['id'], 'info': info, 'log': '\n'.join(log.errors)})
     except BaseException as e:  # (parse_options ends the program on a bad option)
         say({'id': q['id'], 'error': '\n'.join(log.errors + [str(e) or type(e).__name__])})
+    finally:
+        cancelled.discard(q['id'])
 
 
 say({'ready': yt_dlp.version.__version__})
 for line in sys.stdin:
     if line.strip():
-        threading.Thread(target=ask, args=(json.loads(line),), daemon=True).start()
+        question = json.loads(line)
+        if 'cancel' in question:
+            cancelled.add(question['cancel'])
+        else:
+            threading.Thread(target=ask, args=(question,), daemon=True).start()

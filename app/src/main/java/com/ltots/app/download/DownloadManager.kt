@@ -108,6 +108,7 @@ object DownloadManager {
 
     private fun killProcesses(taskId: String) {
         val pid = processIds[taskId] ?: return
+        WarmYtDlp.cancel("$pid-")
         for (i in 0..1) {
             runCatching { YoutubeDL.destroyProcessById("$pid-$i") }
             runCatching { YoutubeDL.destroyProcessById("$pid-$i-info") }
@@ -598,9 +599,9 @@ object DownloadManager {
         val m = text.lines().lastOrNull { it.contains("ERROR") } ?: text.lines().firstOrNull { it.isNotBlank() } ?: "Unknown error"
         return when {
             m.contains("Sign in to confirm", true) || m.contains("not a bot", true) ->
-                "YouTube asked for a sign-in check. Try again later, or tap Update engine."
+                "YouTube asked for a sign-in check, and the song wasn't found anywhere else. Try again later, or on another network."
             m.contains("Video unavailable", true) || m.contains("not available in your country", true) ->
-                "This song isn't available in your country or was removed."
+                "YouTube doesn't have this song for you, and it wasn't found anywhere else."
             m.contains("Private video", true) -> "This video is private."
             m.contains("HTTP Error 403", true) || m.contains("nsig", true) || m.contains("n challenge", true) ||
                 m.contains("Requested format is not available", true) ->

@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal object WarmYtDlp {
     private const val IDLE_MS = 60_000L
     private const val ANSWER_MS = 40_000L
+    private const val STALL_MS = 60_000L
 
     /** yt-dlp answered, and the answer is no (the song is gone, blocked…): asking another way is no use. */
     class Refused(message: String) : IOException(message) {
@@ -39,6 +40,7 @@ internal object WarmYtDlp {
 
     private class Running(val process: Process) {
         val waiting = ConcurrentHashMap<Long, CompletableFuture<JSONObject>>()
+        val progress = ConcurrentHashMap<Long, (Float) -> Unit>()
         @Volatile var usedAt = SystemClock.elapsedRealtime()
         @Volatile var over = false
         val said = StringBuilder()
@@ -66,9 +68,7 @@ internal object WarmYtDlp {
         r.waiting[id] = answer
         try {
             r.usedAt = SystemClock.elapsedRealtime()
-            val question = JSONObject().put("id", id).put("url", url).put("args", JSONArray(common(context) + args)).toString() + "\n"
-            synchronized(r) { r.process.outputStream.apply { write(question.toByteArray()); flush() } }
-            if (r.over) throw IOException("yt-dlp stopped")
+            send(r, JSONObject().put("id", id).put("url", url).put("args", JSONArray(common(context) + args)))
             val a = answer.get(ANSWER_MS, TimeUnit.MILLISECONDS)
             a.optJSONObject("info")?.let { return it }
             throw Refused(a.optString("error").ifBlank { "yt-dlp gave no answer" })
@@ -84,6 +84,56 @@ internal object WarmYtDlp {
         }
     }
 
+    private val downloads = ConcurrentHashMap<String, Pair<Running, Long>>()
+
+    /**
+     * Downloads and tags the song described in [infoFile], with yt-dlp's [args]. [name]: to [cancel] it by.
+     * Waits until it's done; given up when nothing has moved for [STALL_MS].
+     */
+    fun download(context: Context, name: String, infoFile: File, args: List<String>, onProgress: (Float) -> Unit) {
+        val r = synchronized(this) { get(context.applicationContext) }
+        val id = ids.incrementAndGet()
+        val answer = CompletableFuture<JSONObject>()
+        var movedAt = SystemClock.elapsedRealtime()
+        r.waiting[id] = answer
+        r.progress[id] = { movedAt = SystemClock.elapsedRealtime(); onProgress(it) }
+        downloads[name] = r to id
+        try {
+            send(r, JSONObject().put("id", id).put("load", infoFile.absolutePath).put("args", JSONArray(common(context) + listOf(
+                "--ffmpeg-location", File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so").absolutePath) + args)))
+            while (true) {
+                val a = try {
+                    answer.get(1, TimeUnit.SECONDS)
+                } catch (_: TimeoutException) {
+                    if (!downloads.containsKey(name)) throw YoutubeDL.CanceledException()
+                    if (SystemClock.elapsedRealtime() - movedAt > STALL_MS) { tellCancel(r, id); throw IOException("The download stopped moving") }
+                    continue
+                }
+                if (!downloads.containsKey(name)) throw YoutubeDL.CanceledException()
+                if (a.optBoolean("done")) return
+                throw Refused(a.optString("error").ifBlank { "yt-dlp gave no answer" })
+            }
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        } catch (e: InterruptedException) {
+            tellCancel(r, id)
+            throw e
+        } finally {
+            r.waiting.remove(id); r.progress.remove(id); downloads.remove(name)
+            r.usedAt = SystemClock.elapsedRealtime()
+        }
+    }
+
+    /** Stops the downloads whose name starts with [name]. */
+    fun cancel(name: String) = downloads.keys.filter { it.startsWith(name) }.forEach { n -> downloads.remove(n)?.let { (r, id) -> tellCancel(r, id) } }
+
+    private fun tellCancel(r: Running, id: Long) { runCatching { send(r, JSONObject().put("cancel", id)) } }
+
+    private fun send(r: Running, o: JSONObject) {
+        synchronized(r) { r.process.outputStream.apply { write((o.toString() + "\n").toByteArray()); flush() } }
+        if (r.over) throw IOException("yt-dlp stopped")
+    }
+
     /** Ends it now (the engine is about to be replaced). */
     @Synchronized
     fun stop() {
@@ -94,7 +144,7 @@ internal object WarmYtDlp {
     /** What the library itself adds to every call. */
     private fun common(context: Context): List<String> = listOf(
         "--js-runtimes", "quickjs:" + File(context.applicationInfo.nativeLibraryDir, "libqjs.so").absolutePath,
-        "--cache-dir", Engine.cacheDir(), "--no-playlist",
+        "--cache-dir", Engine.cacheDir(), "--no-playlist", "--no-update",
     )
 
     private fun get(app: Context): Running {
@@ -124,7 +174,8 @@ internal object WarmYtDlp {
             runCatching {
                 p.inputStream.bufferedReader().forEachLine { line ->
                     val a = JSONObject(line)
-                    r.waiting[a.optLong("id")]?.complete(a)
+                    val id = a.optLong("id")
+                    if (a.has("progress")) r.progress[id]?.invoke(a.optDouble("progress").toFloat()) else r.waiting[id]?.complete(a)
                 }
             }
             r.end()

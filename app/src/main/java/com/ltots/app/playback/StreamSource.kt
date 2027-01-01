@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.ltots.app.data.Track
 import com.ltots.app.download.Downloader
 import com.ltots.app.download.Engine
+import com.ltots.app.download.OtherSources
 import com.ltots.app.download.WarmYtDlp
 import com.ltots.app.ytm.YtSong
 import com.yausername.youtubedl_android.YoutubeDL
@@ -44,13 +45,16 @@ object StreamSource {
     private const val VIDEO_ID = "videoId"
 
     fun uri(videoId: String): Uri = Uri.parse("$SCHEME://song/$videoId")
+    /** With what it takes to recognise the same song elsewhere, should YouTube not give it. */
+    private fun uri(s: YtSong): Uri = uri(s.videoId).buildUpon().appendQueryParameter("t", s.title).appendQueryParameter("a", s.artistText)
+        .apply { s.durationSec?.let { appendQueryParameter("d", it.toString()) } }.build()
     fun isStream(uri: Uri?): Boolean = uri?.scheme == SCHEME
     fun videoId(uri: Uri?): String? = uri?.takeIf(::isStream)?.lastPathSegment
 
     /** [song] for the queue. It goes by the same key as the song saved, so it has the same EQ, pitch, lyrics and history. */
     fun item(song: YtSong): MediaItem {
         val item = Track(
-            id = -1L, uri = uri(song.videoId), title = song.title, artist = song.artistText, album = song.album?.name ?: "",
+            id = -1L, uri = uri(song), title = song.title, artist = song.artistText, album = song.album?.name ?: "",
             albumId = -1L, durationMs = (song.durationSec ?: 0) * 1000L, sampleRate = null, bitsPerSample = null, mime = null,
         ).toMediaItem()
         val md = item.mediaMetadata
@@ -81,17 +85,52 @@ object StreamSource {
 
     /** Where [videoId] streams from. Waits for yt-dlp, unless it's known already. */
     @Throws(IOException::class)
-    internal fun find(context: Context, videoId: String, again: Boolean = false): Found {
+    internal fun find(context: Context, uri: Uri, again: Boolean = false, fromStart: Boolean = true): Found {
+        val videoId = videoId(uri) ?: throw IOException("Not a song: $uri")
         // (One song at a time is looked up twice at most: here and when it's played.)
         synchronized(found) { if (again) found.remove(videoId) else found[videoId]?.takeIf { System.currentTimeMillis() < it.goodUntil }?.let { return it } }
-        val f = finderForTest?.invoke(videoId) ?: ask(context, videoId)
+        val f = finderForTest?.invoke(videoId) ?: ask(context, videoId, uri, fromStart)
         synchronized(found) { found[videoId] = f }
         return f
     }
 
-    private fun ask(context: Context, videoId: String): Found {
+    /** Songs that come from somewhere else than YouTube stay with that: two files mustn't be mixed up half-way. */
+    private fun elsewhere(context: Context) = context.getSharedPreferences("streams_elsewhere", Context.MODE_PRIVATE)
+
+    private fun ask(context: Context, videoId: String, uri: Uri, fromStart: Boolean): Found {
         Engine.init(context)
         if (!kotlinx.coroutines.runBlocking { Engine.ensureReady() }) throw IOException(Engine.state.value.error ?: "The download engine couldn't start")
+        elsewhere(context).getString(videoId, null)?.let { other ->
+            runCatching { copy(context, videoId, other) }.getOrNull()?.let { return it }
+        }
+        return try {
+            youTube(context, videoId)
+        } catch (e: WarmYtDlp.Refused) {
+            // YouTube doesn't give it: the same song from wherever else it is.
+            if (!fromStart) throw e
+            val copies = runCatching {
+                OtherSources.find(context, videoId, uri.getQueryParameter("t").orEmpty(), uri.getQueryParameter("a").orEmpty(), uri.getQueryParameter("d")?.toIntOrNull(), youTube = !e.botCheck)
+            }.getOrDefault(emptyList())
+            for (c in copies) {
+                val f = runCatching { copy(context, videoId, c.url) }.getOrNull() ?: continue
+                runCatching { cache(context).removeResource(videoId) }
+                elsewhere(context).edit().putString(videoId, c.url).apply()
+                return f
+            }
+            throw e
+        }
+    }
+
+    /** The copy at [url], as a file the cache then takes its own copy of. Only the last few are kept. */
+    private fun copy(context: Context, videoId: String, url: String): Found {
+        val all = File(context.cacheDir, "stream-copies")
+        val dir = File(all, videoId)
+        val f = dir.listFiles()?.firstOrNull { it.name.startsWith("song.") } ?: OtherSources.fetch(context, url, dir)
+        all.listFiles()?.filter { it != dir }?.sortedByDescending { it.lastModified() }?.drop(2)?.forEach { it.deleteRecursively() }
+        return Found(Uri.fromFile(f).toString(), emptyMap(), System.currentTimeMillis() + 3_600_000L)
+    }
+
+    private fun youTube(context: Context, videoId: String): Found {
         val url = "https://music.youtube.com/watch?v=$videoId"
         val info = try {
             WarmYtDlp.info(context, url, listOf("-f", Downloader.FORMAT))
@@ -142,7 +181,7 @@ object StreamSource {
         val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(10_000).setReadTimeoutMs(15_000)
         return DataSource.Factory {
             Switch(http) {
-                CacheDataSource.Factory().setCache(cache(app)).setCacheKeyFactory { it.uri.toString() }
+                CacheDataSource.Factory().setCache(cache(app)).setCacheKeyFactory { videoId(it.uri) ?: it.uri.toString() }
                     .setUpstreamDataSourceFactory { FromYouTube(app, http.createDataSource()) }
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR).createDataSource()
             }
@@ -169,24 +208,30 @@ object StreamSource {
     /** One song, from wherever YouTube has it now. An address that has stopped working is looked up again, once. */
     private class FromYouTube(private val context: Context, private val http: HttpDataSource) : DataSource {
         private var asked: Uri? = null
-        override fun addTransferListener(transferListener: TransferListener) = http.addTransferListener(transferListener)
+        /** A copy from elsewhere is a file by now. */
+        private val file = androidx.media3.datasource.FileDataSource()
+        private var now: DataSource = http
+        override fun addTransferListener(transferListener: TransferListener) { http.addTransferListener(transferListener); file.addTransferListener(transferListener) }
         override fun open(dataSpec: DataSpec): Long {
             asked = dataSpec.uri
-            val id = videoId(dataSpec.uri) ?: throw IOException("Not a song: ${dataSpec.uri}")
-            fun from(f: Found) = http.open(dataSpec.buildUpon().setUri(f.url).setHttpRequestHeaders(f.headers).build())
+            val fromStart = dataSpec.position == 0L
+            fun from(f: Found): Long {
+                now = if (f.url.startsWith("file:")) file else http
+                return now.open(dataSpec.buildUpon().setUri(f.url).setHttpRequestHeaders(f.headers).build())
+            }
             return try {
-                from(find(context, id))
+                from(find(context, dataSpec.uri, fromStart = fromStart))
             } catch (e: HttpDataSource.InvalidResponseCodeException) {
                 if (e.responseCode != 403 && e.responseCode != 404 && e.responseCode != 410) throw e
                 http.close()
-                from(find(context, id, again = true))
+                from(find(context, dataSpec.uri, again = true, fromStart = fromStart))
             }
         }
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = http.read(buffer, offset, length)
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = now.read(buffer, offset, length)
         // (LToTS's own address: the cache would remember YouTube's, and that one doesn't last.)
         override fun getUri(): Uri? = asked
-        override fun getResponseHeaders(): Map<String, List<String>> = http.responseHeaders
-        override fun close() { asked = null; http.close() }
+        override fun getResponseHeaders(): Map<String, List<String>> = now.responseHeaders
+        override fun close() { asked = null; now.close() }
     }
 
     /** YouTube said no: asking again and again changes nothing (and makes it worse). Anything else is tried again, as usual. */

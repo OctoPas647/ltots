@@ -140,7 +140,7 @@ class Downloader(private val context: Context) {
                 throw e
             } catch (e: Throwable) {
                 last = e
-                log.append("\n[LToTS] download with the information read ahead failed: ").append(e.message?.takeLast(2000)).append('\n')
+                log.append("\n[LToTS] download with what was read ahead failed: ").append(e.message?.takeLast(2000)).append('\n')
                 if (e is Failure && !e.retryable) throw e
             }
         }
@@ -155,7 +155,26 @@ class Downloader(private val context: Context) {
                 last = e
                 log.append("\n[LToTS] attempt ${i + 1} ($url) failed: ").append(e.javaClass.simpleName).append(": ")
                     .append(e.message?.takeLast(4000)).append('\n')
-                if (e is Failure && !e.retryable) break
+                // (Saved nowhere: another address won't help, nor another source.)
+                if (e is Failure && !e.retryable) throw Failure(e.message ?: "Download failed", log.toString().takeLast(12_000), e)
+                if (WarmYtDlp.isBotCheck(e.message)) break
+            }
+        }
+        // YouTube Music doesn't give it: the same song from wherever else it is.
+        val copies = runCatching {
+            OtherSources.find(context, meta.videoId, meta.title, meta.artist, meta.durationSec, youTube = !WarmYtDlp.isBotCheck(last?.message))
+        }.getOrDefault(emptyList())
+        log.append("\n[LToTS] elsewhere: ").append(copies.joinToString { "${it.site}: ${it.title} (${it.from})" }.ifBlank { "nothing that's surely the same song" }).append('\n')
+        for ((i, c) in copies.withIndex()) {
+            try {
+                return downloadFrom(c.url, "$processId-c$i", meta, log, onProgress, format = OtherSources.FORMAT, from = c.site)
+            } catch (e: YoutubeDL.CanceledException) {
+                throw e
+            } catch (e: InterruptedException) {
+                throw e
+            } catch (e: Throwable) {
+                log.append("\n[LToTS] ${c.site} failed: ").append(e.message?.takeLast(1500)).append('\n')
+                if (e is Failure && !e.retryable) throw Failure(e.message ?: "Download failed", log.toString().takeLast(12_000), e)
             }
         }
         val msg = last?.message ?: "Download failed"
@@ -201,8 +220,17 @@ class Downloader(private val context: Context) {
         return Prefetched(videoId, url, info, log.toString())
     }
 
-    private fun fetchInfo(url: String, pid: String, log: StringBuilder): JSONObject {
-        val infoReq = YoutubeDLRequest(url).apply { infoArgs(context.cacheDir).forEach { (k, v) -> if (v == null) addOption(k) else addOption(k, v) } }
+    private fun fetchInfo(url: String, pid: String, log: StringBuilder, format: String = formatSelector): JSONObject {
+        // The yt-dlp that's running already, or one started for this should it not work on this phone.
+        try {
+            return WarmYtDlp.info(context, url, infoArgs(format = format).flatMap { (k, v) -> listOfNotNull(k, v) })
+        } catch (e: WarmYtDlp.Refused) {
+            log.append(e.message?.takeLast(3000)).append('\n')
+            throw e
+        } catch (e: java.io.IOException) {
+            log.append("[LToTS] ").append(e.message).append('\n')
+        }
+        val infoReq = YoutubeDLRequest(url).apply { infoArgs(context.cacheDir, format).forEach { (k, v) -> if (v == null) addOption(k) else addOption(k, v) } }
         val infoRes = YoutubeDL.execute(infoReq, "$pid-info")
         log.append(infoRes.err.takeLast(3000))
         val infoOut = infoRes.out
@@ -211,23 +239,36 @@ class Downloader(private val context: Context) {
         return JSONObject(infoOut.substring(start))
     }
 
-    private fun downloadFrom(url: String, pid: String, meta: TrackMeta, log: StringBuilder, onProgress: (Float, String?) -> Unit, info: JSONObject? = null): Result {
+    private fun downloadFrom(url: String, pid: String, meta: TrackMeta, log: StringBuilder, onProgress: (Float, String?) -> Unit, info: JSONObject? = null,
+        format: String = formatSelector, from: String? = null): Result {
         val work = File(context.cacheDir, "dl/$pid").apply { deleteRecursively(); mkdirs() }
         try {
             if (info == null) log.append("[LToTS] ").append(url).append('\n')
             // Fetch stream info (unless read ahead), then replace YouTube's video metadata with the album metadata.
-            val info = info ?: fetchInfo(url, pid, log)
+            val info = info ?: fetchInfo(url, pid, log, format)
             val m = fillFromInfo(meta, info)
             val cover = prepareCover(m, work)
             rewriteInfo(info, m, cover?.file)
             val infoFile = File(work, "info.json").apply { writeText(info.toString()) }
 
-            val req = YoutubeDLRequest(emptyList()).apply { downloadArgs(infoFile, work, context.cacheDir).forEach { (k, v) -> if (v == null) addOption(k) else addOption(k, v) } }
+            val args = downloadArgs(infoFile, work, format = format)
+            val warm = try {
+                WarmYtDlp.download(context, pid, infoFile, args.flatMap { (k, v) -> listOfNotNull(k, v) }) { onProgress(it.coerceIn(0f, 1f), null) }
+                true
+            } catch (e: WarmYtDlp.Refused) {
+                throw e
+            } catch (e: java.io.IOException) {
+                log.append("[LToTS] ").append(e.message).append('\n')
+                false
+            }
+            if (!warm) {
+            val req = YoutubeDLRequest(emptyList()).apply { downloadArgs(infoFile, work, context.cacheDir, format).forEach { (k, v) -> if (v == null) addOption(k) else addOption(k, v) } }
             val dl = YoutubeDL.execute(req, pid) { progress, _, line ->
                 onProgress((progress / 100f).coerceIn(0f, 1f), line)
             }
             log.append(dl.out.lines().filter { !it.startsWith("[download]") || "100%" in it }.joinToString("\n").takeLast(3000))
             log.append(dl.err.takeLast(3000))
+            }
             onProgress(1f, "tagging")
 
             val audio = work.listFiles()?.firstOrNull { it.extension in AUDIO_EXTENSIONS }
@@ -241,17 +282,17 @@ class Downloader(private val context: Context) {
             val codec = if (audio.extension == "opus") "Opus" else audio.extension.uppercase()
             val abr = info.optDouble("abr", 0.0).takeIf { it > 0 }?.let { " · ${it.toInt()} kbps" } ?: ""
             val coverNote = cover?.let { " · ${it.size}×${it.size} cover" } ?: ""
-            return Result(uri, m, "$codec$abr$coverNote · original stream, not re-encoded")
+            return Result(uri, m, "$codec$abr$coverNote · original stream, not re-encoded" + (from?.let { " · from $it" } ?: ""))
         } finally {
             work.deleteRecursively()
         }
     }
 
     /** yt-dlp options for the first step: song information and the chosen audio stream. */
-    internal fun infoArgs(cacheDir: File? = null): List<Pair<String, String?>> = listOf(
+    internal fun infoArgs(cacheDir: File? = null, format: String = formatSelector): List<Pair<String, String?>> = listOf(
         "--dump-single-json" to null,
         "--no-playlist" to null,
-        "-f" to formatSelector,
+        "-f" to format,
     ) + cacheArgs(cacheDir)
 
     /**
@@ -263,9 +304,9 @@ class Downloader(private val context: Context) {
         if (cacheDir == null) emptyList() else listOf("--cache-dir" to File(cacheDir, "yt-dlp").apply { mkdirs() }.absolutePath)
 
     /** yt-dlp options for the second step: fetch that stream and tag it. */
-    internal fun downloadArgs(infoFile: File, work: File, cacheDir: File? = null): List<Pair<String, String?>> = cacheArgs(cacheDir) + listOf(
+    internal fun downloadArgs(infoFile: File, work: File, cacheDir: File? = null, format: String = formatSelector): List<Pair<String, String?>> = cacheArgs(cacheDir) + listOf(
         "--load-info-json" to infoFile.absolutePath,
-        "-f" to formatSelector,
+        "-f" to format,
         "-x" to null, // audio only, kept in its original codec (no re-encoding)
         "--embed-metadata" to null,
         "--embed-thumbnail" to null,

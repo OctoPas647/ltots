@@ -1,0 +1,43 @@
+package com.ltots.app.download
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.robolectric.annotation.Config
+
+/** "Not available on YouTube Music": the song from elsewhere, and only if it's surely that song. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [36])
+class OtherSourcesTest {
+    private fun same(title: String, by: String, s: Int?, wantTitle: String = "Monkeys Spinning Monkeys", artist: String = "Kevin MacLeod", want: Int? = 125) =
+        OtherSources.same(wantTitle, artist, want, title, by, s)
+
+    /** What SoundCloud really answers for this song. */
+    @Test fun takesTheSameRecordingOnly() {
+        assertTrue(same("Kevin MacLeod ~ Monkeys Spinning Monkeys", "JuanColino", 125))
+        assertTrue(same("Kevin MacLeod - Monkeys Spinning Monkeys", "Don't make following", 125))
+        assertTrue("the artist is who put it there", same("Monkeys Spinning Monkeys", "KevinMacLeod", 126))
+        assertFalse("another version", same("Monkeys Spinning Monkeys - accelerating version", "KevinMacLeod", 458))
+        assertFalse("another version of the right length", same("Kevin MacLeod - Monkeys Spinning Monkeys (Remix)", "x", 125))
+        assertFalse(same("Kevin MacLeod, Skepta, JME - Monkeys Spinning Monkeys (Drinks On Me Dub)", "Drinks On Me", 136))
+        assertFalse("somebody else's", same("Monkeys Spinning Monkeys", "JuanColino", 125))
+        assertFalse("another song of theirs", same("Kevin MacLeod - Sneaky Snitch", "x", 125))
+        assertFalse("a 30-second sample", same("Kevin MacLeod ~ Monkeys Spinning Monkeys", "JuanColino", 30))
+        assertFalse("who knows how long", same("Kevin MacLeod ~ Monkeys Spinning Monkeys", "JuanColino", null))
+    }
+
+    @Test fun aRemixIsWhatsWantedWhenItWasAskedFor() {
+        assertTrue(same("Artist - Song (Someone Remix)", "x", 200, "Song (Someone Remix)", "Artist", 200))
+        assertFalse(same("Artist - Song", "x", 200, "Song (Someone Remix)", "Artist", 200))
+    }
+
+    @Test fun readsSoundCloudsAnswer() {
+        val a = OtherSources.soundCloud(JSONObject("""{"entries":[{"url":"https://api.soundcloud.com/tracks/1","title":"A","uploader":"B","duration":125.356},{"title":"no address"}]}"""))
+        assertEquals(1, a.size); assertEquals(125, a[0].seconds); assertEquals("SoundCloud", a[0].site)
+        assertTrue("no samples", OtherSources.FORMAT.split("/").all { "format_id!*=preview" in it })
+    }
+}
