@@ -137,6 +137,8 @@ fun rememberLiveVisual(wave: Boolean = true, wantsBeat: Boolean = false, active:
     val saver by rememberBatterySaver()
     val resting by com.ltots.app.ui.ScreenRest.resting.collectAsStateWithLifecycle()
     val fps = visualizerFps(cfg.visualizerFps, saver, com.ltots.app.ui.LocalEffects.current, if (resting) settings.restVisualizerFps else 0)
+    // Resting with everything stopped: the bars and the beat settle, then nothing is drawn until a touch.
+    val still = resting && settings.restStopsAll
     val freeze = cfg.freezeVisualizer
     val lv = remember(cfg.analyzerBands) {
         // The sound is in the other process: so is the analysis, only while this is on screen.
@@ -165,7 +167,7 @@ fun rememberLiveVisual(wave: Boolean = true, wantsBeat: Boolean = false, active:
             if (seen) songUri?.let { com.ltots.app.audio.WaveIndex.request(context, listOf(it)) }
         }
     }
-    val indexUri = songUri.takeIf { needsSongSpectrum(direct, playing, fps, active) }
+    val indexUri = songUri.takeIf { needsSongSpectrum(direct, playing, fps, active && !still) }
     WhileOnScreen(indexUri) {
         val uri = indexUri ?: return@WhileOnScreen
         try {
@@ -176,7 +178,7 @@ fun rememberLiveVisual(wave: Boolean = true, wantsBeat: Boolean = false, active:
             com.ltots.app.audio.SpectrumIndex.cancel(uri)
         }
     }
-    WhileOnScreen(lv, fps, ghost, wave, freeze, wantsBeat, active) {
+    WhileOnScreen(lv, fps, ghost, wave, freeze, wantsBeat, active, still) {
         if (!active) return@WhileOnScreen
         if (fps <= 0) {
             lv.frame = SpectrumFrame(lv.analyzer.bands); lv.tick++
@@ -184,7 +186,7 @@ fun rememberLiveVisual(wave: Boolean = true, wantsBeat: Boolean = false, active:
         }
         val release = lv.analyzer.watch(fps)
         try {
-            runVisual(lv, fps, ghost, wave, freeze, wantsBeat)
+            runVisual(lv, fps, ghost, wave, freeze, wantsBeat, still)
         } finally {
             release()
         }
@@ -210,7 +212,7 @@ fun visualizerFps(chosen: Int, batterySaver: Boolean, effects: com.ltots.app.dat
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private suspend fun runVisual(lv: LiveVisual, fps: Int, ghost: Boolean, wave: Boolean, freeze: Boolean, wantsBeat: Boolean): Nothing {
+private suspend fun runVisual(lv: LiveVisual, fps: Int, ghost: Boolean, wave: Boolean, freeze: Boolean, wantsBeat: Boolean, still: Boolean) {
         if (!wantsBeat) lv.stopBeat()
         var last = 0L
         var due = 0L
@@ -218,6 +220,11 @@ private suspend fun runVisual(lv: LiveVisual, fps: Int, ghost: Boolean, wave: Bo
         var eqNeutral = false
         var wasIndexed = false
         while (true) {
+            // Resting: once the bars have settled (or at once, if they freeze when music stops) this is over.
+            if (still && (freeze || (lv.frame.isAtRest() && lv.beat == 0f))) {
+                lv.stopBeat(); lv.tick++
+                return
+            }
             if (!AudioEngine.isPlaying.value && (freeze || (lv.frame.isAtRest() && lv.beat == 0f))) {
                 // Nothing moves any more, or it's frozen (Look > Freeze when music stops: the picture
                 // stays exactly as it was): nothing is worked out or drawn until the music plays again.
@@ -239,7 +246,7 @@ private suspend fun runVisual(lv: LiveVisual, fps: Int, ghost: Boolean, wave: Bo
             val eq = AudioEngine.effectiveEq.value
             if (eq !== lastEq) { lastEq = eq; eqNeutral = EqMath.isNeutral(eq) }
             lv.preMirrorsPost = eqNeutral
-            val playing = AudioEngine.isPlaying.value
+            val playing = AudioEngine.isPlaying.value && !still
             // No sound to look at: the audio chip plays by itself (or a view's news hasn't got to the player yet).
             val noSignal = playing && (AudioEngine.direct.value || AudioEngine.passedBy.value)
             val uri = AudioEngine.songUri.value

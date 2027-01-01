@@ -80,6 +80,8 @@ object ExitScanner {
         // anywhere else Android is welcome to its memory.
         val mattered = if (playback) wasPlaying(info.importance, doing(info))
             else info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        // The phone starting LToTS for itself and ending it again: nobody had opened it yet.
+        val neverOpened = !playback && startedByThePhone(doing(info), info.description)
         return when (info.reason) {
             ApplicationExitInfo.REASON_CRASH -> CrashLog.Kind.CRASH
             ApplicationExitInfo.REASON_CRASH_NATIVE -> CrashLog.Kind.NATIVE
@@ -95,10 +97,18 @@ object ExitScanner {
             ApplicationExitInfo.REASON_PERMISSION_CHANGE,
             ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE,
             ApplicationExitInfo.REASON_USER_REQUESTED,
-            -> if (mattered) CrashLog.Kind.KILLED else null
+            -> if (mattered && !neverOpened) CrashLog.Kind.KILLED else null
             else -> null // EXIT_SELF (a normal close), PACKAGE_UPDATED (an update), USER_STOPPED…
         }
     }
+
+    /**
+     * Samsung phones start an app out of sight after it's installed and end it again, to speed up its
+     * next start ("SPEG"): up to a dozen times in a row, each with a record saying it was on screen. LToTS
+     * tells Android what it's doing as soon as it really opens, so an end without a word from it is one of those.
+     */
+    internal fun startedByThePhone(doing: String?, note: String?): Boolean =
+        doing.isNullOrBlank() || note?.contains("SPEG") == true
 
     /** What LToTS was doing in its last moments, as it told Android (CrashReport's summary). */
     private fun doing(info: ApplicationExitInfo): String? =

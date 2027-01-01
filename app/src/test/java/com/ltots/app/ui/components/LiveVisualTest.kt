@@ -55,7 +55,7 @@ class LiveVisualTest {
         rule.mainClock.autoAdvance = false
     }
 
-    @After fun tearDown() { playing(false); NativeDsp.suspendNonEssential(0) }
+    @After fun tearDown() { rest(false); AudioEngine.updateSettings { it.copy(restStopsAll = true) }; playing(false); NativeDsp.suspendNonEssential(0) }
 
     private fun playing(on: Boolean, direct: Boolean = false) =
         AudioEngine.mirror(AudioEngine.PlayState(direct, on, null, false, false, false, StreamInfo()))
@@ -96,6 +96,53 @@ class LiveVisualTest {
         val at = v.tick
         pass(5_000)
         assertEquals(at, v.tick)
+    }
+
+    /** Nobody touched the screen for a while: everything stops, and a touch brings it back. */
+    @Test fun restingStopsEverything() {
+        lateinit var v: LiveVisual
+        playing(true)
+        rule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                LToTSTheme { v = rememberLiveVisual(wave = false, wantsBeat = true) }
+            }
+        }
+        fun pass(n: Int = 4) { repeat(n) { rule.waitForIdle(); rule.mainClock.advanceTimeBy(50) }; rule.waitForIdle() }
+        rest(false)
+        pass()
+        assertTrue(AudioEngine.tap.watched)
+        val from = v.tick
+        pass()
+        assertTrue(v.tick > from)
+
+        rest(true)
+        // (The bars settle by the real clock.)
+        val end = System.currentTimeMillis() + 5_000
+        while (AudioEngine.tap.watched && System.currentTimeMillis() < end) { Thread.sleep(20); pass(1) }
+        assertFalse("nobody looks at the sound", AudioEngine.tap.watched)
+        assertEquals(0f, v.beat)
+        val at = v.tick
+        pass(40)
+        assertEquals("not one frame", at, v.tick)
+
+        com.ltots.app.ui.ScreenRest.touched()
+        pass()
+        assertTrue(AudioEngine.tap.watched && v.tick > at)
+
+        // "Slow down only": it goes on, slower.
+        AudioEngine.updateSettings { it.copy(restStopsAll = false) }
+        rest(true)
+        pass()
+        assertTrue(AudioEngine.tap.watched)
+        assertEquals(15, v.fps)
+        AudioEngine.updateSettings { it.copy(restStopsAll = true) }
+        rest(false)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun rest(on: Boolean) {
+        val f = com.ltots.app.ui.ScreenRest::class.java.getDeclaredField("_resting").apply { isAccessible = true }
+        (f.get(com.ltots.app.ui.ScreenRest) as kotlinx.coroutines.flow.MutableStateFlow<Boolean>).value = on
     }
 
     /** The page is scrolled down to the lyrics, or to the sliders under the EQ's curve. */

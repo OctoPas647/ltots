@@ -77,4 +77,39 @@ class GradientFlowTest {
         assertTrue("black at the very edge", a(map.getPixel(n / 2, 0)) < 20)
         Bitmap.createScaledBitmap(map, 480, 480, true).compress(Bitmap.CompressFormat.PNG, 100, File("build/ui-shots/31_gradient_flow_amoled.png").outputStream())
     }
+
+    /** "Gradient flow doesn't work": a cover with black borders shone black. */
+    @Test fun aCoverWithBlackBordersStillShines() {
+        val bmp = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(0xFF000000.toInt())
+        c.drawRect(60f, 60f, 140f, 140f, Paint().apply { color = 0xFFD02040.toInt() })
+        val e = GradientFlow.lit(GradientFlow.edges(bmp), GradientFlow.strongest(bmp))
+        for (spot in e.top + e.right + e.bottom + e.left) {
+            assertTrue("the cover's red: ${Integer.toHexString(spot)}", r(spot) > 110 && r(spot) > 2 * g(spot) && r(spot) > 2 * b(spot))
+        }
+        // All black: a soft grey light. Bright edges stay exactly as they are.
+        val dark = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also { Canvas(it).drawColor(0xFF000000.toInt()) }
+        assertTrue(GradientFlow.lit(GradientFlow.edges(dark), GradientFlow.strongest(dark)).top.all { r(it) > 100 })
+        val own = GradientFlow.edges(cover())
+        assertEquals(own.top.toList(), GradientFlow.lit(own, GradientFlow.strongest(cover())).top.toList())
+    }
+
+    @Test fun atItsFurthestItReachesTheBottomOfTheScreen() {
+        val page = 2000f; val coverBottom = 1000f; val reach = 400f
+        assertEquals(1400f, GradientFlow.lightBottom(coverBottom, reach, page, 1f), 0.5f)
+        val far = GradientFlow.lightBottom(coverBottom, reach, page, GradientFlow.MAX_DOWN)
+        assertTrue("past the bottom, so there's light to see there: $far", far >= 2400f)
+        val steps = (10..40).map { GradientFlow.lightBottom(coverBottom, reach, page, it / 10f) }
+        assertTrue("each step of the slider goes further", steps.zipWithNext().all { (a, b) -> b > a })
+    }
+
+    /** It used to be painted again wherever the page came to rest, and jumped. Now a page that scrolls isn't even asked. */
+    @Test fun paintedOncePerCover() {
+        val art = GlowArt(androidx.compose.ui.graphics.ImageBitmap(96, 96))
+        val light = androidx.compose.ui.geometry.Rect(-100f, 0f, 1100f, 2400f)
+        val first = art.painted(70, light, 900f, com.ltots.app.data.ThemeConfig(), 2000f)
+        repeat(50) { assertTrue(first === art.painted(70, light, 900f, com.ltots.app.data.ThemeConfig(), 2000f)) }
+        assertEquals(1, art.paintings)
+    }
 }

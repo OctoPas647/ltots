@@ -28,6 +28,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -46,8 +50,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Profile › Crash reports: every crash, freeze and stop LToTS recorded, newest first. Tap one to
- * read it (Copy, Share, Delete). The same files are in Download/LToTS/Crash reports.
+ * Settings › Reports: every crash, freeze and stop LToTS recorded, newest first. Tap one to
+ * read it (Copy, Share, Delete). "Export reports" puts all of them in one zip to send or save.
  */
 @Composable
 fun CrashReportsCard() {
@@ -64,13 +68,61 @@ fun CrashReportsCard() {
     var confirmClear by remember { mutableStateOf(false) }
     val fmt = remember { SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()) }
 
+    // One zip with everything in it: sent with another app, or saved where you pick.
+    var zip by remember { mutableStateOf<java.io.File?>(null) }
+    fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    fun export() {
+        scope.launch {
+            zip = withContext(Dispatchers.IO) { runCatching { CrashLog.zip(context) }.getOrNull() }
+            if (zip == null) say("Couldn't put the reports together")
+        }
+    }
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                // (Made again: LToTS may have been closed while you picked the place.)
+                runCatching { context.contentResolver.openOutputStream(uri)!!.use { out -> CrashLog.zip(context)!!.inputStream().use { it.copyTo(out) } } }.isSuccess
+            }
+            say(if (ok) "Reports saved" else "Couldn't save the reports there")
+        }
+    }
+    zip?.let { f ->
+        AlertDialog(
+            onDismissRequest = { zip = null },
+            title = { Text("Export reports") },
+            text = { Text("${reports.size} report${if (reports.size == 1) "" else "s"} in one file, ${f.name}. They describe what LToTS was doing, including the song and the phone's model.") },
+            confirmButton = {
+                TextButton({
+                    runCatching {
+                        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".reports", f)
+                        context.startActivity(
+                            Intent.createChooser(
+                                Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    .apply { clipData = android.content.ClipData.newRawUri(f.name, uri) },
+                                "Send reports",
+                            ),
+                        )
+                    }.onFailure { say("No app to send them with") }
+                    zip = null
+                }) { Text("Send") }
+            },
+            dismissButton = {
+                TextButton({
+                    zip = null
+                    runCatching { saver.launch(f.name) }.onFailure { say("No app to save files with") }
+                }) { Text("Save to a file") }
+            },
+        )
+    }
+
     GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
         Column(Modifier.padding(16.dp)) {
-            SectionTitle("Crash reports")
+            SectionTitle("Reports")
             Text(
                 if (reports.isEmpty()) "No crashes recorded. If LToTS ever crashes, freezes or is stopped while playing, the report shows up here."
                 else "Crashes, freezes and times Android stopped LToTS while it played. Tap one to read, copy or share it. " +
-                    "They're also saved in Download/${CrashLog.EXPORT_FOLDER}.",
+                    "They stay in LToTS until you export or delete them.",
                 color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp),
             )
             val shown = if (showAll) reports else reports.take(6)
@@ -97,25 +149,7 @@ fun CrashReportsCard() {
                         Pill(if (showAll) "Fewer" else "All ${reports.size}", false, { showAll = !showAll })
                         Spacer(Modifier.width(8.dp))
                     }
-                    Pill("Share all", false, {
-                        scope.launch {
-                            val text = withContext(Dispatchers.IO) {
-                                reports.take(15).joinToString("\n\n========================================\n\n") { runCatching { it.file.readText() }.getOrDefault("") }
-                            }.take(200_000)
-                            runCatching {
-                                context.startActivity(
-                                    Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share crash reports"),
-                                )
-                            }
-                        }
-                    })
-                    Spacer(Modifier.width(8.dp))
-                    Pill("Save to Downloads", false, {
-                        scope.launch {
-                            val n = withContext(Dispatchers.IO) { CrashLog.exportPending(context) }
-                            Toast.makeText(context, if (n > 0) "Saved $n to Download/${CrashLog.EXPORT_FOLDER}" else "Already in Download/${CrashLog.EXPORT_FOLDER}", Toast.LENGTH_SHORT).show()
-                        }
-                    })
+                    Pill("Export reports", true, { export() })
                     Spacer(Modifier.width(8.dp))
                     Pill("Delete all", false, { confirmClear = true })
                 }
@@ -126,7 +160,7 @@ fun CrashReportsCard() {
     if (confirmClear) {
         DeleteDialog(
             "Delete all crash reports?",
-            "They're removed from LToTS. Copies already in Download/${CrashLog.EXPORT_FOLDER} stay.",
+            "They're removed from LToTS. Files you exported stay.",
             onDismiss = { confirmClear = false },
         ) {
             confirmClear = false

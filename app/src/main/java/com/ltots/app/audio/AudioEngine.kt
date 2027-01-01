@@ -777,7 +777,7 @@ object AudioEngine : SoundSource {
         // The notification's moon says the length it will start.
         if (old.sleepMinutes != new.sleepMinutes) com.ltots.app.playback.SleepTimer.onChanged?.invoke()
         // Heard at once, like any setting changed by hand.
-        if (old.crossfade != new.crossfade || old.directPlayback != new.directPlayback) fadesNow = fadesFit()
+        if (old.crossfade != new.crossfade || old.directPlayback != new.directPlayback) { checkChip(); fadesNow = fadesFit() }
         if (old.crossfade != new.crossfade || old.crossfadeSeconds != new.crossfadeSeconds) Crossfade.settingsChanged()
         edited()
         updateDirect()
@@ -1066,15 +1066,66 @@ object AudioEngine : SoundSource {
 
     /**
      * Whether one song fading into the next (when switched on) is possible right now. Two songs
-     * can't overlap on the audio chip, so fading keeps LToTS processing the sound: with the
-     * screen off, saving battery comes first. Switches between songs or while paused, like the
-     * modes above; opening LToTS during a song the chip plays leaves that song alone.
+     * can't overlap on the audio chip, so with the screen off fading gives way wherever the chip
+     * would play the music by itself ([chipInTheWay]). Everywhere else LToTS handles the sound
+     * anyway, and songs fade with the screen off just as they do with it on. Switches between
+     * songs or while paused, like the modes above; opening LToTS during a song the chip plays
+     * leaves that song alone.
      */
     @Volatile internal var fadesNow = true
         private set
 
     /** What [fadesNow] should be from the next song on. Without power-saving playback there's nothing to give way to. */
-    private fun fadesFit() = !screenOffNow() || !settings.value.directPlayback
+    private fun fadesFit() = !screenOffNow() || !settings.value.directPlayback || !chipInTheWay
+
+    /**
+     * Whether the audio chip would play the music by itself with the screen off. Until a song's
+     * format is known it's taken to. Worked out on the main thread ([checkChip]), read on any.
+     */
+    @Volatile private var chipInTheWay = true
+
+    /** For tests: what the phone says about its audio chip (null: it's asked). */
+    @Volatile internal var chipTakesForTest: Boolean? = null
+
+    private fun checkChip() {
+        val p = _player.value ?: return
+        val s = settings.value
+        val takes = chipTakes(p) ?: return // not known yet: what the last song said
+        chipInTheWay = when {
+            s.bitPerfectUsb || com.ltots.app.rooms.RoomStream.active -> false
+            // Files made for the chip, whatever the songs themselves are.
+            s.preRender -> takes || PreRender.codecFor(appContext, 48000, attributes.platformAudioAttributes) != null
+            !takes -> false
+            // It could, but this song and the next both need LToTS's sound (pitch, speed, EQ).
+            else -> {
+                val next = p.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { p.getMediaItemAt(it) }
+                listOfNotNull(p.currentMediaItem, next).any { item ->
+                    val (e, pm) = modesFor(item)
+                    untouched(item, e, pm, phoneEqHandles && (s.batteryEq || e == ScreenOffEq.FIVE_BAND))
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether the phone's audio chip plays songs like this one by itself, on the output in use
+     * (many phones don't over Bluetooth, some never); null while the song's format isn't known.
+     */
+    private fun chipTakes(p: ExoPlayer): Boolean? {
+        chipTakesForTest?.let { return it }
+        val g = p.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected } ?: return null
+        val f = (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } ?: return null
+        val mime = f.sampleMimeType ?: return null
+        val encoding = androidx.media3.common.MimeTypes.getEncoding(mime, f.codecs)
+        if (encoding == C.ENCODING_INVALID) return false
+        if (f.sampleRate <= 0 || f.channelCount <= 0) return null
+        return runCatching {
+            val format = android.media.AudioFormat.Builder().setEncoding(encoding).setSampleRate(f.sampleRate)
+                .setChannelMask(androidx.media3.common.util.Util.getAudioTrackChannelConfig(f.channelCount)).build()
+            android.media.AudioManager.getPlaybackOffloadSupport(format, attributes.platformAudioAttributes) !=
+                android.media.AudioManager.PLAYBACK_OFFLOAD_NOT_SUPPORTED
+        }.getOrDefault(false)
+    }
 
     /**
      * Takes on the modes for now. Called between songs, while paused, and when LToTS opens
@@ -1083,6 +1134,7 @@ object AudioEngine : SoundSource {
     private fun latchLean(opening: Boolean = false) {
         if (!initialized) return
         checkBattery()
+        checkChip()
         val fades = fadesFit()
         if (fades != fadesNow && !(opening && _isPlaying.value && _direct.value)) {
             fadesNow = fades

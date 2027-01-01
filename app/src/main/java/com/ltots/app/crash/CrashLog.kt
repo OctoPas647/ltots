@@ -1,6 +1,5 @@
 package com.ltots.app.crash
 
-import android.content.ContentValues
 import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
@@ -8,11 +7,13 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * Every crash report LToTS has written, kept as plain text files on the phone
- * (app storage, "crash-reports") and copied to Download/LToTS/Crash reports, where any file
- * manager can open them. Profile > Crash reports lists them.
+ * in LToTS's own folder (app storage, "crash-reports"). Settings > Reports lists them and exports
+ * them as one file; nothing is put anywhere else by itself.
  *
  * Plain java.io only: this runs inside a crashing process too.
  */
@@ -36,7 +37,6 @@ object CrashLog {
 
     private const val DIR = "crash-reports"
     private const val KEEP = 40
-    const val EXPORT_FOLDER = "LToTS/Crash reports"
 
     fun dir(context: Context): File = File(context.filesDir, DIR).apply { mkdirs() }
 
@@ -113,41 +113,57 @@ object CrashLog {
         all.drop(KEEP).forEach { it.delete() }
     }
 
-    // ---- Download/LToTS/Crash reports ------------------------------------------------------------
+    // ---- exporting ---------------------------------------------------------------------------------
 
     /**
-     * Copies every report not copied yet to Download/LToTS/Crash reports (MediaStore: no
-     * permission needed for the app's own files). Returns how many were copied.
+     * All reports in one zip, in LToTS's own cache: to send, or to save where you pick (Settings ›
+     * Reports › Export reports). Null when there are none. The last one made is replaced. [extra]: more
+     * files to put in, name to text.
      */
     @Synchronized
-    fun exportPending(context: Context): Int {
-        val p = prefs(context)
-        val done = p.getStringSet("exported", emptySet())!!.toMutableSet()
-        var n = 0
-        for (e in list(context)) {
-            if (e.file.name in done) continue
-            if (exportOne(context, e.file)) { done += e.file.name; n++ }
+    fun zip(context: Context, extra: Map<String, String> = emptyMap(), at: Long = System.currentTimeMillis()): File? {
+        val reports = list(context)
+        val more = extra.filterValues { it.isNotBlank() }
+        if (reports.isEmpty() && more.isEmpty()) return null
+        val out = File(context.cacheDir, EXPORT_DIR).apply { deleteRecursively(); mkdirs() }
+            .resolve("LToTS-reports_${SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.ROOT).format(Date(at))}.zip")
+        ZipOutputStream(out.outputStream().buffered()).use { z ->
+            for (e in reports) {
+                z.putNextEntry(ZipEntry(e.file.name).apply { time = e.at })
+                e.file.inputStream().use { it.copyTo(z) }
+                z.closeEntry()
+            }
+            for ((name, text) in more) {
+                z.putNextEntry(ZipEntry(name).apply { time = at })
+                z.write(text.toByteArray())
+                z.closeEntry()
+            }
         }
-        // Forget names of reports that no longer exist here.
-        val here = dir(context).list()?.toSet().orEmpty()
-        done.retainAll(here)
-        p.edit().putStringSet("exported", done).apply()
-        return n
+        return out
     }
 
-    private fun exportOne(context: Context, f: File): Boolean = runCatching {
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, "LToTS_" + f.name)
-            put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + EXPORT_FOLDER)
-            put(MediaStore.Downloads.IS_PENDING, 1)
+    /**
+     * LToTS used to copy every report to Download/LToTS/Crash reports by itself. It doesn't any more,
+     * and the copies it put there are removed, once. (Only files LToTS made can be seen and deleted this way.)
+     */
+    @Synchronized
+    fun removeOldCopies(context: Context) {
+        val p = prefs(context)
+        if (p.getBoolean(OLD_COPIES_GONE, false)) return
+        runCatching {
+            context.contentResolver.delete(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                "${MediaStore.Downloads.RELATIVE_PATH} = ? AND ${MediaStore.Downloads.DISPLAY_NAME} LIKE ?",
+                arrayOf("${Environment.DIRECTORY_DOWNLOADS}/$OLD_FOLDER/", "LToTS_%.txt"),
+            )
+            // The folders too, if nothing else is in them (a folder with something in it can't be deleted).
+            val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), OLD_FOLDER)
+            if (folder.delete()) folder.parentFile?.delete()
+            p.edit().remove("exported").putBoolean(OLD_COPIES_GONE, true).apply()
         }
-        val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
-        resolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
-        values.clear()
-        values.put(MediaStore.Downloads.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
-        true
-    }.getOrDefault(false)
+    }
+
+    private const val OLD_FOLDER = "LToTS/Crash reports"
+    private const val OLD_COPIES_GONE = "old_copies_gone"
+    const val EXPORT_DIR = "report-export"
 }

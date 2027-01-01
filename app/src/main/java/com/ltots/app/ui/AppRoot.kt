@@ -50,7 +50,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
@@ -120,8 +120,8 @@ enum class Tab(val label: String, val icon: ImageVector) {
     LIBRARY("Library", Icons.Rounded.LibraryMusic),
     PLAYER("Playing", Icons.Rounded.MusicNote),
     DOWNLOADS("Get", Icons.Rounded.Download),
-    /** Profile and Look share this tab (a Profile / Look switch at its top). */
-    PROFILE("Profile", Icons.Rounded.Person),
+    /** Everything that can be set: looks, sound, battery, accounts and reports. (Links call it PROFILE.) */
+    PROFILE("Settings", Icons.Rounded.Settings),
 }
 
 /** Pages that slide in over the tabs, from the Playing tab; any tab in the bar closes them. */
@@ -494,6 +494,10 @@ private fun TabPages(
                     alpha = e.coerceIn(0f, 1f)
                     translationY = (1f - e) * enterRisePx
                 }
+                // What a page draws past its edges (the Playing tab's light and visualizer) never
+                // shows on the page beside it. Only while they move: at rest there's no other page,
+                // and the light may then reach under a camera cutout.
+                clip = pager.isScrollInProgress || pager.currentPageOffsetFraction != 0f
             }
         ) {
             page(Tab.entries[i])

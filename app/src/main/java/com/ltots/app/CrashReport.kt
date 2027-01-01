@@ -42,7 +42,7 @@ import kotlin.system.exitProcess
  * own crashes and its own last steps. Reading Android's records (of both) and the freeze watch
  * are the screen's process's. Reports say which of the two it was.
  *
- * Every report is a text file (Profile › Crash reports, and Download/LToTS/Crash reports).
+ * Every report is a text file in LToTS's own folder (Settings › Reports).
  * The report screen runs in its own small process, so it never crashes itself.
  */
 object CrashReport {
@@ -236,7 +236,7 @@ object CrashReport {
         Thread({
             try { Thread.sleep(1_500) } catch (_: InterruptedException) {}
             runCatching { scanExits(app, lastTrail) }
-            runCatching { CrashLog.exportPending(app) }
+            runCatching { CrashLog.removeOldCopies(app) }
         }, "LToTS-crash-scan").apply { isDaemon = true; priority = Thread.MIN_PRIORITY; start() }
     }
 
@@ -331,8 +331,6 @@ class CrashActivity : Activity() {
             ?: "No report."
         val entry = file?.let { CrashLog.entry(it) }
         file?.let { CrashLog.markSeen(this, it) }
-        // Copies to Download/LToTS/Crash reports (off the main thread).
-        Thread({ runCatching { CrashLog.exportPending(applicationContext) } }, "LToTS-crash-export").start()
 
         val pad = (16 * resources.displayMetrics.density).toInt()
         val root = LinearLayout(this).apply {
@@ -347,8 +345,8 @@ class CrashActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         })
         root.addView(TextView(this).apply {
-            text = "Copy or share this report and send it to Claude so it can be fixed. It's also saved in " +
-                "Download/${CrashLog.EXPORT_FOLDER} and in LToTS under Profile › Crash reports."
+            text = "Copy or share this report and send it to Claude so it can be fixed. It's also kept in " +
+                "LToTS, under Settings › Reports."
             textSize = 14f
             setTextColor(Color.LTGRAY)
             setPadding(0, pad / 2, 0, pad)

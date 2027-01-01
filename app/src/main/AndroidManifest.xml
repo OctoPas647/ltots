@@ -387,6 +387,16 @@
                 android:value="androidx.startup"
                 tools:node="remove" />
         </provider>
+        <!-- Hands the exported reports to the app you send them with. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.reports"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/report_files" />
+        </provider>
         <!-- Sees a song playing in YouTube (notification access) and offers to continue it in LToTS.
              Off until "Continue YouTube songs" is switched on (YouTubeWatch.setListener). -->
         <service

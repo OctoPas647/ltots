@@ -383,7 +383,7 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                 )
                 LabeledSlider(
                     "Light reaches down", cfg.glowReachDown, { v -> set { it.copy(glowReachDown = v) } }, 1f..4f,
-                    "%.1f×".format(Locale.ROOT, cfg.glowReachDown), enabled = cfg.gradientFlow && !cfg.iconMode,
+                    if (cfg.glowReachDown > 3.95f) "to the bottom" else "${((cfg.glowReachDown - 1f) / 3f * 100).toInt()}%", enabled = cfg.gradientFlow && !cfg.iconMode,
                     onReset = { set { it.copy(glowReachDown = 2f) } }, isDefault = kotlin.math.abs(cfg.glowReachDown - 2f) < 0.01f,
                 )
                 Text(

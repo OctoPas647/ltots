@@ -298,7 +298,7 @@ fun AppBackground(artwork: Bitmap?, modifier: Modifier = Modifier) {
     // it stands still while the app "rests" untouched. A touch starts it again where it stopped.
     val app by com.ltots.app.audio.AudioEngine.settings.collectAsStateWithLifecycle()
     val resting by com.ltots.app.ui.ScreenRest.resting.collectAsStateWithLifecycle()
-    if (backgroundMoves(cfg, saver, effects) && !(resting && app.restBackground)) {
+    if (backgroundMoves(cfg, saver, effects) && !(resting && (app.restStopsAll || app.restBackground))) {
         val fps = driftFps(app.backgroundFps, effects, cfg.animationSpeed)
         com.ltots.app.ui.WhileOnScreen(cfg.animationSpeed, fps) {
             val periodNs = motionPeriodNs(cfg.animationSpeed)

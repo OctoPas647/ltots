@@ -359,6 +359,12 @@ data class AppSettings(
      * [restVisualizerFps]); 0 = never. Any touch wakes it.
      */
     val restAfterSeconds: Int = 10,
+    /**
+     * Resting: everything that moves stops (visualizer, beat, background, the seek bar's glide); only
+     * the time played and the lyrics go on. Off: it only slows down, as [restBackground] and
+     * [restVisualizerFps] say.
+     */
+    val restStopsAll: Boolean = true,
     /** Resting: the moving background stands still. */
     val restBackground: Boolean = true,
     /** Resting: the visualizer runs at most this fast (0 = as fast as always). */
@@ -553,7 +559,7 @@ object Json {
         put("crossfade", s.crossfade); put("crossfadeS", s.crossfadeSeconds)
         put("sleepFinish", s.sleepFinishSong)
         put("batteryStats", s.batteryStats)
-        put("restAfter", s.restAfterSeconds); put("restBg", s.restBackground)
+        put("restAfter", s.restAfterSeconds); put("restAll", s.restStopsAll); put("restBg", s.restBackground)
         put("restVisFps", s.restVisualizerFps); put("bgFps", s.backgroundFps); put("visSync", s.visualSyncOffsetMs)
         put("motion", s.motion.name)
         put("rollSeed", s.rollSeed)
@@ -592,6 +598,7 @@ object Json {
         sleepFinishSong = o.optBoolean("sleepFinish", false),
         batteryStats = o.optBoolean("batteryStats", true),
         restAfterSeconds = o.optInt("restAfter", 10).coerceIn(0, 600),
+        restStopsAll = o.optBoolean("restAll", true),
         restBackground = o.optBoolean("restBg", true),
         restVisualizerFps = o.optInt("restVisFps", 15).coerceIn(0, 240),
         backgroundFps = o.optInt("bgFps", 30).coerceIn(0, 240),

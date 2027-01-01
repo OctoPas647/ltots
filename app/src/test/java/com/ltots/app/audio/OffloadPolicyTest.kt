@@ -54,6 +54,7 @@ class OffloadPolicyTest {
         Store.init(ctx)
         ScreenState.setScreenOnForTest(true)
         ScreenState.setChargingForTest(false)
+        AudioEngine.chipTakesForTest = true // (the simulated phone has no audio chip)
         AudioEngine.init(ctx)
         AudioEngine.setAppInFront(true)
         player = AudioEngine.buildPlayer(ctx)
@@ -70,6 +71,7 @@ class OffloadPolicyTest {
         AudioEngine.setAppInFront(true)
         AudioEngine.updateSettings { AppSettings() }
         AudioEngine.releasePlayer()
+        AudioEngine.chipTakesForTest = null
     }
 
     private fun settle() = repeat(4) {
@@ -239,6 +241,36 @@ class OffloadPolicyTest {
         screenOff()
         assertTrue(AudioEngine.fadesNow)
         assertFalse(direct())
+    }
+
+    /** The testers' phones: the chip never plays there, so giving way to it only meant no fades. */
+    @Test fun fadesGoOnWithTheScreenOffWhereTheChipDoesntPlay() {
+        AudioEngine.chipTakesForTest = false
+        player.setMediaItems(listOf(song("a"), song("b")))
+        AudioEngine.updateSettings { it.copy(crossfade = true, preRender = false) }
+        settle()
+        screenOff()
+        assertTrue(AudioEngine.fadesNow)
+        assertFalse(direct())
+        // Another output (the phone's speaker) where it does play: from the next song on it gets its way.
+        AudioEngine.chipTakesForTest = true
+        player.seekTo(1, 0)
+        settle()
+        assertFalse(AudioEngine.fadesNow)
+    }
+
+    /** The chip could play, but both songs are played twice as fast: LToTS has to do that, so they fade too. */
+    @Test fun fadesGoOnWhenTheSongsNeedLToTSAnyway() {
+        AudioEngine.updateSettings { it.copy(crossfade = true, preRender = false, screenOffPitch = ScreenOffPitch.LIGHTER) }
+        Store.saveProfile("song:a", SongProfile(speed = 2f))
+        Store.saveProfile("song:b", SongProfile(speed = 2f))
+        player.setMediaItems(listOf(song("a"), song("b"), song("c")))
+        settle()
+        screenOff()
+        assertTrue(AudioEngine.fadesNow)
+        player.seekTo(1, 0) // c, next, is as recorded: the chip's
+        settle()
+        assertFalse(AudioEngine.fadesNow)
     }
 
     @Test fun preRenderWorksWithFadesOnWhenTheScreenIsOff() {

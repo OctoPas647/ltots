@@ -104,4 +104,22 @@ class ExitScannerTest {
         assertEquals(1, scan().size)
         assertFalse(ExitScanner.suggestReliability(ctx))
     }
+
+    /** A tester's phone: 16 reports in two seconds after installing, not one of them about anything. */
+    @Test fun samsungStartingItForItselfIsNoReport() {
+        repeat(15) { ended(main, IMPORTANCE_FOREGROUND, 7_000_000L + it, null, ApplicationExitInfo.REASON_SIGNALED) }
+        shadowOf(ctx.getSystemService(ActivityManager::class.java)).addApplicationExitInfo(
+            ApplicationExitInfoBuilder.newBuilder().setProcessName(main).setImportance(IMPORTANCE_FOREGROUND).setReason(ApplicationExitInfo.REASON_OTHER)
+                .setTimestamp(7_000_100).setDescription("stop com.ltots.app due to SPEG").setProcessStateSummary("screen=on".toByteArray()).build()
+        )
+        assertTrue(scan().isEmpty())
+        assertTrue(CrashLog.list(ctx).isEmpty())
+        assertFalse(ExitScanner.suggestReliability(ctx))
+    }
+
+    /** ...but one that crashes before it gets that far still is. */
+    @Test fun aCrashOnTheWayUpIsStillReported() {
+        ended(main, IMPORTANCE_FOREGROUND, 8_000_000, null, ApplicationExitInfo.REASON_CRASH_NATIVE)
+        assertEquals(listOf(CrashLog.Kind.NATIVE), scan().map { it.kind })
+    }
 }

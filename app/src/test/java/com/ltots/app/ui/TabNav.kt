@@ -31,7 +31,7 @@ internal fun SemanticsNodeInteractionsProvider.lookFor(what: SemanticsMatcher, i
  */
 internal fun SemanticsNodeInteractionsProvider.openPlace(label: String, idle: (Long) -> Unit) {
     fun tapLast(text: String) {
-        // The bar comes after the page, so the last clickable "Profile" is the bar's.
+        // The bar comes after the page, so the last clickable "Settings" is the bar's.
         val all = onAllNodes(hasText(text) and hasClickAction())
         val n = all.fetchSemanticsNodes().size
         check(n > 0) { "nothing to tap called $text" }
@@ -55,10 +55,10 @@ internal fun SemanticsNodeInteractionsProvider.openPlace(label: String, idle: (L
             tapFirst(if (card.isNotEmpty()) "Equalizer" else "EQ")
         }
         // The switch at the top of the Profile tab (it comes before the bar).
-        "Look" -> { tapLast("Profile"); lookToTop(); tapFirst("Look") }
-        "Profile" -> { tapLast("Profile"); lookToTop(); tapFirst("Profile") }
+        "Look" -> { tapLast("Settings"); lookToTop(); tapFirst("Look") }
+        "Profile" -> { tapLast("Settings"); lookToTop(); tapFirst("Profile") }
         // Rooms opens from the switch at the top of the Profile tab, over the tabs.
-        "Rooms" -> { tapLast("Profile"); lookToTop(); tapFirst("Rooms") }
+        "Rooms" -> { tapLast("Settings"); lookToTop(); tapFirst("Rooms") }
         else -> tapLast(label)
     }
 }

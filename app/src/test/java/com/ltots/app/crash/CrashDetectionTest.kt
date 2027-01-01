@@ -126,4 +126,22 @@ class CrashDetectionTest {
         is android.view.ViewGroup -> (0 until v.childCount).flatMap { texts(v.getChildAt(it)) }
         else -> emptyList()
     }
+
+    /** One zip with every report, in LToTS's own folder; nothing is written anywhere else by itself. */
+    @Test fun exportsEverythingAsOneFile() {
+        CrashLog.deleteAll(ctx)
+        assertNull(CrashLog.zip(ctx))
+        CrashLog.save(ctx, CrashLog.Kind.CRASH, "What: one", at = 1_700_000_000_000L)
+        CrashLog.save(ctx, CrashLog.Kind.NATIVE, "What: two", at = 1_700_000_100_000L)
+        val first = CrashLog.zip(ctx, mapOf("performance.txt" to "fast", "empty.txt" to ""), at = 1_700_000_200_000L)!!
+        val inside = java.util.zip.ZipFile(first).use { z -> z.entries().toList().associate { it.name to z.getInputStream(it).reader().readText() } }
+        assertEquals(setOf("What: one", "What: two", "fast"), inside.values.toSet())
+        val again = CrashLog.zip(ctx)!!
+        assertEquals("the last one only", listOf(again.name), again.parentFile!!.list()!!.toList())
+        assertTrue(again.path.startsWith(ctx.cacheDir.path))
+        val main = listOf("src/main/java", "app/src/main/java").map { java.io.File(it) }.first { it.isDirectory }
+        val writers = main.walkTopDown().filter { it.extension == "kt" && "MediaStore.Downloads" in it.readText() && ".insert(" in it.readText() }.map { it.name }.toList()
+        assertEquals("nothing puts files in Downloads", emptyList<String>(), writers)
+        CrashLog.deleteAll(ctx)
+    }
 }

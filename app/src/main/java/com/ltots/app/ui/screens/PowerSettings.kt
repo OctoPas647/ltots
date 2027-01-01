@@ -79,6 +79,14 @@ internal fun ScreenOnSettings() {
         restChoices.map { if (it == 0) "Never" else "$it s" }, restChoices.indexOf(settings.restAfterSeconds).coerceAtLeast(0), Modifier.padding(vertical = 8.dp),
     ) { i -> AudioEngine.updateSettings { it.copy(restAfterSeconds = restChoices[i]) } }
     val rests = settings.restAfterSeconds > 0
+    Text("While resting", color = if (rests) pal.text else pal.textFaint, style = MaterialTheme.typography.bodyMedium)
+    SegmentedToggle(
+        listOf("Stop everything", "Slow down only"), if (settings.restStopsAll) 0 else 1, Modifier.padding(vertical = 8.dp),
+    ) { i -> if (rests) AudioEngine.updateSettings { it.copy(restStopsAll = i == 0) } }
+    if (settings.restStopsAll) Text(
+        "The visualizer, the beat, the background and the seek bar stand still until you touch the screen. The time and the lyrics go on.",
+        color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 10.dp),
+    ) else {
     SwitchRow(
         "Resting: background stands still", settings.restBackground && rests,
         { on -> AudioEngine.updateSettings { it.copy(restBackground = on) } },
@@ -90,6 +98,7 @@ internal fun ScreenOnSettings() {
     SegmentedToggle(
         visChoices.map { if (it == 0) "Same" else "$it fps" }, visChoices.indexOf(settings.restVisualizerFps).coerceAtLeast(0), Modifier.padding(vertical = 8.dp),
     ) { i -> if (rests) AudioEngine.updateSettings { it.copy(restVisualizerFps = visChoices[i]) } }
+    }
 
     val bgChoices = listOf(0, 60, 30)
     Text("Background motion", color = pal.text, style = MaterialTheme.typography.bodyMedium)
@@ -314,8 +323,8 @@ internal fun CrossfadeSettings() {
     SectionTitle("App settings · between songs")
     SwitchRow(
         "Fade into the next song", settings.crossfade, { on -> AudioEngine.updateSettings { it.copy(crossfade = on) } },
-        sub = "The song fades out while the next one fades in over it. Power-saving playback and Bit-perfect USB can't overlap two songs: " +
-            "Power-saving waits for the screen to turn off (songs don't fade then), and with Bit-perfect USB songs don't fade.",
+        sub = "The song fades out while the next one fades in over it, with the screen off too. Two cases can't overlap songs: when the phone's " +
+            "audio chip plays by itself with the screen off (Power-saving playback, on phones that can), and Bit-perfect USB.",
     )
     if (settings.crossfade) LabeledSlider(
         "Fade length", settings.crossfadeSeconds.toFloat(),

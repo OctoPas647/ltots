@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
@@ -115,9 +116,15 @@ fun NowPlayingScreen(
     val look = com.ltots.app.ui.theme.LocalThemeConfig.current
     // No waveform on this screen, and beats only while the cover moves with them.
     val visual = rememberLiveVisual(wave = false, wantsBeat = look.coverBeat && !look.iconMode, active = active)
+    val scroll = rememberScrollState()
+    // Where the cover's square is on this page while that isn't scrolled: the light shines from there.
+    val coverAt = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val page = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
 
+    Box(Modifier.fillMaxSize().onPlaced { page[0] = it }) {
+    PlayingLight(visual, artwork) { coverAt.value }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topInset()).padding(horizontal = PAGE_PAD),
+        Modifier.fillMaxSize().verticalScroll(scroll).padding(top = topInset()).padding(horizontal = PAGE_PAD),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // The top fades into black on this tab (Look > Visualizer > Top fade).
@@ -172,7 +179,14 @@ fun NowPlayingScreen(
             // Still working the icon out (a moment, once): keep its place empty.
             com.ltots.app.ui.components.IconLoad.Loading -> Spacer(Modifier.fillMaxWidth().aspectRatio(1f))
             // No icon (or it can't be read): the cover with the visualizer, as usual.
-            com.ltots.app.ui.components.IconLoad.None -> CoverWithSpectrum(visual, artwork, active)
+            com.ltots.app.ui.components.IconLoad.None -> CoverWithSpectrum(visual, artwork, active, Modifier.onGloballyPositioned {
+                val p = page[0]?.takeIf { c -> c.isAttached } ?: return@onGloballyPositioned
+                val top = p.localPositionOf(it, androidx.compose.ui.geometry.Offset.Zero).let { o -> o.copy(y = o.y + scroll.value) }
+                val now = androidx.compose.ui.geometry.Rect(top, androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))
+                // (Scrolling may be a pixel off here: that moves nothing.)
+                val was = coverAt.value
+                if (was == null || was.size != now.size || (was.topLeft - now.topLeft).getDistance() > 2f) coverAt.value = now
+            })
         }
         // Over the cover, under everything after it and the buttons at the top.
         TopFadeOverlay()
@@ -239,7 +253,36 @@ fun NowPlayingScreen(
         EqShortcut(onOpenEq)
         Spacer(Modifier.height(bottomChrome()))
     }
+    }
 }
+
+/**
+ * Gradient flow (Look tab): light round the cover in its edges' colours, like a TV's backlight on the
+ * wall. It's behind the whole page and stays put while the page scrolls over it. On AMOLED it melts
+ * into your own colour, elsewhere it fades out. [square]: where the cover's square is (see
+ * [GradientFlowLight][com.ltots.app.ui.components.GradientFlowLight]).
+ */
+@Composable
+private fun PlayingLight(visual: com.ltots.app.ui.components.LiveVisual, artwork: Bitmap?, square: () -> androidx.compose.ui.geometry.Rect?) {
+    val cfg = com.ltots.app.ui.theme.LocalThemeConfig.current
+    if (!cfg.gradientFlow || cfg.iconMode || artwork == null) return
+    val into = if (cfg.pureBlack && !cfg.dynamicColors) LocalPalette.current.accent.toArgb() else null
+    val fraction = if (cfg.spectrumAroundCover) COVER_WRAPPED else COVER_FULL
+    val beatOn = cfg.coverBeat && visual.fps > 0
+    com.ltots.app.ui.components.GradientFlowLight(
+        artwork, cover = { square()?.let { it.deflate(it.width * (1f - fraction) / 2f) } },
+        into, Modifier.fillMaxSize(), reachDown = cfg.glowReachDown,
+        scale = {
+            if (!beatOn) 1f else {
+                @Suppress("UNUSED_VARIABLE") val t = visual.tick
+                1f + BEAT_SCALE * cfg.beatStrength * kotlin.math.sqrt(visual.beat)
+            }
+        },
+    )
+}
+
+/** How much the cover grows on a beat at full strength. Up to +30 % (+15 % at the default): clearly visible, like remix videos. */
+private const val BEAT_SCALE = 0.30f
 
 /**
  * Top fade (Look > Visualizer): black at the top of the screen, clearing further down, over the
@@ -272,7 +315,7 @@ private fun TopFadeOverlay() {
  * full-size one (Look tab > Visualizer).
  */
 @Composable
-private fun CoverWithSpectrum(visual: com.ltots.app.ui.components.LiveVisual, artwork: Bitmap?, active: Boolean) {
+private fun CoverWithSpectrum(visual: com.ltots.app.ui.components.LiveVisual, artwork: Bitmap?, active: Boolean, modifier: Modifier = Modifier) {
     val pal = LocalPalette.current
     val lookCfg = com.ltots.app.ui.theme.LocalThemeConfig.current
     val coverAlpha = lookCfg.coverOpacity
@@ -282,8 +325,7 @@ private fun CoverWithSpectrum(visual: com.ltots.app.ui.components.LiveVisual, ar
     // Move with the beat (Look tab): the cover (with its ring, and its Gradient flow light) pumps
     // on bass hits, hardest on drops. Read while drawing, so only these layers update.
     val beatOn = lookCfg.coverBeat && visual.fps > 0
-    // Up to +30 % at full strength (+15 % at the default): clearly visible, like remix videos.
-    val beatAmount = 0.30f * lookCfg.beatStrength
+    val beatAmount = BEAT_SCALE * lookCfg.beatStrength
     androidx.compose.runtime.SideEffect { visual.beats.source = lookCfg.beatSource }
     // The playing song's beats, worked out while its cover is on screen to move with them.
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -315,21 +357,7 @@ private fun CoverWithSpectrum(visual: com.ltots.app.ui.components.LiveVisual, ar
     // Top & bottom: the spectrum reaches over the page's margins, so it spans the whole width
     // of the screen (the cover stays where it is).
     val wide = if (!wrap && lookCfg.behindLayout.both) PAGE_PAD else 0.dp
-    Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
-        // Gradient flow (Look tab): light round the cover in its edges' colours, like a TV's
-        // backlight. On AMOLED it melts into your own colour, elsewhere it fades out.
-        if (lookCfg.gradientFlow && artwork != null) {
-            val into = if (lookCfg.pureBlack && !lookCfg.dynamicColors) pal.accent.toArgb() else null
-            com.ltots.app.ui.components.GradientFlowLight(
-                artwork, coverFraction, into, Modifier.matchParentSize(), reachDown = lookCfg.glowReachDown,
-                scale = {
-                    if (!beatOn) 1f else {
-                        @Suppress("UNUSED_VARIABLE") val t = visual.tick
-                        1f + beatAmount * kotlin.math.sqrt(visual.beat)
-                    }
-                },
-            )
-        }
+    Box(modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
         if (wrap) CoverSpectrum(visual, coverFraction, coverCorner, Modifier.fillMaxSize().then(beatScale), intensity = 0.9f)
         else LiveSpectrum(
             visual,

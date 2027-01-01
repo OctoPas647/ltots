@@ -65,10 +65,14 @@ class TopFadeShotTest {
                 TopFade.WhileShown()
                 Box(Modifier.fillMaxSize()) {
                     AppBackground(art, Modifier.fillMaxSize())
+                    val k = androidx.compose.ui.platform.LocalDensity.current.density
+                    GradientFlowLight(
+                        art, { androidx.compose.ui.geometry.Rect(53f * k, 103f * k, 358f * k, 408f * k) }, null,
+                        Modifier.fillMaxSize(), reachDown = cfg.glowReachDown,
+                    )
                     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
                         Spacer(Modifier.height(70.dp))
                         Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
-                            GradientFlowLight(art, 0.82f, null, Modifier.fillMaxSize(), reachDown = cfg.glowReachDown)
                             Image(
                                 art.asImageBitmap(), null,
                                 Modifier.fillMaxWidth(0.82f).aspectRatio(1f).clip(RoundedCornerShape(28.dp)),
@@ -99,5 +103,10 @@ class TopFadeShotTest {
     @Test fun fadeDimmedLonger() = shot(
         "42_top_fade_dim_long",
         ThemeConfig(gradientFlow = true, artworkBackground = true, animateBackground = false, topFadeStart = 0.05f, topFadeLength = 0.6f, topFadeDarkness = 0.6f),
+    )
+
+    @Test fun lightToTheBottom() = shot(
+        "43_light_to_the_bottom",
+        ThemeConfig(gradientFlow = true, pureBlack = true, artworkBackground = false, animateBackground = false, glowReachDown = 4f),
     )
 }
