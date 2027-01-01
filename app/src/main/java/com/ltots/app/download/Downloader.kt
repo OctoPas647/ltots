@@ -63,6 +63,7 @@ class Downloader(private val context: Context) {
     /** Step 1b: album, track number, year and the full-size cover. */
     suspend fun details(meta: TrackMeta): TrackMeta {
         if (meta.complete) return meta
+        if (!OtherSources.onYouTube(meta.videoId)) return meta.copy(complete = true)
         var m = meta
         val details = runCatching { InnerTube.song(m.videoId) }.getOrNull()
         if (details != null) {
@@ -125,7 +126,7 @@ class Downloader(private val context: Context) {
         val urls = listOf(
             "https://music.youtube.com/watch?v=${meta.videoId}",
             "https://www.youtube.com/watch?v=${meta.videoId}",
-        )
+        ).filter { OtherSources.onYouTube(meta.videoId) }
         val log = StringBuilder()
         var last: Throwable? = null
         // The stream information read ahead of time (while the metadata was looked up) saves
@@ -177,7 +178,7 @@ class Downloader(private val context: Context) {
                 if (e is Failure && !e.retryable) throw Failure(e.message ?: "Download failed", log.toString().takeLast(12_000), e)
             }
         }
-        val msg = last?.message ?: "Download failed"
+        val msg = last?.message ?: "Not found: this song isn't on YouTube Music, and no copy that's surely the same turned up elsewhere."
         throw Failure(msg, log.toString().takeLast(12_000), last)
     }
 
@@ -344,7 +345,7 @@ class Downloader(private val context: Context) {
     private fun prepareCover(m: TrackMeta, work: File): Cover? {
         val candidates = listOfNotNull(
             m.coverUrl,
-            Covers.videoThumb(m.videoId),
+            Covers.videoThumb(m.videoId).takeIf { OtherSources.onYouTube(m.videoId) },
             "https://i.ytimg.com/vi/${m.videoId}/hqdefault.jpg",
         ).distinct()
         for (url in candidates) {

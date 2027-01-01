@@ -35,6 +35,16 @@ class OtherSourcesTest {
         assertFalse(same("Artist - Song", "x", 200, "Song (Someone Remix)", "Artist", 200))
     }
 
+    /** Found by the song finder, not on YouTube Music: there's still something to download, always the same one. */
+    @Test fun aSongThatIsntOnYouTubeMusicCanBeWanted() {
+        val a = OtherSources.notOnYouTube("A Song", "Someone", null, null)
+        assertEquals(a.videoId, OtherSources.notOnYouTube("a song", "SOMEONE", "Album", "x").videoId)
+        assertFalse(OtherSources.onYouTube(a.videoId))
+        assertTrue(OtherSources.onYouTube("dQw4w9WgXcQ"))
+        assertTrue("no length known: a whole song, by name", OtherSources.same("A Song", "Someone", null, "Someone - A Song", "x", 200))
+        assertFalse(OtherSources.same("A Song", "Someone", null, "Someone - A Song", "x", 3600))
+    }
+
     @Test fun readsSoundCloudsAnswer() {
         val a = OtherSources.soundCloud(JSONObject("""{"entries":[{"url":"https://api.soundcloud.com/tracks/1","title":"A","uploader":"B","duration":125.356},{"title":"no address"}]}"""))
         assertEquals(1, a.size); assertEquals(125, a[0].seconds); assertEquals("SoundCloud", a[0].site)

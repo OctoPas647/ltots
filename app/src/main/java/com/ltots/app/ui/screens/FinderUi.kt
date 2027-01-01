@@ -139,13 +139,13 @@ fun FinderList(
     val done by DownloadManager.downloaded.collectAsStateWithLifecycle()
     LaunchedEffect(done, playWhenReady) {
         val want = playWhenReady ?: return@LaunchedEffect
-        val id = want.song?.videoId ?: return@LaunchedEffect
+        val id = songOf(want).videoId
         val uriStr = done[id] ?: return@LaunchedEffect
         playWhenReady = null
         val uri = Uri.parse(uriStr)
         player.play(listOf(Track(
             id = uri.lastPathSegment?.toLongOrNull() ?: -1L, uri = uri, title = want.title, artist = want.artist,
-            album = want.album ?: "", albumId = -1, durationMs = (want.song.durationSec ?: 0) * 1000L,
+            album = want.album ?: "", albumId = -1, durationMs = (want.song?.durationSec ?: 0) * 1000L,
             sampleRate = null, bitsPerSample = null, mime = null,
         )), 0)
         onOpenPlayer()
@@ -314,6 +314,10 @@ private fun Steps(p: IdentifyProgress) {
 
 private fun keyOf(s: Suggestion) = s.song?.videoId ?: (s.identityKey + (s.version ?: ""))
 
+/** The song to download for a match. */
+private fun songOf(s: Suggestion): com.ltots.app.ytm.YtSong =
+    s.song ?: com.ltots.app.download.OtherSources.notOnYouTube(s.title, s.artist, s.album, s.coverUrl)
+
 @Composable
 private fun SuggestionRow(
     rank: Int, s: Suggestion, expanded: Boolean, onClick: () -> Unit,
@@ -361,7 +365,7 @@ private fun SuggestionRow(
                     Text("${(s.confidence * 100).toInt()}% likely", color = pal.textFaint, style = MaterialTheme.typography.labelSmall)
                 }
             }
-            if (s.song != null && done.containsKey(s.song.videoId)) Icon(Icons.Rounded.CheckCircle, "Downloaded", tint = pal.accent, modifier = Modifier.size(22.dp))
+            if (done.containsKey(songOf(s).videoId)) Icon(Icons.Rounded.CheckCircle, "Downloaded", tint = pal.accent, modifier = Modifier.size(22.dp))
         }
         if (expanded) {
             Column(Modifier.padding(start = 24.dp, top = 8.dp)) {
@@ -375,17 +379,19 @@ private fun SuggestionRow(
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val song = s.song
-                    if (song != null) {
-                        val isDone = done.containsKey(song.videoId)
+                    // Not on YouTube Music: it's fetched from wherever else it is.
+                    val wanted = songOf(s)
+                    run {
+                        val isDone = done.containsKey(wanted.videoId)
                         Pill(if (isDone) "Downloaded ✓" else "Download", !isDone, {
-                            val n = DownloadManager.enqueueSong(song)
-                            onToast(if (n > 0) "Downloading “${song.title}”" else "Already downloaded or in the queue")
+                            val n = DownloadManager.enqueueSong(wanted)
+                            onToast(if (n > 0) "Downloading “${wanted.title}”" else "Already downloaded or in the queue")
                         })
                         Pill("Download & play", false, {
                             Preview.stop()
-                            DownloadManager.enqueueSong(song)
+                            DownloadManager.enqueueSong(wanted)
                             onDownloadAndPlay(s)
-                            if (!isDone) onToast("Downloading “${song.title}” — it plays when it's ready")
+                            if (!isDone) onToast("Downloading “${wanted.title}” — it plays when it's ready")
                         })
                     }
                     val previewing = preview.id == key
@@ -398,7 +404,7 @@ private fun SuggestionRow(
                         })
                     song?.album?.id?.let { id -> Pill("Open album", false, { Preview.stop(); onOpenAlbum(id) }) }
                     song?.artists?.firstOrNull { it.id != null }?.id?.let { id -> Pill("Artist", false, { Preview.stop(); onOpenArtist(id) }) }
-                    if (song == null) Text("Not on YouTube Music yet — new releases can take a few days.", color = pal.textFaint, style = MaterialTheme.typography.bodySmall)
+                    if (song == null) Text("Not on YouTube Music: LToTS gets it from another site.", color = pal.textFaint, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

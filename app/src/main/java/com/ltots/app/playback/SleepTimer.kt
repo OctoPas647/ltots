@@ -177,7 +177,8 @@ object SleepTimer {
         val now = SystemClock.elapsedRealtime()
         if (now < nextDue(s) - 500) { schedule(); return } // woke early: wait for the rest
         val p = AudioEngine.player.value
-        if (p == null || !p.isPlaying) { finish(); return }
+        // (Loading, between two songs or from the network, is playing too: it fades out like any other.)
+        if (p == null || !p.playWhenReady || p.playbackState == Player.STATE_IDLE || p.playbackState == Player.STATE_ENDED) { finish(); return }
 
         // Time's up but the song should finish: wait for its end instead.
         if (!s.finishing && AudioEngine.settings.value.sleepFinishSong && now >= s.endsAt - fadeMs()) {

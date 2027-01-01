@@ -98,7 +98,7 @@ object DownloadManager {
 
     private fun readAheadFor(videoId: String): kotlinx.coroutines.Deferred<Downloader.Prefetched?> =
         readAhead.getOrPut(videoId) {
-            scope.async {
+            if (!OtherSources.onYouTube(videoId)) scope.async { null } else scope.async {
                 readAheadGate.withPermit {
                     if (!Engine.ensureReady()) return@withPermit null
                     runCatching { downloader.readInfo(videoId, "ra-$videoId-${attempts.incrementAndGet()}") }.getOrNull()

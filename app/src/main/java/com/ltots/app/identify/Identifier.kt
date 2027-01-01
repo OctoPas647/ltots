@@ -249,7 +249,7 @@ class Identifier(
         val looked = coroutineScope { merged.map { id -> async(Dispatchers.IO) { lookUp(id) } }.awaitAll() }
         val rows = Ranking.suggestions(looked.map { it.first }, looked.associate { it.first.key to it.second })
         val ready = rows.count { it.song != null }
-        set(Step.YOUTUBE, StepState.DONE, if (ready == 0) "Not on YouTube Music yet" else "$ready ready to download")
+        set(Step.YOUTUBE, StepState.DONE, if (ready == 0) "Not on YouTube Music, looked for elsewhere" else "$ready ready to download")
         rows
     }
 

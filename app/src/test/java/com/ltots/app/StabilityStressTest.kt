@@ -461,6 +461,27 @@ class StabilityStressTest {
         assertFalse(EveryWakeLock.held.any { (org.robolectric.shadow.api.Shadow.extract(it) as EveryWakeLock).tag == "LToTS:sleep-fade" })
     }
 
+    /** "Fade out doesn't work": the volume goes down all the way, the music stops, and the next play is at full volume. */
+    @Test fun theSleepTimerFadesOutAndStops() {
+        rig.start()
+        rig.play()
+        AudioEngine.updateSettings { it.copy(sleepFade = true, sleepFadeSeconds = 60, sleepFinishSong = false) }
+        loaded()
+        // (A minute's timer with a minute's fade: it begins at once.)
+        SleepTimer.start(app, 1)
+        SleepTimer.onDue()
+        assertTrue(SleepTimer.state.value!!.fading)
+        val heard = ArrayList<Float>()
+        while (SleepTimer.state.value != null && heard.size < 80) { idle(1_000); heard += rig.player.volume }
+        assertNull("over", SleepTimer.state.value)
+        assertFalse("stopped", rig.player.playWhenReady)
+        val fade = heard.dropLast(1).filter { it < 1f }
+        assertTrue("a minute of it: $heard", fade.size in 50..62)
+        assertTrue("always downwards: $heard", fade.zipWithNext().all { (x, y) -> y <= x })
+        assertTrue("nearly silent at the end: $heard", fade.last() < 0.01f)
+        assertEquals("ready for the next time", 1f, rig.player.volume, 0f)
+    }
+
     // ============================================================================================
     // A very impatient finger
 

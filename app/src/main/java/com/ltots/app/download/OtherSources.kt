@@ -19,6 +19,15 @@ import kotlin.math.abs
 object OtherSources {
     class Copy(val url: String, val title: String, val from: String, val seconds: Int?, val site: String)
 
+    private const val NOT_THERE = "none-"
+
+    /** A song that's known but isn't on YouTube Music (the song finder's): it's downloaded from wherever else it is. */
+    fun notOnYouTube(title: String, artist: String, album: String?, cover: String?): YtSong = YtSong(
+        NOT_THERE + "%08x".format((SongMatch.norm(title) + "|" + SongMatch.norm(artist)).hashCode()), title,
+        listOf(com.ltots.app.ytm.YtRef(artist, null)), album = album?.let { com.ltots.app.ytm.YtRef(it, null) }, thumbUrl = cover,
+    )
+    fun onYouTube(videoId: String): Boolean = !videoId.startsWith(NOT_THERE)
+
     /** At most this many are tried for a song. */
     const val TRIES = 3
     /** Any audio that isn't a 30-second sample (SoundCloud gives those for its paid songs). */
