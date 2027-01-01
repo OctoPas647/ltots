@@ -14,7 +14,7 @@ newer APK updates the app and keeps your settings.
 
 ## What's in phase 1
 
-- **Rooms** (Profile > Rooms, or Sound from the output chip) – your phones playing as one, over
+- **Rooms** (Settings > Sound > Rooms, or Sound from the output chip) – your phones playing as one, over
   the Wi-Fi. One phone is the **main**: it plays the queue with your EQ, pitch and speed, and its
   finished sound goes to the room instead of its own speaker; every phone (the main too) plays it
   against one shared clock. Phones find each other by themselves; the first time two meet, both
@@ -100,6 +100,21 @@ newer APK updates the app and keeps your settings.
 - **Deleted** (bottom of Get > Recents) – songs LToTS downloaded that you've since deleted are
   remembered (up to 500): the arrow downloads one again, **Get all back** all of them, the cross
   forgets one for good. Syncing a playlist doesn't bring back songs you deleted.
+- **Songs play whole, without saving them** – a tap on a song on Home or in a search plays all of it,
+  and the ones after it follow. What's heard is kept in a 500 MB cache; the arrow (or Save in the mini
+  player) puts it in the library. yt-dlp stays running for a minute between songs, so the next one
+  starts sooner.
+- **Not on YouTube Music? From elsewhere** – a song YouTube Music doesn't have, or won't give, is looked
+  for among other uploads on YouTube and on SoundCloud (and free lossless on the Internet Archive). Only the
+  same recording counts: title, artist and length have to fit.
+- **Playing page styles** (Settings > Look > Playing page) – Classic, Bold (a tall bar with the times in
+  it), Wave (the song's waveform is the bar) and Immersive (the cover from edge to edge).
+- **Settings** – a short menu: Look, Sound, Battery, Library & accounts, Reports. Reports stay in LToTS and
+  are exported as one zip.
+- **Gradient flow** stays fixed on the screen while the page scrolls, and at its furthest it reaches the
+  bottom of it.
+- **Rest** (Settings > Battery) – untouched for 10 s, everything that moves stops until a touch ("Slow down
+  only" is the other choice).
 - **Recents, edge to edge** (Get tab) – the list has no box around it: it runs to both sides of
   the screen and on under the bars at the bottom, and fades in under the search box.
 - **Wrapped with an opinion** – besides the classic slides, stat screens in the spirit of
@@ -114,13 +129,13 @@ newer APK updates the app and keeps your settings.
   timer, or either) and which slides show (Both / New stats / Classic). Skips, late-night plays
   and back-to-back runs are counted from now on; the plays already in the history are worked in
   once, roughly.
-- **Firmer, catchable motion** (Profile > App settings · motion: Relaxed / Firm / Snappy) – every
+- **Firmer, catchable motion** (Settings > Battery > motion: Relaxed / Firm / Snappy) – every
   page, bar and button moves on a spring with no fixed length, so it can be caught or turned
   round mid-way and carries on from the speed your finger had. Buttons, pills and tabs give the
   moment they're touched. Swiping a page away is judged by where the swipe is *going* (a short
   quick flick closes it; a slow drag has to pass half-way), and a third of the way is enough to
   change tab.
-- **Screen-on battery** (Profile > App settings · screen on) – most of the screen-on drain was
+- **Screen-on battery** (Settings > Battery > screen on) – most of the screen-on drain was
   the moving glass being redrawn up to 120 times a second with nobody touching the phone. Now:
   after **10 s** untouched (Never / 5 / 10 / 30 / 60 s) the app *rests* — the drifting
   background stands still (so the glass isn't redrawn at all) and the visualizer runs at 15 fps
@@ -135,7 +150,7 @@ newer APK updates the app and keeps your settings.
 - **Sturdier** – an error in background work (saving settings with the storage full, indexing,
   lyrics, downloads) used to close the whole app, music included; now only that job stops and
   the error is kept for the next crash report.
-- **Crash reports, everywhere** (Profile > Crash reports) – every way LToTS can end is recorded,
+- **Crash reports, everywhere** (Settings > Reports) – every way LToTS can end is recorded,
   not only a crash while it's open: a crash on any thread (a notification when it happens in the
   background, since Android won't let a hidden app open a screen); a **native crash** (EQ,
   pitch/speed, download engine), a **freeze** Android closed and Android **stopping LToTS while it
@@ -187,7 +202,7 @@ newer APK updates the app and keeps your settings.
   their name and tags; anything still unclear (a stray "audio.mp3" in Downloads) is listened to
   by the on-device AI (CLAP: music vs. talking vs. noise), or by a simpler sound check until that
   model is downloaded.
-- **Sign-ins** (Profile > Accounts) – a full-screen sign-in page (no more pop-up hidden behind
+- **Sign-ins** (Settings > Library & accounts) – a full-screen sign-in page (no more pop-up hidden behind
   the status bar and keyboard) that closes by itself once you're signed in, and only counts a
   real sign-in (a visit alone used to count). **YouTube Music**: signing in makes Home learn from
   your YouTube Music history and show your own shelves; search and downloads stay signed out.
@@ -225,7 +240,7 @@ newer APK updates the app and keeps your settings.
   step with the visualizer: a pulse starts in the frame the bars jump and falls as fast as they
   do. **Beat strength** goes up to +30 % size (+15 % by default). It listens through the
   visualizer, so it rests while the audio chip plays the song by itself (Power-saving playback).
-- **Home-screen icon colour** (Profile > App settings) – the launcher icon takes the app's colour
+- **Home-screen icon colour** (Settings > Look, at its end) – the launcher icon takes the app's colour
   (from the song's cover) in 20 shades; it changes after you leave LToTS. Grey covers keep the original
   icon; turning the setting off brings it back.
 - **Cover opacity with bars** (Look > Glass) – with the visualizer behind the cover, only the parts
@@ -268,7 +283,7 @@ newer APK updates the app and keeps your settings.
   is highlighted and followed, tap any line to jump there. When a song only has plain (untimed) lyrics anywhere, the
   lines get estimated times from the song's length (longer lines longer, a pause at each verse
   break), so they still follow along and can be tapped; the card says the timing is estimated.
-  **Lyrics AI** (Profile > App settings > lyrics AI): an on-device speech recognizer (Vosk, fully
+  **Lyrics AI** (Settings > Library & accounts > lyrics AI): an on-device speech recognizer (Vosk, fully
   offline; English model, 40 MB, downloaded once) listens to such a song, told to expect only the
   words of its lyrics, and the words it hears are lined up with the lyrics in order (misheard,
   missed and extra words allowed), so every line gets its real time. Lines it couldn't hear are
@@ -297,7 +312,7 @@ newer APK updates the app and keeps your settings.
 - **Pitch & speed** – independent (or linked "tape" mode), remembered per song, powered by the
   Rubber Band R3 engine (studio-grade). Pitch changes are heard live while dragging; speed is
   applied on release. At original pitch and speed the engine is bypassed bit-exactly. Optional
-  battery-saving engine (Rubber Band R2) in Profile > App settings.
+  battery-saving engine (Rubber Band R2) in Settings > Battery.
 - **Clean signal path** – 64-bit EQ processing, automatic headroom so boosts never clip, a soft
   limiter just below 0 dBFS, 32-bit float output.
 - **Output awareness** – shows where audio is going, warns when earbuds fall back to LE Audio (LC3)
@@ -311,7 +326,7 @@ newer APK updates the app and keeps your settings.
 - **Smooth** – runs at the screen's highest refresh rate (120 Hz; "Highest refresh rate" in Profile,
   the way Metrolist does it), nothing caps the frame rate, the moving background animates every
   frame, and release builds are optimised with R8 (Compose needs it to run smoothly).
-- **Smoothness** (Profile > App settings) – the same glass costs some phones far more than others. On
+- **Smoothness** (Settings > Battery) – the same glass costs some phones far more than others. On
   **Automatic** the app watches how long its frames take; if it keeps stuttering it steps down by
   itself and remembers that for the phone:
   - **Full** – real blur everywhere, the bars at the bottom bend the page scrolling under them;
@@ -332,7 +347,7 @@ newer APK updates the app and keeps your settings.
 - **Back** – Android's back leaves sub-pages, then goes to Home; on Home, back twice closes the app.
   Sub-pages also follow your finger when you swipe in from the left edge, like on iOS.
 - **Shuffle** – starts at the song playing, and Previous retraces exactly what was played.
-- **Fade into the next song** (Profile > App settings, 1–12 s) – the two songs overlap. Power-saving
+- **Fade into the next song** (Settings > Sound, 1–12 s) – the two songs overlap. Power-saving
   playback pauses while it's on; with Bit-perfect USB songs don't fade.
 - **Outlines on sliders** (Look > Colours) – on, every slider has an outline and Brightness can go to
   black; off, Brightness stops at 50 %.
@@ -360,7 +375,7 @@ newer APK updates the app and keeps your settings.
   - official album metadata (title, artists, album, album artist, track number, year) and the
     full-size cover embedded in every file;
   - music videos swapped for the official audio release when one exists;
-  - up to 10 downloads at once (Profile > App settings); paste links one after the other, the
+  - up to 10 downloads at once (Settings > Library & accounts); paste links one after the other, the
     box empties at once, and several links pasted together each count; video links wait in line;
   - queue with several downloads at once, background downloading with a notification,
     retry/cancel, history, and playlists you can keep in sync;
@@ -410,7 +425,7 @@ newer APK updates the app and keeps your settings.
   - **Through the years** – the 80s, the 90s, the 2000s… from each song's release year;
   - **Genres** – one per genre family (Rock, Hip-hop, R&B & soul…), or per genre when it fits none.
   A mix needs at least 3 songs; open one to play it. They follow the search box.
-- **Song order** (Profile > App settings > library) – **A–Z**, **Genre** (songs of one genre play
+- **Song order** (Settings > Library & accounts) – **A–Z**, **Genre** (songs of one genre play
   one after the other, related genres side by side: metal next to rock, soul next to R&B; old
   numbered ID3 genres are read too; songs without a genre tag last), **Colour** (by the main colour
   of each cover, round the rainbow from red to pink, then black, grey and white; each cover is
@@ -419,7 +434,7 @@ newer APK updates the app and keeps your settings.
   until the app restarts (or the lit button is tapped again) and never changes the setting, nor
   does changing the setting undo it.
 - **Battery-friendly**
-  - **Power-saving playback** (on by default, in Profile > App settings): when the EQ is off or flat and pitch and
+  - **Power-saving playback** (on by default, in Settings > Battery): when the EQ is off or flat and pitch and
     speed are original, the phone's audio chip decodes and plays the file by itself (audio
     offload) and the main processor sleeps between big chunks of audio. Changing the EQ or pitch
     switches back to LToTS' own sound path instantly. It shows whether it's active (the chip
@@ -427,11 +442,11 @@ newer APK updates the app and keeps your settings.
     stays on the chip to its last note even when the next one needs LToTS's EQ, and the change
     falls exactly between them. *Fade into the next song* needs LToTS for both songs, so with the
     screen off power-saving comes first and songs don't fade.
-  - **Battery EQ** (experimental, in Profile > App settings): the EQ is played by the phone's own built-in EQ,
+  - **Battery EQ** (experimental, in Settings > Battery): the EQ is played by the phone's own built-in EQ,
     fitted to its few fixed bands, so on phones whose EQ can run on the audio chip the chip keeps
     playing by itself even with an EQ on. The EQ tab draws the simplified curve dashed; the switch says
     live whether it's working on your phone.
-  - **Screen off** (Profile > App settings · screen off): what the EQ does with the screen off —
+  - **Screen off** (Settings > Battery > screen off): what the EQ does with the screen off —
     *Same*, *5-band* (the phone's own EQ plays a fitted version so the chip plays by itself; the
     default) or *Off* — and pitch & speed — *Same*, *Lighter* (the R2 engine; the default) or *Off*.
     The switch happens between songs (or at once while paused), never mid-song, and opening LToTS
@@ -506,7 +521,7 @@ newer APK updates the app and keeps your settings.
     Saver); "Animations" off stops it. On the AMOLED themes it's grayed out (nothing moves on
     pure black), and the switch says when Battery Saver is pausing it.
 
-- **Continue YouTube songs in LToTS** (Profile › App settings) – with notification access, LToTS
+- **Continue YouTube songs in LToTS** (Settings › Library & accounts) – with notification access, LToTS
   sees when the YouTube app (or YouTube Music) has played a song for a few seconds and offers
   *Download & switch*: it finds the same recording on YouTube Music (the very video when its title
   and length match, else the song with the same length), downloads it — or uses the copy already

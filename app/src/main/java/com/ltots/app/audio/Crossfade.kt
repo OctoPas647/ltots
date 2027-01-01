@@ -36,6 +36,8 @@ import kotlin.math.sin
 object Crossfade {
     /** How long before the fade the outgoing song's second player gets ready. */
     private const val PREPARE_LEAD_MS = 2_500L
+    /** This much before that (and before the phone has the song's last sound, [ScreenOffBuffer.LONG_MS]) the time left is noted. */
+    private const val ANCHOR_LEAD_MS = 3_000L
     private const val STEP_MS = 40L
     /** The player's own events for the jump to the next song arrive within this time. */
     private const val OWN_SEEK_MS = 600L
@@ -64,7 +66,7 @@ object Crossfade {
     private fun ownSeek() = SystemClock.uptimeMillis() - ownSeekAt < OWN_SEEK_MS
 
     private val listener = object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) { if (!running) reschedule() }
+        override fun onIsPlayingChanged(isPlaying: Boolean) { if (!running) replan() }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!running) return
@@ -83,18 +85,18 @@ object Crossfade {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            if (running) { if (!ownSeek()) abort() } else reschedule()
+            if (running) { if (!ownSeek()) abort() } else replan()
         }
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             val seek = reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
-            if (running) { if (seek && !ownSeek()) abort() } else { if (seek) dropGhost(); reschedule() }
+            if (running) { if (seek && !ownSeek()) abort() } else { if (seek) dropGhost(); replan() }
         }
 
-        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) { if (!running) reschedule() }
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) { if (!running) replan() }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-            if (running && timeline.isEmpty) abort() else if (!running) reschedule()
+            if (running && timeline.isEmpty) abort() else if (!running) replan()
         }
     }
 
@@ -103,7 +105,7 @@ object Crossfade {
         app = context.applicationContext
         player = p
         p.addListener(listener)
-        reschedule()
+        replan()
     }
 
     fun detach() {
@@ -115,20 +117,40 @@ object Crossfade {
 
     fun settingsChanged() {
         if (lengthMs() == 0L) abort()
-        reschedule()
+        replan()
     }
 
     /** Fades became possible, or stopped being so (the screen). One that's under way finishes. */
     internal fun possibleChanged() {
         if (running) return
         if (lengthMs() == 0L) dropGhost()
-        reschedule()
+        replan()
     }
 
     /** What's left of the song in real time (speed taken into account), or null if unknown. */
     private fun leftMs(p: Player): Long? {
         val d = p.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: return null
         return ((d - p.currentPosition).coerceAtLeast(0) / p.playbackParameters.speed.coerceAtLeast(0.1f)).toLong()
+    }
+
+    /**
+     * When the song ends, by the clock: noted a few seconds before it matters. From the moment the phone
+     * has the song's last sound (with the screen off that's 8 s ahead) until it's played, the position the
+     * player gives can be off by most of a second when the next song has another format. Looking at that
+     * instead, the moment to start was over before it seemed to have come, and the songs didn't fade.
+     */
+    private var endsAt = 0L
+
+    private fun left(p: Player): Long? {
+        val read = leftMs(p) ?: return null
+        val counted = endsAt - SystemClock.uptimeMillis()
+        return if (endsAt != 0L && kotlin.math.abs(counted - read) < 2_500L) counted.coerceAtLeast(0L) else read
+    }
+
+    /** Something changed (a seek, a pause, the speed, another song): the time is taken again. */
+    private fun replan() {
+        endsAt = 0L
+        reschedule()
     }
 
     /** The sleep timer's fade and "finish the song" take over from a fade between songs. */
@@ -147,15 +169,18 @@ object Crossfade {
         if (running) return
         val length = lengthMs()
         if (length == 0L || !p.isPlaying) { if (!p.isPlaying) dropGhost(); return }
-        val left = leftMs(p) ?: return
-        handler.postDelayed(check, (left - length - PREPARE_LEAD_MS).coerceAtLeast(0L))
+        val left = left(p) ?: return
+        val prepare = left - length - PREPARE_LEAD_MS
+        val note = minOf(prepare, left - ScreenOffBuffer.LONG_MS) - ANCHOR_LEAD_MS
+        handler.postDelayed(check, (if (endsAt == 0L) note else prepare).coerceAtLeast(0L))
     }
 
     private fun tick() {
         val p = player ?: return
         if (running) return
         val length = lengthMs()
-        val left = leftMs(p)
+        if (endsAt == 0L) leftMs(p)?.let { endsAt = SystemClock.uptimeMillis() + it }
+        val left = left(p)
         if (left == null || !allowed(p, length)) {
             if (length > 0) CrashReport.step("no fade: length ${p.duration}, next ${p.hasNextMediaItem()}, chip ${AudioEngine.direct.value}, timer ${sleepTimerBusy()}")
             dropGhost()
@@ -164,7 +189,10 @@ object Crossfade {
         val untilFade = left - length
         when {
             // Seeked into the last seconds: too late to fade, the song just ends.
-            untilFade < -300 -> dropGhost()
+            untilFade < -300 -> {
+                if (ghost != null) CrashReport.step("no fade: ${-untilFade} ms too late")
+                dropGhost()
+            }
             untilFade > PREPARE_LEAD_MS + 300 -> reschedule()
             ghost == null || ghostFor != p.currentMediaItem?.mediaId -> {
                 prepareGhost(p, length)
@@ -272,7 +300,7 @@ object Crossfade {
         running = false
         handedOver = false
         dropGhost()
-        reschedule()
+        replan()
     }
 
     /** Skipped, seeked, an error: back to normal playback at once. */
