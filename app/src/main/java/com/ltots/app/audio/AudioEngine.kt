@@ -340,6 +340,8 @@ object AudioEngine : SoundSource {
                 playingItem = p.currentMediaItem
                 updateDirect(); snapshotUpcoming(); keepRenderedFiles(); maybePreRender()
             }
+            // Now the song's format is known: only from here on can it be said whether the audio chip plays it.
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) = latchFades()
             override fun onRepeatModeChanged(repeatMode: Int) { snapshotUpcoming(); maybePreRender() }
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                 shuffledQueue = 0
@@ -1130,6 +1132,17 @@ object AudioEngine : SoundSource {
         }.getOrDefault(false)
     }
 
+    /** Songs fade, or don't, from here on. (Where the chip doesn't play the song anyway nothing is interrupted by it.) */
+    private fun latchFades() {
+        if (!initialized) return
+        checkChip()
+        val fades = fadesFit()
+        if (fades == fadesNow) return
+        fadesNow = fades
+        Crossfade.possibleChanged()
+        if (settings.value.crossfade) updateDirect()
+    }
+
     /**
      * Takes on the modes for now. Called between songs, while paused, and when LToTS opens
      * ([opening]: the song may be in the middle).
@@ -1137,13 +1150,7 @@ object AudioEngine : SoundSource {
     private fun latchLean(opening: Boolean = false) {
         if (!initialized) return
         checkBattery()
-        checkChip()
-        val fades = fadesFit()
-        if (fades != fadesNow && !(opening && _isPlaying.value && _direct.value)) {
-            fadesNow = fades
-            Crossfade.possibleChanged()
-            if (settings.value.crossfade) updateDirect()
-        }
+        if (!(opening && _isPlaying.value && _direct.value)) latchFades()
         val (e, p) = modesFor(_player.value?.currentMediaItem)
         if (e == leanEq && p == leanPitch) return
         leanEq = e

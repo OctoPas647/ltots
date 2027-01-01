@@ -259,6 +259,22 @@ class OffloadPolicyTest {
         assertFalse(AudioEngine.fadesNow)
     }
 
+    /**
+     * As on a phone, asking the phone itself: a song's format is only known a moment after it starts, and
+     * that's when it has to be decided. (Found on the emulator: there every song ended without a fade.)
+     */
+    @Test fun whetherTheChipPlaysIsAskedOnceTheFormatIsKnown() {
+        AudioEngine.chipTakesForTest = null
+        AudioEngine.updateSettings { it.copy(crossfade = true, preRender = false) }
+        player.setMediaItems(listOf(song("a"), song("b")))
+        screenOff()
+        assertFalse("nothing known yet", AudioEngine.fadesNow)
+        player.prepare()
+        val end = System.currentTimeMillis() + 5_000
+        while (!AudioEngine.fadesNow && System.currentTimeMillis() < end) { ShadowLooper.idleMainLooper(10, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(10) }
+        assertTrue("no chip plays this", AudioEngine.fadesNow)
+    }
+
     /** The chip could play, but both songs are played twice as fast: LToTS has to do that, so they fade too. */
     @Test fun fadesGoOnWhenTheSongsNeedLToTSAnyway() {
         AudioEngine.updateSettings { it.copy(crossfade = true, preRender = false, screenOffPitch = ScreenOffPitch.LIGHTER) }

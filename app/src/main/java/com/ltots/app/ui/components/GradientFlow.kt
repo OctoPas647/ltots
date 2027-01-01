@@ -166,15 +166,36 @@ object GradientFlow {
      * borders there was nothing to see at all. Those spots take the cover's own strongest colour
      * instead, and every spot is at least [MIN_LIGHT] bright; the rest stay as they are.
      */
-    fun lit(e: Edges, strongest: Int): Edges {
+    fun lit(e: Edges, strongest: Int, darkTheme: Boolean = true): Edges {
         val s = bright(strongest)
         fun spot(c: Int): Int {
             val v = maxOf((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF) / 255f
             return if (v >= MIN_LIGHT) c else mix(s, bright(c), smoothstep(0.1f, MIN_LIGHT, v))
         }
         fun side(a: IntArray) = IntArray(a.size) { spot(a[it]) }
-        return Edges(side(e.top), side(e.right), side(e.bottom), side(e.left))
+        val bottom = side(e.bottom); val left = side(e.left); val right = side(e.right)
+        // The song's title is written on the light under the cover: white on white couldn't be read.
+        if (darkTheme) {
+            for (i in bottom.indices) bottom[i] = readable(bottom[i])
+            for (s2 in listOf(left, right)) for (i in s2.indices) s2[i] = mix(s2[i], readable(s2[i]), smoothstep(0.45f, 1f, (i + 1f) / s2.size))
+        }
+        return Edges(side(e.top), right, bottom, left)
     }
+
+    /** How bright the eye takes a colour to be, 0..1. */
+    internal fun luma(c: Int): Float = (0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) + 0.114f * (c and 0xFF)) / 255f
+
+    /** The same colour, no brighter than white text can be read on. */
+    private fun readable(c: Int): Int {
+        val l = luma(c)
+        if (l <= MAX_UNDER_TEXT) return c
+        val k = MAX_UNDER_TEXT / l
+        fun ch(s: Int) = (((c shr s) and 0xFF) * k).roundToInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    /** (The light is at most 85 % opaque over the page, so what's seen is darker still.) */
+    internal const val MAX_UNDER_TEXT = 0.5f
 
     /** The same colour, at least [MIN_LIGHT] bright (black: a soft grey). */
     private fun bright(c: Int): Int {
@@ -257,10 +278,11 @@ fun GradientFlowLight(
     topFade: Boolean = true,
     scale: () -> Float = { 1f },
 ) {
-    val map by produceState<Bitmap?>(null, artwork, into) {
+    val dark = com.ltots.app.ui.theme.LocalPalette.current.dark
+    val map by produceState<Bitmap?>(null, artwork, into, dark) {
         value = if (artwork == null) null else withContext(Dispatchers.Default) {
             runCatching {
-                GradientFlow.lightMap(GradientFlow.lit(GradientFlow.edges(artwork), GradientFlow.strongest(artwork)), into)
+                GradientFlow.lightMap(GradientFlow.lit(GradientFlow.edges(artwork), GradientFlow.strongest(artwork), dark), into)
             }.getOrNull()
         }
     }

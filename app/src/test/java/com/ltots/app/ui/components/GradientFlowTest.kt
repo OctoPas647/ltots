@@ -95,6 +95,23 @@ class GradientFlowTest {
         assertEquals(own.top.toList(), GradientFlow.lit(own, GradientFlow.strongest(cover())).top.toList())
     }
 
+    /** A cover with white borders: the title under it is white too. */
+    @Test fun whiteTextCanBeReadOnTheLightUnderTheCover() {
+        val white = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also { Canvas(it).drawColor(0xFFFFFFFF.toInt()) }
+        val map = GradientFlow.lightMap(GradientFlow.lit(GradientFlow.edges(white), GradientFlow.strongest(white)), null)
+        val n = map.width
+        fun linear(v: Float) = if (v <= 0.04045f) v / 12.92f else Math.pow((v + 0.055) / 1.055, 2.4).toFloat()
+        for (y in (n * 0.74f).toInt() until n) {
+            val c = map.getPixel(n / 2, y)
+            val seen = linear(r(c) / 255f * a(c) / 255f) // over black
+            assertTrue("contrast ${1.05f / (seen + 0.05f)} at $y", 1.05f / (seen + 0.05f) >= 4.5f)
+        }
+        // Above it nothing is written: that stays as bright as the cover.
+        assertTrue(r(map.getPixel(n / 2, (n * 0.25f).toInt())) > 240)
+        // On a light theme the text is dark, and the light may be as light as it likes.
+        assertTrue(GradientFlow.lit(GradientFlow.edges(white), GradientFlow.strongest(white), darkTheme = false).bottom.all { r(it) == 255 })
+    }
+
     @Test fun atItsFurthestItReachesTheBottomOfTheScreen() {
         val page = 2000f; val coverBottom = 1000f; val reach = 400f
         assertEquals(1400f, GradientFlow.lightBottom(coverBottom, reach, page, 1f), 0.5f)
