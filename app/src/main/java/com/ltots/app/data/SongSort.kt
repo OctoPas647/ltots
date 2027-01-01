@@ -38,7 +38,7 @@ object SongSorter {
     private val seed = System.nanoTime()
 
     fun sort(tracks: List<Track>, by: SongSort, colors: Map<Long, Int> = emptyMap(), seed: Long = this.seed): List<Track> = when (by) {
-        SongSort.TITLE -> tracks.sortedWith(compareBy(TITLE_ORDER) { it.title })
+        SongSort.TITLE -> Alphabet.sorted(tracks) { it.title }
         SongSort.GENRE -> tracks.sortedWith(
             compareBy<Track> { familyIndex(it.genre) }
                 .thenBy(TITLE_ORDER) { genreName(it.genre) ?: "￿" }

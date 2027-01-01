@@ -33,6 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,10 +63,7 @@ sealed interface ScrollLabel {
 }
 
 /** The first letter of [s] for the slider's bubble ("#" for numbers and symbols). */
-fun initialOf(s: String): String {
-    val c = s.trimStart().firstOrNull { it.isLetterOrDigit() } ?: return "#"
-    return if (c.isLetter()) c.uppercaseChar().toString() else "#"
-}
+fun initialOf(s: String): String = com.ltots.app.data.Alphabet.initial(s)
 
 /**
  * A list the slider drives: a [list] or a [grid], and what the bubble says for the item at a
@@ -77,7 +76,20 @@ class ScrollTarget internal constructor(
     val grid: LazyGridState?,
     private val labelOf: () -> ((Int) -> ScrollLabel?)?,
     val extraTop: Dp,
+    private val indexOf: () -> com.ltots.app.data.Alphabet.Index? = { null },
 ) {
+    /** The letters of a list in alphabetical order: then the slider is an index of them. */
+    val index: com.ltots.app.data.Alphabet.Index? get() = indexOf()
+
+    /** How far it's been scrolled from its top, in px: exact near the top, which is where it's asked. */
+    fun scrolledPx(): Float {
+        val m = metrics()
+        val offset = list?.firstVisibleItemScrollOffset ?: grid?.firstVisibleItemScrollOffset ?: 0
+        return firstIndex / m.perRow * m.step + offset
+    }
+
+    internal fun jumpToItem(i: Int) = scrollTo(i, 0)
+
     fun label(index: Int): ScrollLabel? = labelOf()?.invoke(index)
 
     val scrolling: Boolean get() = list?.isScrollInProgress ?: grid?.isScrollInProgress ?: false
@@ -158,21 +170,25 @@ class ScrollTarget internal constructor(
 @Stable
 class ScrollbarHost {
     var target by mutableStateOf<ScrollTarget?>(null)
+    /** A finger is on the slider. */
+    var held by mutableStateOf(false)
 }
 
 val LocalScrollbarHost = staticCompositionLocalOf<ScrollbarHost?> { null }
 
 /** Put this list under the page's scroll slider while it's shown. */
 @Composable
-fun RegisterScroll(list: LazyListState, extraTop: Dp = 0.dp, label: ((Int) -> ScrollLabel?)? = null) {
+fun RegisterScroll(list: LazyListState, extraTop: Dp = 0.dp, index: com.ltots.app.data.Alphabet.Index? = null, label: ((Int) -> ScrollLabel?)? = null) {
     val l = rememberUpdatedState(label)
-    Register(remember(list, extraTop) { ScrollTarget(list, null, { l.value }, extraTop) })
+    val x = rememberUpdatedState(index)
+    Register(remember(list, extraTop) { ScrollTarget(list, null, { l.value }, extraTop) { x.value } })
 }
 
 @Composable
-fun RegisterScroll(grid: LazyGridState, extraTop: Dp = 0.dp, label: ((Int) -> ScrollLabel?)? = null) {
+fun RegisterScroll(grid: LazyGridState, extraTop: Dp = 0.dp, index: com.ltots.app.data.Alphabet.Index? = null, label: ((Int) -> ScrollLabel?)? = null) {
     val l = rememberUpdatedState(label)
-    Register(remember(grid, extraTop) { ScrollTarget(null, grid, { l.value }, extraTop) })
+    val x = rememberUpdatedState(index)
+    Register(remember(grid, extraTop) { ScrollTarget(null, grid, { l.value }, extraTop) { x.value } })
 }
 
 @Composable
@@ -195,17 +211,19 @@ fun GlassScrollbar(host: ScrollbarHost, show: ScrollbarShow, modifier: Modifier 
     if (show == ScrollbarShow.OFF) return
     // Everything about a held slider belongs to one list: a different list starts it afresh
     // (the drag used to stay "held" forever when the list changed under it).
-    androidx.compose.runtime.key(target) { ScrollbarFor(target, show, modifier) }
+    androidx.compose.runtime.key(target) { ScrollbarFor(target, show, modifier) { host.held = it } }
 }
 
 @Composable
-private fun ScrollbarFor(target: ScrollTarget, show: ScrollbarShow, modifier: Modifier) {
+private fun ScrollbarFor(target: ScrollTarget, show: ScrollbarShow, modifier: Modifier, onHeld: (Boolean) -> Unit) {
     val canScroll by remember(target) { derivedStateOf { target.canScroll } }
     if (!canScroll) return
     val pal = LocalPalette.current
     val density = LocalDensity.current
 
     var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(dragging) { onHeld(dragging) }
+    DisposableEffect(Unit) { onDispose { onHeld(false) } }
     val scrolling by remember(target) { derivedStateOf { target.scrolling } }
     // While scrolling: shows as the list moves, stays a moment after it stops.
     var lingering by remember { mutableStateOf(false) }
@@ -216,6 +234,7 @@ private fun ScrollbarFor(target: ScrollTarget, show: ScrollbarShow, modifier: Mo
     val wanted = show == ScrollbarShow.ALWAYS || scrolling || dragging || lingering
     val alpha by animateFloatAsState(if (wanted) 1f else 0f, tween(if (wanted) 150 else 350), label = "sbAlpha")
     if (alpha < 0.01f && !wanted) return
+    target.index?.let { x -> LetterIndex(target, x, { alpha }, modifier) { dragging = it }; return }
     val railWidth by animateDpAsState(if (dragging) 12.dp else 8.dp, label = "sbWidth")
 
     val metrics = remember(target) { derivedStateOf { target.metrics() } }
@@ -280,6 +299,84 @@ private fun ScrollbarFor(target: ScrollTarget, show: ScrollbarShow, modifier: Mo
                     ) { change, _ -> change.consume(); onTouch.value(change.position.y) }
                 }
                 .pointerInput(target) { detectTapGestures { o -> onTouch.value(o.y) } },
+        )
+    }
+}
+
+/** Room one letter needs to be read, and the slider's width with letters on it. */
+private val LETTER_ROOM = 13.dp
+private val INDEX_WIDTH = 24.dp
+private val KNOB = 24.dp
+
+/** Which of [n] letters are written out when only [room] fit: all, or every second, third… (the knob names the others). */
+internal fun lettersShown(n: Int, room: Int): Int = if (room <= 0) n else ((n + room - 1) / room).coerceAtLeast(1)
+
+/**
+ * The slider of an alphabetical list: the letters there are songs for, down the edge, and the knob on the one
+ * you're at, with that letter in it. Hold and drag (or tap) to jump: every letter has the same room, so the
+ * few at the bottom are as easy to hit as the many at the top.
+ */
+@Composable
+private fun LetterIndex(target: ScrollTarget, x: com.ltots.app.data.Alphabet.Index, alpha: () -> Float, modifier: Modifier, onDrag: (Boolean) -> Unit) {
+    val pal = LocalPalette.current
+    val density = LocalDensity.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    /** Under a finger: how far down that is (0..1). The list's end stays a screen short of the last letters, the finger doesn't. */
+    var finger by remember(x) { mutableStateOf<Float?>(null) }
+    val n = x.letters.size
+    val at by remember(target, x) { derivedStateOf { finger?.let(x::letterAt) ?: x.at(target.firstIndex) } }
+    LaunchedEffect(at) { if (finger != null) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+    val knob by animateFloatAsState(finger?.let { (it * n).coerceIn(0.5f, n - 0.5f) } ?: (at + 0.5f), if (finger != null) androidx.compose.animation.core.snap() else tween(120), label = "knob")
+    BoxWithConstraints(modifier.padding(top = target.extraTop).fillMaxHeight()) {
+        val h = with(density) { maxHeight.toPx() }
+        val every = lettersShown(n, (maxHeight / LETTER_ROOM).toInt())
+        val layer = Modifier.graphicsLayer { this.alpha = alpha() }
+        val text = androidx.compose.ui.text.rememberTextMeasurer(cacheSize = 0)
+        val style = androidx.compose.ui.text.TextStyle(color = pal.text.copy(alpha = 0.75f), fontSize = with(density) { 10.dp.toSp() }, fontWeight = FontWeight.SemiBold)
+        val written = remember(x, every, style) { x.letters.mapIndexed { i, l -> if (i % every == 0) text.measure(l, style) else null } }
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(end = 3.dp).width(INDEX_WIDTH).fillMaxHeight()
+                .then(layer).glass(RoundedCornerShape(50), strength = 0.7f, tintBoost = 0.06f)
+                .drawWithCache {
+                    val dot = pal.text.copy(alpha = 0.35f)
+                    onDrawBehind {
+                        written.forEachIndexed { i, t ->
+                            val y = (i + 0.5f) / n * size.height
+                            if (t != null) drawText(t, topLeft = androidx.compose.ui.geometry.Offset((size.width - t.size.width) / 2f, y - t.size.height / 2f))
+                            else if (every == 2) drawCircle(dot, 1.dp.toPx(), androidx.compose.ui.geometry.Offset(size.width / 2f, y))
+                        }
+                    }
+                },
+        )
+        val held = finger != null
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(end = 3.dp)
+                .offset { IntOffset(0, (knob / n * h - KNOB.toPx() / 2f).coerceIn(0f, (h - KNOB.toPx()).coerceAtLeast(0f)).roundToInt()) }
+                .size(KNOB).then(layer).clip(CircleShape).background(pal.accent),
+            contentAlignment = Alignment.Center,
+        ) { Text(x.letters[at], color = pal.onAccent, fontWeight = FontWeight.Bold, fontSize = with(density) { 13.dp.toSp() }, maxLines = 1) }
+        if (held) Box(
+            Modifier.align(Alignment.TopEnd).padding(end = INDEX_WIDTH + 18.dp)
+                .offset { IntOffset(0, (knob / n * h - 30.dp.toPx()).roundToInt()) }
+                .size(60.dp).glass(RoundedCornerShape(24.dp), strength = 0.8f, tintBoost = 0.08f),
+            contentAlignment = Alignment.Center,
+        ) { Text(x.letters[at], color = pal.text, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }
+        fun jump(y: Float) {
+            val f = (y / h).coerceIn(0f, 1f)
+            finger = f
+            target.jumpToItem(x.item(f))
+        }
+        val onTouch = rememberUpdatedState<(Float) -> Unit>(::jump)
+        fun end() { finger = null; onDrag(false) }
+        Box(
+            Modifier.align(Alignment.TopEnd).width(36.dp).fillMaxHeight()
+                .semantics { contentDescription = "Letters to scroll to" }
+                .pointerInput(target, x) {
+                    detectVerticalDragGestures(
+                        onDragStart = { o -> onDrag(true); onTouch.value(o.y) }, onDragEnd = { end() }, onDragCancel = { end() },
+                    ) { change, _ -> change.consume(); onTouch.value(change.position.y) }
+                }
+                .pointerInput(target, x) { detectTapGestures { o -> onTouch.value(o.y); finger = null } },
         )
     }
 }
