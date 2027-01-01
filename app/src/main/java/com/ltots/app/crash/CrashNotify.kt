@@ -39,7 +39,7 @@ object CrashNotify {
                 context, file.name.hashCode(), openIntent(context, file),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            val more = if (extra > 0) " (+$extra more in Profile › Crash reports)" else ""
+            val more = if (extra > 0) " (+$extra more in Settings › Reports)" else ""
             val n = android.app.Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_notify_error)
                 .setContentTitle(kind.title)

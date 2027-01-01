@@ -89,12 +89,11 @@ import com.ltots.app.ui.components.SectionTitle
 import com.ltots.app.ui.theme.LocalPalette
 import kotlinx.coroutines.launch
 
-/**
- * The song finder's other ways in, under the search box on the Get tab (a video link goes
- * straight into the search box).
- */
+/** The song finder's other ways in (a video link goes straight into the search bar). */
+internal class FinderInputs(val listen: () -> Unit, val video: () -> Unit)
+
 @Composable
-fun FinderTools(onToast: (String) -> Unit) {
+internal fun rememberFinderInputs(onToast: (String) -> Unit): FinderInputs {
     val context = LocalContext.current
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) SongFinder.start(ClipSource.Mic) else onToast("LToTS needs the microphone to listen")
@@ -102,30 +101,13 @@ fun FinderTools(onToast: (String) -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) SongFinder.start(ClipSource.LocalFile(uri, displayName(context, uri)))
     }
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ToolPill(Icons.Rounded.Mic, "Listen") {
+    return FinderInputs(
+        listen = {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) SongFinder.start(ClipSource.Mic)
             else micPermission.launch(Manifest.permission.RECORD_AUDIO)
-        }
-        ToolPill(Icons.Rounded.VideoFile, "From a video") { runCatching { picker.launch(arrayOf("video/*", "audio/*")) } }
-    }
-}
-
-@Composable
-private fun ToolPill(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) {
-    val pal = LocalPalette.current
-    Row(
-        Modifier.clip(RoundedCornerShape(50)).background(pal.text.copy(alpha = 0.08f)).clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, tint = pal.accent, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(text, color = pal.text, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-    }
+        },
+        video = { runCatching { picker.launch(arrayOf("video/*", "audio/*")) } },
+    )
 }
 
 private fun displayName(context: Context, uri: Uri): String? = runCatching {
@@ -146,6 +128,7 @@ fun FinderList(
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
     onToast: (String) -> Unit,
+    padding: PaddingValues = PaddingValues(bottom = 12.dp),
 ) {
     val pal = LocalPalette.current
     // Which match is unfolded per link (absent: the first one; "": none), and "How it was found".
@@ -167,7 +150,7 @@ fun FinderList(
         )), 0)
         onOpenPlayer()
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         if (entries.size > 1) item("clear") {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${entries.size} links", color = pal.textDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))

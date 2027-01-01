@@ -42,6 +42,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,21 +93,162 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.pow
 
-/**
- * Profile: who is using the app, their Look and EQ profiles (with what each holds), and the
- * settings of the app itself. The Look and EQ tabs edit the profile in use; this tab manages the
- * profiles: switch, add, rename, delete, export and import.
- */
+/** The pages behind the Settings tab. */
+enum class SettingsPage(val title: String, val about: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    LOOK("Look", "Themes, glass, visualizer, light", Icons.Rounded.Palette),
+    SOUND("Sound", "EQ profiles, pitch, fades, sleep timer", Icons.Rounded.GraphicEq),
+    BATTERY("Battery", "Rest, screen off, battery card", Icons.Rounded.BatteryChargingFull),
+    LIBRARY("Library & accounts", "Users, YouTube Music, song finder, downloads", Icons.Rounded.LibraryMusic),
+    REPORTS("Reports", "Crash reports, performance, export", Icons.Rounded.Description),
+}
+
+/** Settings: a short menu. Each row opens a page of its own ([SettingsPageScreen], and Look). */
 @Composable
-fun ProfileScreen(top: @Composable () -> Unit = {}) {
+fun SettingsScreen(onOpen: (SettingsPage) -> Unit) {
     val pal = LocalPalette.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val users by Users.users.collectAsStateWithLifecycle()
     val activeId by Users.active.collectAsStateWithLifecycle()
     val me = users.firstOrNull { it.id == activeId }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topInset()).padding(horizontal = 14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Settings", style = MaterialTheme.typography.displaySmall, color = pal.text)
+                Text(me?.name ?: "", color = pal.textDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Avatar(me?.name ?: "?", active = true, size = 44)
+        }
+        Spacer(Modifier.height(14.dp))
 
-    // One "save as" and one "open" for every export and import on this page.
+        // Only after the phone ended LToTS mid-song, until dismissed.
+        ReliabilitySuggestion()
+
+        SettingsGroup(listOf(SettingsPage.LOOK, SettingsPage.SOUND), onOpen)
+        Spacer(Modifier.height(12.dp))
+        SettingsGroup(listOf(SettingsPage.BATTERY, SettingsPage.LIBRARY, SettingsPage.REPORTS), onOpen)
+        Text(
+            "LToTS ${appVersion(context)}", color = pal.textFaint, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
+        )
+        Spacer(Modifier.height(bottomChrome()))
+    }
+}
+
+@Composable
+private fun SettingsGroup(pages: List<SettingsPage>, onOpen: (SettingsPage) -> Unit) {
+    GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
+        Column(Modifier.padding(vertical = 6.dp)) { pages.forEach { p -> SettingsRow(p.icon, p.title, p.about) { onOpen(p) } } }
+    }
+}
+
+/** A row that opens something. */
+@Composable
+private fun SettingsRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, about: String, onClick: () -> Unit) {
+    val pal = LocalPalette.current
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = pal.accent, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = pal.text, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
+            Text(about, color = pal.textDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = pal.textDim)
+    }
+}
+
+/** The title of a page behind Settings, with the way back. */
+@Composable
+internal fun SettingsBack(onBack: () -> Unit) {
+    com.ltots.app.ui.glass.GlassCircleButton(onBack, Modifier.padding(top = 10.dp).size(40.dp)) {
+        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Settings", tint = LocalPalette.current.text, modifier = Modifier.size(22.dp))
+    }
+}
+
+/** A page behind Settings (Look has a screen of its own). [onOpenSound]: output and signal path. */
+@Composable
+fun SettingsPageScreen(page: SettingsPage, onBack: () -> Unit, onOpenRooms: () -> Unit, onOpenSound: () -> Unit) {
+    val pal = LocalPalette.current
+    val context = LocalContext.current
+    val files = rememberProfileFiles()
+    // (The page itself can be scrolled far down: it's the one thing tests look for.)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topInset()).padding(horizontal = 14.dp)) {
+        SettingsBack(onBack)
+        Text(page.title, style = MaterialTheme.typography.displaySmall, color = pal.text, modifier = Modifier.padding(top = 8.dp, bottom = 14.dp))
+        when (page) {
+            SettingsPage.LOOK -> {}
+            SettingsPage.SOUND -> {
+                EqProfilesCard(onExport = { name, eq -> files.export(ProfileTransfer.fileName("EQ", name)) { ProfileTransfer.eqJson(name, eq) } }, onImport = files.import)
+                Spacer(Modifier.height(12.dp))
+                GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
+                    Column(Modifier.padding(vertical = 6.dp)) {
+                        SettingsRow(Icons.Rounded.Speaker, "Output & signal path", "What the music goes through, and where to", onOpenSound)
+                        SettingsRow(Icons.Rounded.Devices, "Rooms", "Play on your other phones too", onOpenRooms)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                SettingsCard { PitchSettings(); CrossfadeSettings(); SleepTimerSettings() }
+            }
+            SettingsPage.BATTERY -> {
+                // How the last listening session played.
+                BatteryStatsCard()
+                SettingsCard { PowerSavingSettings(); ScreenOffSettings(); ScreenOnSettings(); ScreenSpeedSettings() }
+            }
+            SettingsPage.LIBRARY -> {
+                UsersCard(onExport = { id, name -> files.export(ProfileTransfer.fileName("user", name)) { ProfileTransfer.userJson(context, id) } }, onImport = files.import)
+                Spacer(Modifier.height(12.dp))
+                SettingsCard {
+                    SectionTitle("Accounts · YouTube Music & song finder")
+                    com.ltots.app.ui.components.FinderAccounts()
+                    Spacer(Modifier.height(10.dp))
+                    YouTubeSwitchSetting()
+                    LibrarySettings()
+                    AiLyricsSetting()
+                    DownloadSettingsSection()
+                }
+                FilesNote()
+            }
+            SettingsPage.REPORTS -> {
+                CrashReportsCard()
+                Spacer(Modifier.height(12.dp))
+                PerformanceCard()
+            }
+        }
+        Spacer(Modifier.height(bottomChrome()))
+    }
+}
+
+@Composable
+private fun SettingsCard(content: @Composable () -> Unit) =
+    GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) { Column(Modifier.padding(16.dp)) { content() } }
+
+@Composable
+private fun FilesNote() = Text(
+    "Exported profiles are small files you can keep, send or import on another phone: a look profile, an EQ profile, or a whole user " +
+        "with all of theirs. Any Import button takes any of them.",
+    color = LocalPalette.current.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
+)
+
+/** What comes under the looks on the Look page: the look profiles, and what's the same in all of them. */
+@Composable
+internal fun LookMore() {
+    val context = LocalContext.current
+    val files = rememberProfileFiles()
+    LookProfilesCard(
+        onExport = { name, look -> files.export(ProfileTransfer.fileName("look", name)) { ProfileTransfer.lookJson(context, name, look) } },
+        onImport = files.import,
+    )
+    Spacer(Modifier.height(12.dp))
+    SettingsCard { ScreenSettings() }
+    FilesNote()
+}
+
+/** One "save as" and one "open" for every export and import on a page. */
+private class ProfileFiles(val export: (String, () -> String) -> Unit, val import: () -> Unit)
+
+@Composable
+private fun rememberProfileFiles(): ProfileFiles {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var exportText by remember { mutableStateOf<String?>(null) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val text = exportText
@@ -128,53 +278,7 @@ fun ProfileScreen(top: @Composable () -> Unit = {}) {
             Toast.makeText(context, "No app to open files with.", Toast.LENGTH_SHORT).show()
         }
     }
-
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topInset()).padding(horizontal = 14.dp)) {
-        top()
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Profile", style = MaterialTheme.typography.displaySmall, color = pal.text)
-                Text(
-                    (me?.name ?: "") + " · looks, EQs and app settings",
-                    color = pal.textDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Avatar(me?.name ?: "?", active = true, size = 44)
-        }
-        Spacer(Modifier.height(14.dp))
-
-        // Only after the phone ended LToTS mid-song, until dismissed.
-        ReliabilitySuggestion()
-
-        // How the last listening session played (Battery card, App settings).
-        BatteryStatsCard()
-
-        UsersCard(onExport = { id, name -> export(ProfileTransfer.fileName("user", name)) { ProfileTransfer.userJson(context, id) } }, onImport = ::import)
-        Spacer(Modifier.height(12.dp))
-        LookProfilesCard(
-            onExport = { name, look -> export(ProfileTransfer.fileName("look", name)) { ProfileTransfer.lookJson(context, name, look) } },
-            onImport = ::import,
-        )
-        Spacer(Modifier.height(12.dp))
-        EqProfilesCard(
-            onExport = { name, eq -> export(ProfileTransfer.fileName("EQ", name)) { ProfileTransfer.eqJson(name, eq) } },
-            onImport = ::import,
-        )
-        Spacer(Modifier.height(12.dp))
-        AppSettingsCard()
-        Spacer(Modifier.height(12.dp))
-        PerformanceCard()
-        Spacer(Modifier.height(12.dp))
-        CrashReportsCard()
-
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "LToTS ${appVersion(context)}. Exported profiles are small files you can keep, send or import on another phone: " +
-                "a look profile, an EQ profile, or a whole user with all of theirs. Any Import button takes any of them.",
-            color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp),
-        )
-        Spacer(Modifier.height(bottomChrome()))
-    }
+    return ProfileFiles(::export, ::import)
 }
 
 // ---- users ---------------------------------------------------------------------------------
@@ -260,7 +364,7 @@ private fun LookProfilesCard(onExport: (String, ThemeConfig) -> Unit, onImport: 
         Column(Modifier.padding(16.dp)) {
             CardHeader("Look profiles", "${profiles.size} of ${ThemeState.MAX_PROFILES}", onImport)
             Text(
-                "Change a look on the Look tab; it saves into the one in use. Tap one here to see what it holds.",
+                "Change a look further up; it saves into the one in use. Tap one here to see what it holds.",
                 color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp),
             )
             profiles.forEachIndexed { i, p ->
@@ -445,122 +549,126 @@ private fun EqThumb(e: EqState) {
 
 // ---- app settings ----------------------------------------------------------------------------
 
-/** Settings of the app itself (for the user in use): the screen, and sound quality & battery. */
+/** What's the same whichever look is in use: the home-screen icon and the phone's bars. */
 @Composable
-private fun AppSettingsCard() {
+private fun ScreenSettings() {
     val pal = LocalPalette.current
     val cfg by ThemeState.config.collectAsStateWithLifecycle()
+    fun set(t: (ThemeConfig) -> ThemeConfig) = ThemeState.update(t)
+    SectionTitle("Screen")
+    val iconFollows by com.ltots.app.ui.IconColor.enabled.collectAsStateWithLifecycle()
+    SwitchRow(
+        "Icon follows the song colour", iconFollows, { on -> com.ltots.app.ui.IconColor.setEnabled(on) },
+        sub = "The home-screen icon takes the same colour as the app (from the song's cover), in 20 shades. " +
+            "It changes after you leave LToTS, while the music is paused (changing it mid-song makes some phones close the app). Off keeps the original icon.",
+    )
+    SwitchRow(
+        "Hide navigation bar", cfg.hideNavBar, { on -> set { it.copy(hideNavBar = on) } },
+        sub = "Swipe up from the bottom edge to bring it back for a moment.",
+    )
+    SwitchRow(
+        "Hide status bar", cfg.hideStatusBar, { on -> set { it.copy(hideStatusBar = on) } },
+        sub = "Clock and battery at the top. Swipe down from the top edge to see them.",
+    )
+    Text(
+        "These stay the same whichever look profile is in use.",
+        color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 10.dp),
+    )
+}
+
+/** How often, and how elaborately, the screen is drawn. */
+@Composable
+private fun ScreenSpeedSettings() {
+    val cfg by ThemeState.config.collectAsStateWithLifecycle()
+    fun set(t: (ThemeConfig) -> ThemeConfig) = ThemeState.update(t)
+    SectionTitle("Smoothness")
+    SwitchRow(
+        "Highest refresh rate", cfg.maxRefresh, { on -> set { it.copy(maxRefresh = on) } },
+        sub = "Runs LToTS at your screen's top refresh rate (120 Hz) so scrolling and animations are as smooth as they can be. " +
+            "Off lets the phone choose, which saves battery.",
+    )
+    SmoothnessSetting(cfg.effects) { m -> set { it.copy(effects = m) } }
+}
+
+@Composable
+private fun LibrarySettings() {
+    val pal = LocalPalette.current
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
+    SectionTitle("Library")
+    Text("Sort songs by", color = pal.text, style = MaterialTheme.typography.bodyMedium)
+    PillRow(
+        SongSort.entries.map { it to it.label }, settings.songSort,
+        { s -> AudioEngine.updateSettings { it.copy(songSort = s) } },
+        Modifier.padding(vertical = 8.dp),
+    )
+    Text(
+        when (settings.songSort) {
+            SongSort.TITLE -> "Songs in alphabetical order."
+            SongSort.GENRE -> "Songs of the same genre play one after the other, related genres side by side (rock next to metal, soul next to R&B). Find genres on the Library page looks each song up online by its artist and title (Deezer, then Apple Music), so it doesn't depend on the file's tag; songs the databases don't know take their artist's usual genre, then the file's tag."
+            SongSort.COLOR -> "Songs whose covers have the same colour play one after the other, from red round the rainbow to pink, then black, grey and white."
+            SongSort.RANDOM -> "A new random order every time the app starts."
+        } + " The Colour and Genre buttons on the Library page sort differently just until the app restarts, without changing this.",
+        color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 10.dp),
+    )
+}
+
+/** Letting the phone's own parts do the work. */
+@Composable
+private fun PowerSavingSettings() {
     val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     val direct by AudioEngine.direct.collectAsStateWithLifecycle()
     val batteryEq by AudioEngine.batteryEqActive.collectAsStateWithLifecycle()
     val phoneEq by AudioEngine.phoneEq.status.collectAsStateWithLifecycle()
+    SectionTitle("Playing")
+    SwitchRow(
+        "Power-saving playback", settings.directPlayback,
+        { on -> AudioEngine.updateSettings { it.copy(directPlayback = on) } },
+        sub = "When the EQ is off or flat and pitch and speed are original, the phone's audio chip plays " +
+            "the music by itself and the processor sleeps — the biggest battery saving there is. " +
+            "Switches back instantly when you change the EQ or pitch. " +
+            if (direct) "Active now." else "Not active right now (something needs processing, or the chip can't play this file's format).",
+    )
+    BatteryEqRow(settings, direct, batteryEq, phoneEq)
+    SwitchRow(
+        "Battery-saving pitch & speed", settings.efficientPitch,
+        { on -> AudioEngine.updateSettings { it.copy(efficientPitch = on) } },
+        sub = "Uses the lighter Rubber Band engine: about half the processing (and battery) while pitch or speed is changed, with slightly less polished sound. Nothing runs at original pitch and speed either way." +
+            if (settings.efficientPitch && settings.preserveFormants) " Not used while Natural voices is on: only the full engine keeps voices natural." else "",
+    )
+    SwitchRow(
+        "Lightest speed engine", settings.lightestSpeed,
+        { on -> AudioEngine.updateSettings { it.copy(lightestSpeed = on) } },
+        sub = "Speed changes at original pitch use Sonic, Android's own simple speed changer, instead of Rubber Band: " +
+            "far less processing (and battery), but it can sound a little choppy on music. Pitch changes and tape mode aren't affected " +
+            "(tape mode is already the cheapest: plain resampling).",
+    )
+    SwitchRow(
+        "Battery card", settings.batteryStats, { on -> AudioEngine.updateSettings { it.copy(batteryStats = on) } },
+        sub = "Shows, at the top of this page, how your last listening session played: how much the audio chip played by " +
+            "itself, how much was pre-rendered or processed, and how much battery the phone used meanwhile.",
+    )
+}
+
+@Composable
+private fun PitchSettings() {
+    val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     val bitPerfect by AudioEngine.output.bitPerfectStatus.collectAsStateWithLifecycle()
-    fun set(t: (ThemeConfig) -> ThemeConfig) = ThemeState.update(t)
-
-    GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
-        Column(Modifier.padding(16.dp)) {
-            SectionTitle("App settings · screen")
-            SwitchRow(
-                "Highest refresh rate", cfg.maxRefresh, { on -> set { it.copy(maxRefresh = on) } },
-                sub = "Runs LToTS at your screen's top refresh rate (120 Hz) so scrolling and animations are as smooth as they can be. " +
-                    "Off lets the phone choose, which saves battery.",
-            )
-            SmoothnessSetting(cfg.effects) { m -> set { it.copy(effects = m) } }
-            YouTubeSwitchSetting()
-            val iconFollows by com.ltots.app.ui.IconColor.enabled.collectAsStateWithLifecycle()
-            SwitchRow(
-                "Icon follows the song colour", iconFollows, { on -> com.ltots.app.ui.IconColor.setEnabled(on) },
-                sub = "The home-screen icon takes the same colour as the app (from the song's cover), in 20 shades. " +
-                    "It changes after you leave LToTS, while the music is paused (changing it mid-song makes some phones close the app). Off keeps the original icon.",
-            )
-            SwitchRow(
-                "Hide navigation bar", cfg.hideNavBar, { on -> set { it.copy(hideNavBar = on) } },
-                sub = "Swipe up from the bottom edge to bring it back for a moment.",
-            )
-            SwitchRow(
-                "Hide status bar", cfg.hideStatusBar, { on -> set { it.copy(hideStatusBar = on) } },
-                sub = "Clock and battery at the top. Swipe down from the top edge to see them.",
-            )
-            Text(
-                "These stay the same whichever look profile is in use.",
-                color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 10.dp),
-            )
-
-            SectionTitle("App settings · library")
-            Text("Sort songs by", color = pal.text, style = MaterialTheme.typography.bodyMedium)
-            PillRow(
-                SongSort.entries.map { it to it.label }, settings.songSort,
-                { s -> AudioEngine.updateSettings { it.copy(songSort = s) } },
-                Modifier.padding(vertical = 8.dp),
-            )
-            Text(
-                when (settings.songSort) {
-                    SongSort.TITLE -> "Songs in alphabetical order."
-                    SongSort.GENRE -> "Songs of the same genre play one after the other, related genres side by side (rock next to metal, soul next to R&B). Find genres on the Library page looks each song up online by its artist and title (Deezer, then Apple Music), so it doesn't depend on the file's tag; songs the databases don't know take their artist's usual genre, then the file's tag."
-                    SongSort.COLOR -> "Songs whose covers have the same colour play one after the other, from red round the rainbow to pink, then black, grey and white."
-                    SongSort.RANDOM -> "A new random order every time the app starts."
-                } + " The Colour and Genre buttons on the Library page sort differently just until the app restarts, without changing this.",
-                color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 10.dp),
-            )
-
-            AiLyricsSetting()
-
-            SectionTitle("Accounts · YouTube Music & song finder")
-            com.ltots.app.ui.components.FinderAccounts()
-            Spacer(Modifier.height(10.dp))
-
-            ScreenOnSettings()
-            ScreenOffSettings()
-            SleepTimerSettings()
-            CrossfadeSettings()
-            DownloadSettingsSection()
-            Spacer(Modifier.height(10.dp))
-
-            SectionTitle("App settings · quality & battery")
-            SwitchRow(
-                "Power-saving playback", settings.directPlayback,
-                { on -> AudioEngine.updateSettings { it.copy(directPlayback = on) } },
-                sub = "When the EQ is off or flat and pitch and speed are original, the phone's audio chip plays " +
-                    "the music by itself and the processor sleeps — the biggest battery saving there is. " +
-                    "Switches back instantly when you change the EQ or pitch. " +
-                    if (direct) "Active now." else "Not active right now (something needs processing, or the chip can't play this file's format).",
-            )
-            BatteryEqRow(settings, direct, batteryEq, phoneEq)
-            SwitchRow(
-                "Bit-perfect USB output", settings.bitPerfectUsb, { on -> AudioEngine.updateSettings { it.copy(bitPerfectUsb = on) } },
-                sub = if (Build.VERSION.SDK_INT >= 34) "For a USB DAC (e.g. HD 599 via a dongle): Android's mixer is bypassed. Use the DAC's or phone's volume as usual. Status: $bitPerfect"
-                else "Needs Android 14 or newer.",
-            )
-            SwitchRow(
-                "Remember pitch & speed per song", settings.perSongPitchSpeed,
-                { on -> AudioEngine.updateSettings { it.copy(perSongPitchSpeed = on) } },
-                sub = "Off: pitch and speed stay the same across songs.",
-            )
-            SwitchRow(
-                "Natural voices when shifting pitch", settings.preserveFormants,
-                { on -> AudioEngine.updateSettings { it.copy(preserveFormants = on) } },
-                sub = "Keeps singers sounding like themselves instead of chipmunk/giant. Best for vocal tracks; off is a classic key change that suits full songs and instruments.",
-            )
-            SwitchRow(
-                "Battery-saving pitch & speed", settings.efficientPitch,
-                { on -> AudioEngine.updateSettings { it.copy(efficientPitch = on) } },
-                sub = "Uses the lighter Rubber Band engine: about half the processing (and battery) while pitch or speed is changed, with slightly less polished sound. Nothing runs at original pitch and speed either way." +
-                    if (settings.efficientPitch && settings.preserveFormants) " Not used while Natural voices is on: only the full engine keeps voices natural." else "",
-            )
-            SwitchRow(
-                "Lightest speed engine", settings.lightestSpeed,
-                { on -> AudioEngine.updateSettings { it.copy(lightestSpeed = on) } },
-                sub = "Speed changes at original pitch use Sonic, Android's own simple speed changer, instead of Rubber Band: " +
-                    "far less processing (and battery), but it can sound a little choppy on music. Pitch changes and tape mode aren't affected " +
-                    "(tape mode is already the cheapest: plain resampling).",
-            )
-            SwitchRow(
-                "Battery card", settings.batteryStats, { on -> AudioEngine.updateSettings { it.copy(batteryStats = on) } },
-                sub = "Shows, at the top of this page, how your last listening session played: how much the audio chip played by " +
-                    "itself, how much was pre-rendered or processed, and how much battery the phone used meanwhile.",
-            )
-        }
-    }
+    SectionTitle("Pitch, speed & output")
+    SwitchRow(
+        "Remember pitch & speed per song", settings.perSongPitchSpeed,
+        { on -> AudioEngine.updateSettings { it.copy(perSongPitchSpeed = on) } },
+        sub = "Off: pitch and speed stay the same across songs.",
+    )
+    SwitchRow(
+        "Natural voices when shifting pitch", settings.preserveFormants,
+        { on -> AudioEngine.updateSettings { it.copy(preserveFormants = on) } },
+        sub = "Keeps singers sounding like themselves instead of chipmunk/giant. Best for vocal tracks; off is a classic key change that suits full songs and instruments.",
+    )
+    SwitchRow(
+        "Bit-perfect USB output", settings.bitPerfectUsb, { on -> AudioEngine.updateSettings { it.copy(bitPerfectUsb = on) } },
+        sub = if (Build.VERSION.SDK_INT >= 34) "For a USB DAC (e.g. HD 599 via a dongle): Android's mixer is bypassed. Use the DAC's or phone's volume as usual. Status: $bitPerfect"
+        else "Needs Android 14 or newer.",
+    )
 }
 
 /** The on-device AI that times plain lyrics: on/off, and its speech model. */
@@ -572,7 +680,7 @@ private fun AiLyricsSetting() {
     val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     val ready by com.ltots.app.lyrics.AiSync.modelReady.collectAsStateWithLifecycle()
     val status by com.ltots.app.lyrics.AiSync.status.collectAsStateWithLifecycle()
-    SectionTitle("App settings · lyrics AI")
+    SectionTitle("Lyrics AI")
     SwitchRow(
         "Time plain lyrics with AI", settings.aiLyrics, { on -> AudioEngine.updateSettings { it.copy(aiLyrics = on) } },
         sub = "When a song's lyrics have no timing anywhere, an on-device AI listens to the song and matches the words it hears " +

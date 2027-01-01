@@ -137,7 +137,7 @@ class AppUiTest {
         shot("03b_eq_band_added")
 
         tab("Get")
-        rule.onNodeWithText("Get music").assertIsDisplayed()
+        rule.onNodeWithText("Song, artist or link").assertIsDisplayed()
         shot("04_get")
 
         tab("Look")
@@ -163,11 +163,18 @@ class AppUiTest {
         idle(300)
         assertEquals(60, com.ltots.app.ui.theme.ThemeState.config.value.visualizerFps)
 
-        // The last tab is the Profile: users, look and EQ profiles, and the app's own settings.
-        tab("Profile")
+        // The last tab is Settings: a menu, and a page for each part.
+        tab("Library & accounts")
         rule.onNodeWithText("Add user").assertExists()
+        shot("06_settings_library")
+        tab("Sound settings")
         rule.onNodeWithText("Natural voices when shifting pitch").assertExists()
-        shot("06_profile")
+        shot("06_settings_sound")
+        tab("Reports")
+        rule.onNodeWithText("No crashes recorded", substring = true).assertExists()
+        tab("Settings"); tab("Settings")
+        shot("06_settings")
+        tab("Battery")
         rule.onNodeWithText("Battery-saving pitch & speed").performSemanticsAction(SemanticsActions.OnClick)
         idle(400)
         assertTrue(AudioEngine.settings.value.efficientPitch)
@@ -272,7 +279,7 @@ class AppUiTest {
 
             // Swiping off: the bar still moves between tabs, a swipe doesn't.
             tab("Look")
-            assertTrue(ui(), "profile tab shows: Look" in ui())
+            assertTrue(ui(), "settings tab shows: Look" in ui())
             rule.lookFor(androidx.compose.ui.test.hasText("Swipe between pages")) { idle(it) }
             rule.onNodeWithText("Swipe between pages").performSemanticsAction(SemanticsActions.OnClick)
             idle()
@@ -309,7 +316,7 @@ class AppUiTest {
             com.ltots.app.ui.Inbox.openTab.value = "LOOK"
             idle(1200)
             assertTrue(ui(), "tab: PROFILE" in ui())
-            assertTrue(ui(), "profile tab shows: Look" in ui())
+            assertTrue(ui(), "settings tab shows: Look" in ui())
             // Every step above is in the report, in order.
             assertTrue(ui(), "Last steps" in ui() && "open EQ (link)" in ui())
         } finally {

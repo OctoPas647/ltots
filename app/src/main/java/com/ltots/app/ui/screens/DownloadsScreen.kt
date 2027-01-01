@@ -37,6 +37,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -166,12 +168,17 @@ fun DownloadsScreen(player: PlayerUi, onOpenPlayer: () -> Unit) {
         }.getOrElse { Loaded.Error(it.message ?: "Couldn't reach YouTube Music. Check your connection.") }
     }
 
-    fun open(item: YtItem) {
+    val saved by DownloadManager.downloaded.collectAsStateWithLifecycle()
+    /** A tap on a song plays it, and the ones after it in [among] follow. It isn't saved: that's the arrow. */
+    fun play(song: YtSong, among: List<YtSong>) {
+        if (player.streaming == song.videoId) { player.togglePlay(); return }
+        val list = among.distinctBy { it.videoId }
+        player.playSongs(list, list.indexOfFirst { it.videoId == song.videoId }) { savedTrack(it, saved[it.videoId]) }
+    }
+
+    fun open(item: YtItem, among: List<YtItem>) {
         when (item) {
-            is YtSong -> {
-                val n = DownloadManager.enqueueSong(item)
-                toast = if (n > 0) "Downloading “${item.title}”" else "Already on your phone or in the queue"
-            }
+            is YtSong -> play(item, among.filterIsInstance<YtSong>())
             is YtAlbum -> stack += Page.AlbumPage(item.browseId)
             is YtPlaylist -> stack += Page.PlaylistPage(item.playlistId)
             is YtArtist -> stack += Page.Artist(item.browseId)
@@ -223,91 +230,98 @@ fun DownloadsScreen(player: PlayerUi, onOpenPlayer: () -> Unit) {
         submit(s)
     }
 
+    val finder = rememberFinderInputs { toast = it }
+    // The bar floats at the top; what's under it scrolls on behind it, fading out on the way.
+    val barTop = topInset() + 10.dp
+    val under = barTop + BAR_HEIGHT + 10.dp
     com.ltots.app.ui.components.SwipeBackPage("Get page", enabled = stack.isNotEmpty(), onBack = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }) {
-    Column(Modifier.fillMaxSize().padding(top = topInset()).padding(horizontal = 14.dp)) {
-        // Header
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (stack.isNotEmpty()) {
-                IconButton(onClick = { stack.removeAt(stack.lastIndex) }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = pal.text) }
-            }
-            Column(Modifier.weight(1f)) {
-                Text("Get music", style = MaterialTheme.typography.displaySmall, color = pal.text)
-                Text("From YouTube Music, saved to Music/LToTS", color = pal.textDim, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-
-        // Search / paste box
-        GlassPanel(Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp), strength = 0.8f) {
-            Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Search, null, tint = pal.textDim)
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f)) {
-                    if (input.isEmpty()) Text("Search, or paste a song or video link", color = pal.textFaint, maxLines = 1)
-                    BasicTextField(
-                        input,
-                        { new ->
-                            // A link pasted in goes straight off, and the box is ready for the next.
-                            if (new.length - input.length >= 10 && LinkRoute.of(new) !is LinkRoute.Search) submit(new) else input = new
-                        },
-                        singleLine = true,
-                        textStyle = TextStyle(color = pal.text, fontSize = 15.sp),
-                        cursorBrush = SolidColor(pal.accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { submit(input) }),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (input.isNotEmpty()) {
-                    IconButton(onClick = { input = "" }, Modifier.size(36.dp)) { Icon(Icons.Rounded.Close, "Clear", tint = pal.textDim) }
-                } else {
-                    IconButton(onClick = {
-                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val text = cb.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-                        if (text.isNullOrBlank()) toast = "Clipboard is empty" else submit(text)
-                    }, Modifier.size(36.dp)) { Icon(Icons.Rounded.ContentPaste, "Paste link", tint = pal.textDim) }
-                }
-            }
-        }
-
-        AnimatedVisibility(toast != null) {
-            Text(
-                toast ?: "", color = pal.onAccent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(50)).background(pal.accent).padding(horizontal = 14.dp, vertical = 7.dp),
-            )
-        }
-
-        if (stack.isEmpty()) FinderTools(onToast = { toast = it })
-
-        Spacer(Modifier.height(10.dp))
-        // Recents has no box around it: the list runs to both sides of the screen and on under
-        // the bars at the bottom, fading in under the search box, so it never shows an end.
-        val recentsOpen = loaded == null && finderEntries.isEmpty()
-        if (recentsOpen) {
-            Box(Modifier.fillMaxWidth().weight(1f).bleed(14.dp).fadeTopEdge(18.dp)) {
-                RecentsContent(player, onOpenPlayer, bottomPad = bottomChrome() + 12.dp)
-            }
-        } else GlassPanel(Modifier.fillMaxWidth().weight(1f), tintBoost = 0.06f) {
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().fadeUnder(barTop + BAR_HEIGHT / 2, under)) {
+            val bottom = bottomChrome() + 12.dp
             when (val l = loaded) {
-                // The recent songs, until a link is given: then its best matches take their place.
+                // The downloads, until a link is given: then its best matches take their place.
                 null -> if (finderEntries.isNotEmpty()) FinderList(
                     finderEntries, player, onOpenPlayer,
                     onOpenAlbum = { stack += Page.AlbumPage(it) },
                     onOpenArtist = { stack += Page.Artist(it) },
-                    onToast = { toast = it },
-                ) else RecentsContent(player, onOpenPlayer)
+                    onToast = { toast = it }, padding = PaddingValues(top = under, bottom = bottom),
+                ) else ShelfContent(player, onOpenPlayer, finder.video, PaddingValues(top = under, bottom = bottom))
                 Loaded.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = pal.accent) }
                 is Loaded.Error -> Message(l.message, "Try again") { reload++ }
-                is Loaded.Results -> SearchContent(l.result, (page as? Page.Search)?.params,
+                is Loaded.Results -> SearchContent(l.result, (page as? Page.Search)?.params, PaddingValues(top = under, bottom = bottom),
                     onChip = { chip -> (page as? Page.Search)?.let { p -> stack[stack.lastIndex] = p.copy(params = if (chip.selected) null else chip.params) } },
                     onOpen = ::open)
-                is Loaded.Coll -> CollectionContent(l.c, onToast = { toast = it }, onArtist = { stack += Page.Artist(it) })
-                is Loaded.Art -> ArtistContent(l.a, onOpen = ::open)
+                is Loaded.Coll -> CollectionContent(l.c, PaddingValues(top = under, bottom = bottom), onToast = { toast = it }, onPlay = { play(it, l.c.tracks) })
+                is Loaded.Art -> ArtistContent(l.a, PaddingValues(top = under, bottom = bottom), onOpen = ::open)
             }
         }
-        if (!recentsOpen) Spacer(Modifier.height(bottomChrome()))
+        Column(Modifier.fillMaxWidth().padding(top = barTop).padding(horizontal = 14.dp)) {
+            FloatingBar(
+                input, back = if (stack.isNotEmpty()) ({ stack.removeAt(stack.lastIndex); if (stack.isEmpty()) input = "" }) else null,
+                onInput = { new ->
+                    // A link pasted in goes straight off, and the box is ready for the next.
+                    if (new.length - input.length >= 10 && LinkRoute.of(new) !is LinkRoute.Search) submit(new) else input = new
+                },
+                onSubmit = { submit(input) },
+                onClear = { input = ""; stack.clear() },
+                onListen = finder.listen,
+                onPaste = {
+                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val text = cb.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                    if (text.isNullOrBlank()) toast = "Clipboard is empty" else submit(text)
+                },
+            )
+            AnimatedVisibility(toast != null) {
+                Text(
+                    toast ?: "", color = pal.onAccent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(50)).background(pal.accent).padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+            }
+        }
     }
     }
 }
+
+private val BAR_HEIGHT = 54.dp
+
+/** Search, listen and paste in one bar, floating over the page. */
+@Composable
+private fun FloatingBar(
+    input: String, back: (() -> Unit)?, onInput: (String) -> Unit, onSubmit: () -> Unit, onClear: () -> Unit, onListen: () -> Unit, onPaste: () -> Unit,
+) {
+    val pal = LocalPalette.current
+    GlassPanel(Modifier.fillMaxWidth().height(BAR_HEIGHT), shape = RoundedCornerShape(BAR_HEIGHT / 2), tintBoost = 0.1f) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (back != null) IconButton(onClick = back, Modifier.size(42.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = pal.text) }
+            else Icon(Icons.Rounded.Search, null, tint = pal.textDim, modifier = Modifier.padding(start = 12.dp, end = 10.dp).size(22.dp))
+            Box(Modifier.weight(1f)) {
+                if (input.isEmpty()) Text("Song, artist or link", color = pal.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BasicTextField(
+                    input, onInput, singleLine = true,
+                    textStyle = TextStyle(color = pal.text, fontSize = 16.sp), cursorBrush = SolidColor(pal.accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (input.isNotEmpty()) IconButton(onClick = onClear, Modifier.size(42.dp)) { Icon(Icons.Rounded.Close, "Clear", tint = pal.text) }
+            else {
+                IconButton(onClick = onListen, Modifier.size(42.dp)) { Icon(Icons.Rounded.Mic, "Listen for a song", tint = pal.text) }
+                IconButton(onClick = onPaste, Modifier.size(42.dp)) { Icon(Icons.Rounded.ContentPaste, "Paste link", tint = pal.text) }
+            }
+        }
+    }
+}
+
+/** What scrolls up under the floating bar is gone at [gone], and there in full from [full] on. */
+private fun Modifier.fadeUnder(gone: androidx.compose.ui.unit.Dp, full: androidx.compose.ui.unit.Dp): Modifier = this
+    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = gone.toPx(), endY = full.toPx()),
+            size = androidx.compose.ui.geometry.Size(size.width, full.toPx()), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+        )
+    }
 
 @Composable
 private fun Message(text: String, action: String?, onAction: () -> Unit) {
@@ -335,8 +349,14 @@ private fun DownloadBadge(videoId: String) {
             trackColor = pal.text.copy(alpha = 0.12f),
         )
         t != null -> CircularProgressIndicator(color = pal.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
-        else -> Icon(Icons.Rounded.Download, "Download", tint = pal.textDim, modifier = Modifier.size(24.dp))
+        else -> Icon(Icons.Rounded.Download, "Save", tint = pal.text, modifier = Modifier.size(24.dp))
     }
+}
+
+/** The arrow next to a song: saves it. Then it shows how far that is, and a tick. */
+@Composable
+private fun SaveButton(song: YtSong) {
+    IconButton(onClick = { DownloadManager.enqueueSong(song) }) { DownloadBadge(song.videoId) }
 }
 
 @Composable
@@ -369,40 +389,35 @@ private fun ItemRow(item: YtItem, onClick: () -> Unit, leading: (@Composable () 
             Text(sub, color = pal.textDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
-        if (item is YtSong) DownloadBadge(item.videoId)
+        if (item is YtSong) SaveButton(item)
     }
 }
 
 // ---- search ----------------------------------------------------------------------------------
 
 @Composable
-private fun SearchContent(r: SearchResult, params: String?, onChip: (com.ltots.app.ytm.SearchChip) -> Unit, onOpen: (YtItem) -> Unit) {
+private fun SearchContent(r: SearchResult, params: String?, padding: PaddingValues, onChip: (com.ltots.app.ytm.SearchChip) -> Unit, onOpen: (YtItem, List<YtItem>) -> Unit) {
     val pal = LocalPalette.current
-    Column(Modifier.fillMaxSize()) {
-        if (r.chips.isNotEmpty()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                r.chips.forEach { c -> Pill(c.text, c.selected || (params != null && c.params == params), { onChip(c) }) }
+    val all = r.sections.sumOf { it.items.size }
+    if (all == 0) { Message("Nothing found. Try other words, or paste a link.", null) {}; return }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+            if (r.chips.isNotEmpty()) item(key = "chips") {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    r.chips.forEach { c -> Pill(c.text, c.selected || (params != null && c.params == params), { onChip(c) }) }
+                }
             }
-        }
-        val all = r.sections.sumOf { it.items.size }
-        if (all == 0) {
-            Message("Nothing found. Try other words, or paste a link.", null) {}
-            return@Column
-        }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
             // Keys include the position: YouTube sometimes lists the same song twice.
             r.sections.forEachIndexed { si, s ->
                 s.title?.let { t -> item(key = "h$si") { SectionTitle(t, Modifier.padding(start = 12.dp, top = 8.dp)) } }
-                itemsIndexed(s.items, key = { idx, it -> "$si-$idx-" + keyOf(it) }) { _, it -> ItemRow(it, onClick = { onOpen(it) }) }
+                itemsIndexed(s.items, key = { idx, it -> "$si-$idx-" + keyOf(it) }) { _, it -> ItemRow(it, onClick = { onOpen(it, s.items) }) }
             }
             item {
                 Text(
-                    "Tap a song to download it. Albums, playlists and artists open first.",
+                    "Tap a song to play it. The arrow saves it to your phone.",
                     color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp),
                 )
             }
         }
-    }
 }
 
 private fun keyOf(i: YtItem) = when (i) {
@@ -415,7 +430,7 @@ private fun keyOf(i: YtItem) = when (i) {
 // ---- album / playlist ------------------------------------------------------------------------
 
 @Composable
-private fun CollectionContent(c: Collection, onToast: (String) -> Unit, onArtist: (String) -> Unit) {
+private fun CollectionContent(c: Collection, padding: PaddingValues, onToast: (String) -> Unit, onPlay: (YtSong) -> Unit) {
     val pal = LocalPalette.current
     val scope = rememberCoroutineScope()
     val done by DownloadManager.downloaded.collectAsStateWithLifecycle()
@@ -424,7 +439,7 @@ private fun CollectionContent(c: Collection, onToast: (String) -> Unit, onArtist
     val missing = c.tracks.count { !done.containsKey(it.videoId) }
     val isSynced = synced.any { it.playlistId == c.id.removePrefix("VL") }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         item("header") {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -465,7 +480,7 @@ private fun CollectionContent(c: Collection, onToast: (String) -> Unit, onArtist
         }
         itemsIndexed(c.tracks, key = { idx, it -> "t$idx-" + it.videoId }) { _, t ->
             val on = t.videoId in selected
-            ItemRow(t, onClick = { if (on) selected.remove(t.videoId) else selected.add(t.videoId) }, leading = {
+            ItemRow(t, onClick = { onPlay(t) }, leading = {
                 com.ltots.app.ui.components.LCheckbox(
                     checked = on || done.containsKey(t.videoId),
                     onCheckedChange = { if (it) selected.add(t.videoId) else selected.remove(t.videoId) },
@@ -479,9 +494,9 @@ private fun CollectionContent(c: Collection, onToast: (String) -> Unit, onArtist
 // ---- artist ----------------------------------------------------------------------------------
 
 @Composable
-private fun ArtistContent(a: ArtistPage, onOpen: (YtItem) -> Unit) {
+private fun ArtistContent(a: ArtistPage, padding: PaddingValues, onOpen: (YtItem, List<YtItem>) -> Unit) {
     val pal = LocalPalette.current
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         item("head") {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 NetImage(a.thumbUrl, 72.dp, CircleShape, placeholder = Icons.Rounded.Person, px = 300)
@@ -492,45 +507,69 @@ private fun ArtistContent(a: ArtistPage, onOpen: (YtItem) -> Unit) {
         if (a.sections.isEmpty()) item { Text("Nothing to show for this artist here.", color = pal.textDim, modifier = Modifier.padding(16.dp)) }
         a.sections.forEachIndexed { i, s ->
             s.title?.let { t -> item("h$i") { SectionTitle(t, Modifier.padding(start = 12.dp, top = 8.dp)) } }
-            itemsIndexed(s.items, key = { idx, it -> "$i-$idx-" + keyOf(it) }) { _, it -> ItemRow(it, onClick = { onOpen(it) }) }
+            itemsIndexed(s.items, key = { idx, it -> "$i-$idx-" + keyOf(it) }) { _, it -> ItemRow(it, onClick = { onOpen(it, s.items) }) }
         }
     }
 }
 
-// ---- recents: what's downloading, then what came in lately ------------------------------------
+// ---- the shelf: what's downloading, the newest songs as covers, then everything before -----------
 
 @Composable
-private fun RecentsContent(player: PlayerUi, onOpenPlayer: () -> Unit, bottomPad: androidx.compose.ui.unit.Dp = 12.dp) {
+private fun ShelfContent(player: PlayerUi, onOpenPlayer: () -> Unit, onVideo: () -> Unit, padding: PaddingValues) {
     val pal = LocalPalette.current
     val tasks by DownloadManager.tasks.collectAsStateWithLifecycle()
     val paused by DownloadManager.paused.collectAsStateWithLifecycle()
+    val deleted by DownloadManager.deleted.collectAsStateWithLifecycle()
     val active = tasks.filter { !it.state.finished }
     val history = tasks.filter { it.state.finished }
-    val deleted by DownloadManager.deleted.collectAsStateWithLifecycle()
+    // The one that's furthest along stands for all of them; the others unfold.
+    val first = active.firstOrNull { it.state.active } ?: active.firstOrNull()
+    val newest = history.filter { it.state == TaskState.DONE && it.savedUri != null }.sortedByDescending { it.finishedAt }.take(12)
+    var unfolded by rememberSaveable { mutableStateOf(false) }
 
-    if (active.isEmpty() && history.isEmpty() && deleted.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
-            Text("Songs you download show up here.", color = pal.textDim, style = MaterialTheme.typography.bodyMedium)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+        if (first != null) {
+            item("now") { NowDownloading(first, active.size - 1, paused, unfolded) { unfolded = !unfolded } }
+            if (unfolded) items(active.filter { it.id != first.id }, key = { "q" + it.id }) { TaskRow(it, player, onOpenPlayer) }
         }
-        return
-    }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = bottomPad)) {
-        if (active.isNotEmpty()) {
-            item("qh") {
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SectionTitle("Downloading · ${active.size}", Modifier.weight(1f))
-                    IconButton(onClick = { DownloadManager.setPaused(!paused) }) {
-                        Icon(if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (paused) "Resume" else "Pause", tint = pal.text)
+        if (newest.isNotEmpty()) {
+            item("nh") { SectionTitle("New in your library", Modifier.padding(start = 16.dp, top = 14.dp, bottom = 4.dp)) }
+            item("new") {
+                androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(newest, key = { it.id }) { t ->
+                        Column(Modifier.width(116.dp).clip(RoundedCornerShape(12.dp)).clickable { playSaved(t, player); onOpenPlayer() }.padding(bottom = 6.dp)) {
+                            NetImage(t.meta.coverUrl, 116.dp, RoundedCornerShape(12.dp), px = 300)
+                            Text(t.meta.title, color = pal.text, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                            Text(t.meta.artist, color = pal.textDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
-                    Pill("Cancel all", false, { DownloadManager.cancelAll() })
                 }
             }
-            items(active, key = { "q" + it.id }) { TaskRow(it, player, onOpenPlayer) }
+        }
+        item("video") {
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 12.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = onVideo).background(pal.text.copy(alpha = 0.07f))
+                    .fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.VideoFile, null, tint = pal.accent)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("Find the song in a video", color = pal.text, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                    Text("Pick a video or a recording from your phone", color = pal.textDim, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (active.isEmpty() && history.isEmpty() && deleted.isEmpty()) item("none") {
+            Text(
+                "Search for a song, play it, and save the ones you like with the arrow. They show up here.",
+                color = pal.textDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(28.dp),
+            )
         }
         if (history.isNotEmpty()) {
             item("hh") {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SectionTitle("Recents", Modifier.weight(1f))
+                    SectionTitle("Earlier", Modifier.weight(1f))
                     if (history.any { it.state == TaskState.FAILED }) {
                         Pill("Retry failed", false, { DownloadManager.retryFailed() })
                         Spacer(Modifier.width(8.dp))
@@ -553,6 +592,50 @@ private fun RecentsContent(player: PlayerUi, onOpenPlayer: () -> Unit, bottomPad
             items(deleted, key = { "d" + it.meta.videoId }) { d -> DeletedRow(d) }
         }
     }
+}
+
+/** The download under way: its cover, how far it is, and how many wait behind it. */
+@Composable
+private fun NowDownloading(t: DownloadTask, more: Int, paused: Boolean, unfolded: Boolean, onUnfold: () -> Unit) {
+    val pal = LocalPalette.current
+    GlassPanel(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), tintBoost = 0.06f) {
+        Row(Modifier.clickable(enabled = more > 0, onClick = onUnfold).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            NetImage(t.meta.coverUrl, 72.dp, RoundedCornerShape(14.dp), px = 200)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(t.meta.title, color = pal.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    listOfNotNull(
+                        if (paused) "Paused" else if (t.state == TaskState.DOWNLOADING) "${(t.progress * 100).toInt()}%" else t.state.label,
+                        if (more > 0) (if (unfolded) "hide $more more" else "$more more waiting") else null,
+                    ).joinToString(" · "),
+                    color = pal.textDim, style = MaterialTheme.typography.bodySmall,
+                )
+                val line = Modifier.fillMaxWidth().padding(top = 10.dp).height(5.dp).clip(RoundedCornerShape(3.dp))
+                // (Nothing moves by itself: only real progress is drawn.)
+                LinearProgressIndicator(
+                    progress = { if (t.state == TaskState.DOWNLOADING) t.progress else if (t.state == TaskState.TAGGING || t.state == TaskState.SAVING) 1f else 0f },
+                    modifier = line, color = pal.accent, trackColor = pal.text.copy(alpha = 0.12f), drawStopIndicator = {}, gapSize = 0.dp,
+                )
+            }
+            IconButton(onClick = { DownloadManager.setPaused(!paused) }) {
+                Icon(if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (paused) "Resume" else "Pause", tint = pal.text)
+            }
+            IconButton(onClick = { if (more > 0) DownloadManager.cancelAll() else DownloadManager.cancel(t.id) }) {
+                Icon(Icons.Rounded.Close, if (more > 0) "Cancel all" else "Cancel", tint = pal.textDim)
+            }
+        }
+    }
+}
+
+/** Plays a song that was downloaded. */
+private fun playSaved(t: DownloadTask, player: PlayerUi) {
+    val uri = Uri.parse(t.savedUri ?: return)
+    val m = t.meta
+    player.play(listOf(Track(
+        id = uri.lastPathSegment?.toLongOrNull() ?: -1L, uri = uri, title = m.title, artist = m.artist,
+        album = m.album ?: "", albumId = -1, durationMs = (m.durationSec ?: 0) * 1000L, sampleRate = null, bitsPerSample = null, mime = null,
+    )), 0)
 }
 
 /** A deleted download: tap the arrow to download it again, the cross to forget it for good. */
@@ -584,7 +667,7 @@ internal fun DownloadSettingsSection() {
     val onToast: (String) -> Unit = { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
     if (synced.isNotEmpty()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            SectionTitle("App settings · synced playlists", Modifier.weight(1f))
+            SectionTitle("Synced playlists", Modifier.weight(1f))
             Pill("Sync all", false, {
                 scope.launch { onToast("Checking playlists…"); val n = DownloadManager.syncAll(); onToast(if (n == 0) "Everything is up to date" else "$n new songs queued") }
             })
@@ -603,13 +686,7 @@ private fun TaskRow(t: DownloadTask, player: PlayerUi, onOpenPlayer: () -> Unit)
     Column(
         Modifier.fillMaxWidth().clickable(enabled = (t.state == TaskState.DONE && t.savedUri != null) || t.state == TaskState.FAILED) {
             if (t.state == TaskState.FAILED) { showLog = !showLog; return@clickable }
-            val uri = Uri.parse(t.savedUri)
-            val track = Track(
-                id = uri.lastPathSegment?.toLongOrNull() ?: -1L, uri = uri, title = m.title, artist = m.artist,
-                album = m.album ?: "", albumId = -1, durationMs = (m.durationSec ?: 0) * 1000L,
-                sampleRate = null, bitsPerSample = null, mime = null,
-            )
-            player.play(listOf(track), 0); onOpenPlayer()
+            playSaved(t, player); onOpenPlayer()
         }.padding(horizontal = 12.dp, vertical = 7.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -764,24 +841,3 @@ private fun ago(t: Long): String {
         else -> "${m / (60 * 24)} days ago"
     }
 }
-
-/** Lets a part of the page run [by] past its parent's padding on both sides (to the screen's edges). */
-private fun Modifier.bleed(by: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, constraints ->
-    val extra = by.roundToPx()
-    val wide = constraints.maxWidth + 2 * extra
-    val placeable = measurable.measure(constraints.copy(minWidth = wide, maxWidth = wide))
-    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra, 0) }
-}
-
-/** The top [height] fades to nothing, so a list scrolls out of sight instead of being cut off. */
-private fun Modifier.fadeTopEdge(height: androidx.compose.ui.unit.Dp): Modifier = this
-    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-    .drawWithContent {
-        drawContent()
-        val h = height.toPx()
-        drawRect(
-            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = 0f, endY = h),
-            size = androidx.compose.ui.geometry.Size(size.width, h),
-            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
-        )
-    }

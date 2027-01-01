@@ -146,6 +146,22 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
             }
         }
         }
+        item("playing") {
+            GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
+                Column(Modifier.padding(16.dp)) {
+                    SectionTitle("Playing page")
+                    val styles = com.ltots.app.data.PlayingStyle.entries
+                    com.ltots.app.ui.components.SegmentedToggle(styles.map { it.label }, cfg.playingStyle.ordinal, Modifier.padding(vertical = 8.dp)) { i ->
+                        set { it.copy(playingStyle = styles[i]) }
+                    }
+                    Text(
+                        cfg.playingStyle.about + if (cfg.iconMode && cfg.playingStyle == com.ltots.app.data.PlayingStyle.IMMERSIVE) " Needs the cover: pick Around or Behind the cover below instead of an icon." else "",
+                        color = pal.textFaint, style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
         item("colours") {
         Spacer(Modifier.height(12.dp))
         ColorCard(cfg, ::set)
@@ -164,8 +180,8 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                 LabeledSlider("Refraction", cfg.refraction, { v -> set { it.copy(refraction = v) } }, 0f..1f, pct(cfg.refraction),
                     enabled = level != Effects.LIGHT)
                 Text(
-                    if (level == Effects.LIGHT) "Smoothness is on Light (Profile tab): the glass is plain frosted, without blur or bending, so these two are off for now."
-                    else if (level == Effects.BALANCED) "Smoothness is on Balanced (Profile tab): the glass bends without blurring, so Blur is off for now." +
+                    if (level == Effects.LIGHT) "Smoothness is on Light (Settings › Battery): the glass is plain frosted, without blur or bending, so these two are off for now."
+                    else if (level == Effects.BALANCED) "Smoothness is on Balanced (Settings › Battery): the glass bends without blurring, so Blur is off for now." +
                         (if (cfg.pureBlack) " On the AMOLED themes the bars sit on pure black too." else "")
                     else if (cfg.pureBlack) "Blur and Refraction show on the bars at the bottom, bending the page as it scrolls under them. The panels sit on pure black, which looks the same bent or not. (On this page the bars stay plain, so that the sliders move smoothly.)"
                     else "Blur and Refraction bend what's behind the glass: the animated colours under the panels, and the page scrolling under the bars at the bottom (except on this one, so that the sliders move smoothly).",
@@ -387,7 +403,7 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                     onReset = { set { it.copy(glowReachDown = 2f) } }, isDefault = kotlin.math.abs(cfg.glowReachDown - 2f) < 0.01f,
                 )
                 Text(
-                    "How far the Gradient flow light reaches below the cover, compared with above and beside it (1× = the same all round).",
+                    "How far the Gradient flow light reaches below the cover: from 0% (as far as beside it) to the bottom of the screen. It stays put while the page scrolls.",
                     color = LocalPalette.current.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp),
                 )
                 SwitchRow(
@@ -463,6 +479,7 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
         }
 
         }
+        item("more") { LookMore(); Spacer(Modifier.height(12.dp)) }
         item("reset") {
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {

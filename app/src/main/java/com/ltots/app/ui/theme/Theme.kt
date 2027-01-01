@@ -246,6 +246,7 @@ object ThemeState {
         topFadeLength = cur.topFadeLength,
         topFadeDarkness = cur.topFadeDarkness,
         glowReachDown = cur.glowReachDown,
+        playingStyle = cur.playingStyle,
     )
 
     fun update(transform: (ThemeConfig) -> ThemeConfig) {

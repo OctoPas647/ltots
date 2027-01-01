@@ -246,15 +246,15 @@ class NewControlsUiTest {
         click("Top & bottom, not mirrored")
         assertEquals(com.ltots.app.data.BehindLayout.BOTH, ThemeState.config.value.behindLayout)
 
-        // Smoothness lives with the other app settings on the Profile tab now.
-        tab("Profile")
+        // Smoothness is on Settings › Battery.
+        tab("Battery")
         click("Light")
         assertEquals(com.ltots.app.data.EffectsMode.LIGHT, ThemeState.config.value.effects)
         tab("Look")
         look(moving); rule.onNode(moving).assertIsEnabled() // still moves on Light, at up to 30 fps (said under it)
         look(hasText("The colours behind the glass drift around. Smoothness: Light moves them at up to 30 fps.")); rule.onNodeWithText("The colours behind the glass drift around. Smoothness: Light moves them at up to 30 fps.").assertExists()
         shot("18_look_smoothness_light")
-        tab("Profile")
+        tab("Battery")
         click("Automatic")
         assertEquals(com.ltots.app.data.EffectsMode.AUTO, ThemeState.config.value.effects)
         tab("Look")
@@ -352,7 +352,7 @@ class NewControlsUiTest {
         idle()
         tab("EQ")
         click("Genres"); click("Rock")
-        tab("Profile")
+        tab("Battery")
         rule.onNodeWithText("Unrestricted EQ").assertExists()
         idle(1000)
         assertTrue(AudioEngine.settings.value.batteryEq)
@@ -369,7 +369,7 @@ class NewControlsUiTest {
         assertTrue(!AudioEngine.batteryEqActive.value)
         rule.onNodeWithText("Every band plays exactly as drawn", substring = true).assertExists()
         // And back, on the Profile tab.
-        tab("Profile")
+        tab("Battery")
         click("Unrestricted EQ")
         idle(1000)
         assertTrue(AudioEngine.batteryEqActive.value)
@@ -380,7 +380,7 @@ class NewControlsUiTest {
     @Test fun screenOffAndSleepSettings() {
         rule.mainClock.autoAdvance = false
         idle()
-        tab("Profile")
+        tab("Battery")
         rule.onNodeWithText("EQ with the screen off").performScrollTo()
         idle()
         screen("45_profile_screen_off")
@@ -388,6 +388,7 @@ class NewControlsUiTest {
         rule.onAllNodesWithText("Off")[0].performSemanticsAction(SemanticsActions.OnClick)
         idle(500)
         assertTrue(AudioEngine.settings.value.screenOffEq == com.ltots.app.data.ScreenOffEq.OFF)
+        tab("Sound settings")
         click("Finish the song")
         assertTrue(AudioEngine.settings.value.sleepFinishSong)
         AudioEngine.updateSettings { com.ltots.app.data.AppSettings() }

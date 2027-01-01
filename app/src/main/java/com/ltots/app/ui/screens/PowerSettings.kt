@@ -66,7 +66,7 @@ import kotlin.math.roundToInt
 internal fun ScreenOnSettings() {
     val pal = LocalPalette.current
     val settings by AudioEngine.settings.collectAsStateWithLifecycle()
-    SectionTitle("App settings · screen on")
+    SectionTitle("Screen on")
     Text(
         "With the screen on, most of the battery goes into redrawing the moving glass. These decide how much of that " +
             "happens while you're only looking. Touching the screen brings everything back at once.",
@@ -107,11 +107,11 @@ internal fun ScreenOnSettings() {
     ) { i -> AudioEngine.updateSettings { it.copy(backgroundFps = bgChoices[i]) } }
     Text(
         "How often the drifting colours move. They drift slowly, so 30 looks the same as every frame and is about a quarter of the work on a 120 Hz screen. " +
-            "(Smoothness on the Look tab can lower this further.)",
+            "(Smoothness, below, can lower this further.)",
         color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 10.dp),
     )
 
-    SectionTitle("App settings · motion")
+    SectionTitle("Motion")
     val feels = com.ltots.app.data.MotionFeel.entries
     SegmentedToggle(feels.map { it.label }, settings.motion.ordinal, Modifier.padding(vertical = 8.dp)) { i ->
         AudioEngine.updateSettings { it.copy(motion = feels[i]) }
@@ -131,7 +131,7 @@ internal fun ScreenOffSettings() {
     val context = LocalContext.current
     val settings by AudioEngine.settings.collectAsStateWithLifecycle()
     val active by AudioEngine.screenOffModes.collectAsStateWithLifecycle()
-    SectionTitle("App settings · screen off")
+    SectionTitle("Screen off")
     Text(
         "With the screen off, LToTS can trade a little sound detail for battery. Changes happen between songs, " +
             "so nothing cuts out mid-song (with Unrestricted EQ on they happen at once, a short gap: it would go on using the processor " +
@@ -212,7 +212,7 @@ internal fun SleepTimerSettings() {
     val pal = LocalPalette.current
     val context = LocalContext.current
     val settings by AudioEngine.settings.collectAsStateWithLifecycle()
-    SectionTitle("App settings · sleep timer")
+    SectionTitle("Sleep timer")
     Text("Timer from the notification", color = pal.text, style = MaterialTheme.typography.bodyMedium)
     Text(
         "The moon in the notification always starts this length: ${minutesLabel(settings.sleepMinutes)}. Tap it again to stop. " +
@@ -320,7 +320,7 @@ private fun CustomMinutesDialog(onDismiss: () -> Unit, onSave: (Int) -> Unit) {
 @Composable
 internal fun CrossfadeSettings() {
     val settings by AudioEngine.settings.collectAsStateWithLifecycle()
-    SectionTitle("App settings · between songs")
+    SectionTitle("Between songs")
     SwitchRow(
         "Fade into the next song", settings.crossfade, { on -> AudioEngine.updateSettings { it.copy(crossfade = on) } },
         sub = "The song fades out while the next one fades in over it, with the screen off too. Two cases can't overlap songs: when the phone's " +
@@ -404,7 +404,7 @@ private fun SleepTimerDialog(onDismiss: () -> Unit) {
                     listOfNotNull(
                         if (settings.sleepFade) "Fades out over ${settings.sleepFadeSeconds} s" else "Stops without fading",
                         if (settings.sleepFinishSong) "lets the song finish" else null,
-                    ).joinToString(", ") + ". Change this in Profile > App settings.",
+                    ).joinToString(", ") + ". Change this in Settings › Sound.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

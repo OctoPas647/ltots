@@ -254,6 +254,7 @@ fun GradientFlowLight(
     into: Int?,
     modifier: Modifier = Modifier,
     reachDown: Float = 1f,
+    topFade: Boolean = true,
     scale: () -> Float = { 1f },
 ) {
     val map by produceState<Bitmap?>(null, artwork, into) {
@@ -265,7 +266,7 @@ fun GradientFlowLight(
     }
     val img = androidx.compose.runtime.remember(map) { map?.asImageBitmap() } ?: return
     val cfg = com.ltots.app.ui.theme.LocalThemeConfig.current
-    val fade = cfg.takeIf { TopFade.on(it) }
+    val fade = cfg.takeIf { topFade && TopFade.on(it) }
     // The map row at the cover's bottom edge: everything below it is stretched to reach down.
     val n = img.height
     val splitRow = (n * (1 + GradientFlow.REACH) / (1 + 2 * GradientFlow.REACH)).roundToInt().coerceIn(1, n - 1)

@@ -152,6 +152,14 @@ data class Hsv(val h: Float, val s: Float, val v: Float) {
     }
 }
 
+/** The Playing page's layouts. */
+enum class PlayingStyle(val label: String, val about: String) {
+    CLASSIC("Classic", "The cover with the visualizer, and a slim seek bar."),
+    BOLD("Bold", "A tall bar that fills up, with the times inside. The easiest to hit with a thumb."),
+    WAVE("Wave", "The song's own waveform is the seek bar, so you can see its quiet and loud parts. It's worked out once per song."),
+    IMMERSIVE("Immersive", "The cover from edge to edge, and all the controls in one panel. The visualizer isn't drawn here."),
+}
+
 data class ThemeConfig(
     val accent: Long = 0xFF8B6CFF,
     /** The accent as hue/saturation/brightness, exactly as last set (see [Hsv]). */
@@ -287,6 +295,8 @@ data class ThemeConfig(
     val topFadeDarkness: Float = 1f,
     /** How far the Gradient flow light reaches below the cover, compared with its other sides (1 = the same). */
     val glowReachDown: Float = 2f,
+    /** How the Playing page is laid out (Look › Playing page). */
+    val playingStyle: PlayingStyle = PlayingStyle.CLASSIC,
 )
 
 data class AppSettings(
@@ -456,6 +466,7 @@ object Json {
         put("libStatus", t.libraryStatusBar); put("sliderOutlines", t.sliderOutlines); put("thumbRim", t.thumbRim); put("knobGlass", t.knobGlass.name); put("sbShow", t.scrollbarShow.name); put("sbFull", t.scrollbarFullHeight)
         put("tFade", t.playingTopFade); put("tFadeS", t.topFadeStart.toDouble()); put("tFadeL", t.topFadeLength.toDouble())
         put("tFadeD", t.topFadeDarkness.toDouble()); put("glowDown", t.glowReachDown.toDouble())
+        put("playStyle", t.playingStyle.name)
     }
 
     private fun hsvJson(h: Hsv) = JSONArray().put(h.h.toDouble()).put(h.s.toDouble()).put(h.v.toDouble())
@@ -531,6 +542,7 @@ object Json {
             topFadeStart = o.optDouble("tFadeS", d.topFadeStart.toDouble()).toFloat().coerceIn(0f, 0.5f),
             topFadeLength = o.optDouble("tFadeL", d.topFadeLength.toDouble()).toFloat().coerceIn(0.05f, 0.8f),
             topFadeDarkness = o.optDouble("tFadeD", d.topFadeDarkness.toDouble()).toFloat().coerceIn(0f, 1f),
+            playingStyle = runCatching { PlayingStyle.valueOf(o.optString("playStyle")) }.getOrDefault(d.playingStyle),
             glowReachDown = o.optDouble("glowDown", d.glowReachDown.toDouble()).toFloat().coerceIn(1f, 4f),
         )
     }

@@ -115,26 +115,39 @@ fun NowPlayingScreen(
     val device by AudioEngine.output.device.collectAsStateWithLifecycle()
     val look = com.ltots.app.ui.theme.LocalThemeConfig.current
     // No waveform on this screen, and beats only while the cover moves with them.
-    val visual = rememberLiveVisual(wave = false, wantsBeat = look.coverBeat && !look.iconMode, active = active)
+    val style = look.playingStyle
+    // The cover from edge to edge, nothing round it: no visualizer there, and nothing worked out for one.
+    val immersive = style == com.ltots.app.data.PlayingStyle.IMMERSIVE && !look.iconMode
+    val visual = rememberLiveVisual(wave = false, wantsBeat = look.coverBeat && !look.iconMode, active = active && !immersive)
     val scroll = rememberScrollState()
     // Where the cover's square is on this page while that isn't scrolled: the light shines from there.
     val coverAt = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val page = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
 
     Box(Modifier.fillMaxSize().onPlaced { page[0] = it }) {
-    PlayingLight(visual, artwork) { coverAt.value }
+    PlayingLight(visual, artwork, immersive) { coverAt.value }
     Column(
-        Modifier.fillMaxSize().verticalScroll(scroll).padding(top = topInset()).padding(horizontal = PAGE_PAD),
+        Modifier.fillMaxSize().verticalScroll(scroll).padding(top = if (immersive) 0.dp else topInset()).padding(horizontal = PAGE_PAD),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // The top fades into black on this tab (Look > Visualizer > Top fade).
-        com.ltots.app.ui.TopFade.WhileShown()
+        if (!immersive) com.ltots.app.ui.TopFade.WhileShown()
 
+        val coverPlaced = Modifier.onGloballyPositioned {
+            val p = page[0]?.takeIf { c -> c.isAttached } ?: return@onGloballyPositioned
+            val top = p.localPositionOf(it, androidx.compose.ui.geometry.Offset.Zero).let { o -> o.copy(y = o.y + scroll.value) }
+            val now = androidx.compose.ui.geometry.Rect(top, androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))
+            // (Scrolling may be a pixel off here: that moves nothing.)
+            val was = coverAt.value
+            if (was == null || was.size != now.size || (was.topLeft - now.topLeft).getDistance() > 2f) coverAt.value = now
+        }
+        Box(Modifier.zIndex(2f).fillMaxWidth()) {
+        if (immersive) ImmersiveCover(artwork, coverPlaced)
         // Output chip, with the history on the right: a glass circle as tall as the chip, on the
         // same line (both centred on it).
         var chipHeight by remember { mutableStateOf(36.dp) }
         val density = androidx.compose.ui.platform.LocalDensity.current
-        Box(Modifier.zIndex(2f).fillMaxWidth().padding(top = 10.dp, bottom = 14.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().padding(top = if (immersive) topInset() else 0.dp).padding(top = 10.dp, bottom = 14.dp), contentAlignment = Alignment.Center) {
             com.ltots.app.ui.glass.GlassCircleButton({ onShowHistory(true) }, Modifier.align(Alignment.CenterEnd).size(chipHeight)) {
                 Icon(Icons.Rounded.History, "History", tint = pal.text, modifier = Modifier.size(chipHeight * 0.56f))
             }
@@ -167,11 +180,13 @@ fun NowPlayingScreen(
         }
         }
 
+        }
+
         // Artwork with the live spectrum: wrapped around a smaller cover, or rising behind the
         // full-size one (Look tab > Visualizer). Icon mode: an icon's outline in the cover's place.
         val lookCfg = com.ltots.app.ui.theme.LocalThemeConfig.current
         val icon = if (lookCfg.iconMode) com.ltots.app.ui.components.rememberIconLoad(lookCfg) else com.ltots.app.ui.components.IconLoad.None
-        when (icon) {
+        if (!immersive) when (icon) {
             is com.ltots.app.ui.components.IconLoad.Ready -> com.ltots.app.ui.components.IconSpectrum(
                 visual, icon.shape, artwork, playing = player.isPlaying,
                 modifier = Modifier.fillMaxWidth().aspectRatio(1f),
@@ -179,18 +194,27 @@ fun NowPlayingScreen(
             // Still working the icon out (a moment, once): keep its place empty.
             com.ltots.app.ui.components.IconLoad.Loading -> Spacer(Modifier.fillMaxWidth().aspectRatio(1f))
             // No icon (or it can't be read): the cover with the visualizer, as usual.
-            com.ltots.app.ui.components.IconLoad.None -> CoverWithSpectrum(visual, artwork, active, Modifier.onGloballyPositioned {
-                val p = page[0]?.takeIf { c -> c.isAttached } ?: return@onGloballyPositioned
-                val top = p.localPositionOf(it, androidx.compose.ui.geometry.Offset.Zero).let { o -> o.copy(y = o.y + scroll.value) }
-                val now = androidx.compose.ui.geometry.Rect(top, androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))
-                // (Scrolling may be a pixel off here: that moves nothing.)
-                val was = coverAt.value
-                if (was == null || was.size != now.size || (was.topLeft - now.topLeft).getDistance() > 2f) coverAt.value = now
-            })
+            com.ltots.app.ui.components.IconLoad.None -> CoverWithSpectrum(visual, artwork, active, coverPlaced)
         }
         // Over the cover, under everything after it and the buttons at the top.
-        TopFadeOverlay()
+        if (!immersive) TopFadeOverlay()
 
+        if (immersive) {
+            // Everything in one panel, over the lower edge of the cover.
+            GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.08f) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(player.title, style = MaterialTheme.typography.headlineSmall, color = pal.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(player.artist, color = pal.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        com.ltots.app.ui.SaveStreamed(player)
+                    }
+                    SeekBar(player, active)
+                    Transport(player)
+                }
+            }
+        } else {
         Spacer(Modifier.height(18.dp))
         Text(player.title, style = MaterialTheme.typography.headlineSmall, color = pal.text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(
@@ -198,51 +222,16 @@ fun NowPlayingScreen(
             color = pal.textDim, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
 
+        com.ltots.app.ui.SaveStreamed(player)
+
         // Seek bar: its own piece, so the position ticking along redraws only the bar and the
         // time, never the whole Playing tab.
-        SeekBar(player, active)
-
-        // Transport
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { player.controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }) {
-                Icon(Icons.Rounded.Shuffle, "Shuffle", tint = if (player.shuffle) pal.accent else pal.textDim)
-            }
-            GlassCircleButton({ player.controller?.seekToPrevious() }, Modifier.size(56.dp)) {
-                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = pal.text, modifier = Modifier.size(30.dp))
-            }
-            // Play/pause: a solid button in the live accent, so with cover colours it takes the song's
-            // colour. The colour is an ordinary fill on top of the glass (rim and shadow stay), so it
-            // switches in the same frame as the new cover.
-            Box(
-                Modifier.size(78.dp)
-                    .glass(CircleShape, strength = 0.7f)
-                    .background(pal.accent, CircleShape)
-                    .clip(CircleShape)
-                    .clickable(
-                        remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                        indication = androidx.compose.material3.ripple(),
-                    ) { player.togglePlay() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(if (player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/pause", tint = pal.onAccent, modifier = Modifier.size(42.dp))
-            }
-            GlassCircleButton({ player.controller?.seekToNext() }, Modifier.size(56.dp)) {
-                Icon(Icons.Rounded.SkipNext, "Next", tint = pal.text, modifier = Modifier.size(30.dp))
-            }
-            IconButton(onClick = {
-                player.controller?.let {
-                    it.repeatMode = when (it.repeatMode) {
-                        Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                        Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                        else -> Player.REPEAT_MODE_OFF
-                    }
-                }
-            }) {
-                Icon(
-                    if (player.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Repeat",
-                    tint = if (player.repeatMode != Player.REPEAT_MODE_OFF) pal.accent else pal.textDim,
-                )
-            }
+        when (style) {
+            com.ltots.app.data.PlayingStyle.BOLD -> BoldSeekBar(player, active)
+            com.ltots.app.data.PlayingStyle.WAVE -> WaveSeekBar(player, active)
+            else -> SeekBar(player, active)
+        }
+        Transport(player)
         }
 
         Spacer(Modifier.height(8.dp))
@@ -256,6 +245,81 @@ fun NowPlayingScreen(
     }
 }
 
+/** Shuffle, previous, play, next, repeat. */
+@Composable
+private fun Transport(player: PlayerUi) {
+    val pal = LocalPalette.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { player.controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }) {
+            Icon(Icons.Rounded.Shuffle, "Shuffle", tint = if (player.shuffle) pal.accent else pal.textDim)
+        }
+        GlassCircleButton({ player.controller?.seekToPrevious() }, Modifier.size(56.dp)) {
+            Icon(Icons.Rounded.SkipPrevious, "Previous", tint = pal.text, modifier = Modifier.size(30.dp))
+        }
+        // Play/pause: a solid button in the live accent, so with cover colours it takes the song's
+        // colour. The colour is an ordinary fill on top of the glass (rim and shadow stay), so it
+        // switches in the same frame as the new cover.
+        Box(
+            Modifier.size(78.dp)
+                .glass(CircleShape, strength = 0.7f)
+                .background(pal.accent, CircleShape)
+                .clip(CircleShape)
+                .clickable(
+                    remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = androidx.compose.material3.ripple(),
+                ) { player.togglePlay() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(if (player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/pause", tint = pal.onAccent, modifier = Modifier.size(42.dp))
+        }
+        GlassCircleButton({ player.controller?.seekToNext() }, Modifier.size(56.dp)) {
+            Icon(Icons.Rounded.SkipNext, "Next", tint = pal.text, modifier = Modifier.size(30.dp))
+        }
+        IconButton(onClick = {
+            player.controller?.let {
+                it.repeatMode = when (it.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
+            }
+        }) {
+            Icon(
+                if (player.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Repeat",
+                tint = if (player.repeatMode != Player.REPEAT_MODE_OFF) pal.accent else pal.textDim,
+            )
+        }
+    }
+}
+
+/** The cover over the whole width, up to the top of the screen, its lower part melting into the page. */
+@Composable
+private fun ImmersiveCover(artwork: Bitmap?, modifier: Modifier) {
+    val pal = LocalPalette.current
+    Box(
+        modifier
+            .layout { m, c ->
+                val e = PAGE_PAD.roundToPx()
+                val w = c.maxWidth + 2 * e
+                val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(w, w))
+                // (The panel under it reaches a little way up over its faded edge.)
+                layout(c.maxWidth, w - 48.dp.roundToPx()) { p.place(-e, 0) }
+            }
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(0.55f to Color.Black, 1f to Color.Transparent),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (artwork != null) Image(remember(artwork) { artwork.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Icon(Icons.Rounded.MusicNote, null, tint = pal.textFaint, modifier = Modifier.size(96.dp))
+    }
+}
+
 /**
  * Gradient flow (Look tab): light round the cover in its edges' colours, like a TV's backlight on the
  * wall. It's behind the whole page and stays put while the page scrolls over it. On AMOLED it melts
@@ -263,15 +327,15 @@ fun NowPlayingScreen(
  * [GradientFlowLight][com.ltots.app.ui.components.GradientFlowLight]).
  */
 @Composable
-private fun PlayingLight(visual: com.ltots.app.ui.components.LiveVisual, artwork: Bitmap?, square: () -> androidx.compose.ui.geometry.Rect?) {
+private fun PlayingLight(visual: com.ltots.app.ui.components.LiveVisual, artwork: Bitmap?, immersive: Boolean, square: () -> androidx.compose.ui.geometry.Rect?) {
     val cfg = com.ltots.app.ui.theme.LocalThemeConfig.current
     if (!cfg.gradientFlow || cfg.iconMode || artwork == null) return
     val into = if (cfg.pureBlack && !cfg.dynamicColors) LocalPalette.current.accent.toArgb() else null
-    val fraction = if (cfg.spectrumAroundCover) COVER_WRAPPED else COVER_FULL
-    val beatOn = cfg.coverBeat && visual.fps > 0
+    val fraction = if (immersive) 1f else if (cfg.spectrumAroundCover) COVER_WRAPPED else COVER_FULL
+    val beatOn = cfg.coverBeat && visual.fps > 0 && !immersive
     com.ltots.app.ui.components.GradientFlowLight(
         artwork, cover = { square()?.let { it.deflate(it.width * (1f - fraction) / 2f) } },
-        into, Modifier.fillMaxSize(), reachDown = cfg.glowReachDown,
+        into, Modifier.fillMaxSize(), reachDown = cfg.glowReachDown, topFade = !immersive,
         scale = {
             if (!beatOn) 1f else {
                 @Suppress("UNUSED_VARIABLE") val t = visual.tick

@@ -142,7 +142,7 @@ fun SoundScreen(onBack: () -> Unit, onOpenRooms: () -> Unit = {}) {
 
         Spacer(Modifier.height(12.dp))
         Text(
-            "Power-saving playback, Unrestricted EQ, bit-perfect USB and the pitch options are on the Profile tab, under App settings.",
+            "Power-saving playback, Unrestricted EQ, bit-perfect USB and the pitch options are in Settings, under Battery and Sound.",
             color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp),
         )
         Spacer(Modifier.height(12.dp))

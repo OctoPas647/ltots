@@ -106,7 +106,9 @@ import com.ltots.app.ui.screens.EqScreen
 import com.ltots.app.ui.screens.LibraryScreen
 import com.ltots.app.ui.screens.LookScreen
 import com.ltots.app.ui.screens.NowPlayingScreen
-import com.ltots.app.ui.screens.ProfileScreen
+import com.ltots.app.ui.screens.SettingsPage
+import com.ltots.app.ui.screens.SettingsPageScreen
+import com.ltots.app.ui.screens.SettingsScreen
 import com.ltots.app.ui.screens.SoundScreen
 import com.ltots.app.ui.theme.LocalPalette
 import com.ltots.app.ui.theme.ThemeState
@@ -166,8 +168,8 @@ fun AppRoot() {
     var overlay by rememberSaveable { mutableStateOf<Overlay?>(null) }
     // The listening history on the Playing tab (it shows there anyway when nothing plays).
     var historyOpen by rememberSaveable { mutableStateOf(false) }
-    // The Profile tab shows Look instead of the profiles.
-    var lookOpen by rememberSaveable { mutableStateOf(false) }
+    // The page open on the Settings tab (none: its menu).
+    var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val artwork = rememberArtwork(player.trackId, player.artworkData, url = player.artworkUrl)
     // A song that couldn't be played, wherever it was started from.
     player.problem?.let { p ->
@@ -192,7 +194,7 @@ fun AppRoot() {
     val visualizerShown = cfg.visualizerFps > 0 &&
         (overlay == Overlay.EQ || (overlay == null && tab == Tab.PLAYER && player.hasMedia && !historyOpen))
     // Nor on Look, where every step of a slider draws the whole page again.
-    val lookShown = overlay == null && tab == Tab.PROFILE && lookOpen
+    val lookShown = overlay == null && tab == Tab.PROFILE && settingsPage == SettingsPage.LOOK
     val bendPage = full && !visualizerShown && !lookShown
     // Smoothness on Light draws no glass, and on the AMOLED themes there's only black behind it: no need
     // to keep a picture of the background as big as the screen.
@@ -227,6 +229,8 @@ fun AppRoot() {
         if (overlay != null) CrashReport.step("close ${overlay?.name} ($why)")
         overlay = null
         if (t != Tab.PLAYER) historyOpen = false
+        // Settings tapped while one of its pages is open: back to the menu.
+        if (t == Tab.PROFILE && pager.currentPage == t.ordinal && why == "tab bar") settingsPage = null
         val from = pager.currentPage
         val to = t.ordinal
         CrashReport.step("go to ${t.name} from ${Tab.entries.getOrNull(from)?.name} ($why)")
@@ -313,7 +317,7 @@ fun AppRoot() {
         Overlay.ROOMS -> "Rooms"
         null -> when {
             settledTab == Tab.PLAYER && historyOpen -> "History"
-            settledTab == Tab.PROFILE && lookOpen -> "Look"
+            settledTab == Tab.PROFILE -> settingsPage?.title ?: "Settings"
             else -> settledTab.label
         }
     }
@@ -323,7 +327,7 @@ fun AppRoot() {
         if (cfg.effects == com.ltots.app.data.EffectsMode.AUTO) " (Automatic)" else ""
     LaunchedEffect(perfSmooth) { PerfLog.smoothness(perfSmooth) }
     LaunchedEffect(overlay) { CrashReport.note("overlay", overlay?.name ?: "none") }
-    LaunchedEffect(lookOpen) { CrashReport.note("profile tab shows", if (lookOpen) "Look" else "Profile") }
+    LaunchedEffect(settingsPage) { CrashReport.note("settings tab shows", settingsPage?.title ?: "the menu") }
 
     // Shared links open the Get tab; notifications can ask for a tab too.
     val shared by Inbox.sharedText.collectAsStateWithLifecycle()
@@ -338,7 +342,7 @@ fun AppRoot() {
                 "SOUND" -> { overlay = Overlay.SOUND }
                 // The EQ and Look were tabs of their own; links to them still work.
                 "EQ" -> { jumpTo(Tab.PLAYER); overlay = Overlay.EQ }
-                "LOOK" -> { overlay = null; jumpTo(Tab.PROFILE); lookOpen = true }
+                "LOOK" -> { overlay = null; jumpTo(Tab.PROFILE); settingsPage = SettingsPage.LOOK }
                 else -> { Tab.entries.firstOrNull { it.name == name }?.let { overlay = null; jumpTo(it) } }
             }
             Unit
@@ -424,9 +428,13 @@ fun AppRoot() {
                                         active = pager.currentPage == Tab.PLAYER.ordinal && overlay == null,
                                     )
                                     Tab.DOWNLOADS -> DownloadsScreen(player, onOpenPlayer = { goTo(Tab.PLAYER, "from Get") })
-                                    Tab.PROFILE -> ProfileTab(artwork, lookOpen, onOpenRooms = { CrashReport.step("open ROOMS (from Profile)"); overlay = Overlay.ROOMS }) { look ->
-                                        CrashReport.step(if (look) "Profile tab → Look" else "Profile tab → Profile")
-                                        lookOpen = look
+                                    Tab.PROFILE -> SettingsTab(
+                                        artwork, settingsPage,
+                                        onOpenRooms = { CrashReport.step("open ROOMS (from Settings)"); overlay = Overlay.ROOMS },
+                                        onOpenSound = { CrashReport.step("open SOUND (from Settings)"); overlay = Overlay.SOUND },
+                                    ) { p ->
+                                        CrashReport.step("Settings → ${p?.title ?: "the menu"}")
+                                        settingsPage = p
                                     }
                                 }
                             }
@@ -511,34 +519,30 @@ private fun TabPages(
     }
 }
 
-/** The Profile tab: the profiles and app settings, or Look, with a switch between them at the top. */
+/** The Settings tab: its menu, and the page opened from it. */
 @Composable
-private fun ProfileTab(artwork: android.graphics.Bitmap?, showLook: Boolean, onOpenRooms: () -> Unit = {}, onShowLook: (Boolean) -> Unit) {
-    val switch: @Composable () -> Unit = {
-        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Profile", !showLook, { if (showLook) onShowLook(false) })
-            Pill("Look", showLook, { if (!showLook) onShowLook(true) })
-            // Rooms: playing across your phones (it opens over the tabs, like Sound).
-            Pill("Rooms", false, onOpenRooms)
-        }
-    }
+private fun SettingsTab(
+    artwork: android.graphics.Bitmap?, page: SettingsPage?, onOpenRooms: () -> Unit, onOpenSound: () -> Unit, onPage: (SettingsPage?) -> Unit,
+) {
     val holder = rememberSaveableStateHolder()
     AnimatedContent(
-        targetState = showLook,
+        targetState = page,
         transitionSpec = {
-            // Look is to the right of Profile, as on the switch.
+            // A page comes in from the right over the menu, and leaves that way.
             val move = Springs.pushOffset
             val fade = spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)
-            val dir = if (targetState) 1 else -1
+            val dir = if (targetState != null) 1 else -1
             (slideInHorizontally(move) { dir * it / 3 } + fadeIn(fade))
                 .togetherWith(slideOutHorizontally(move) { -dir * it / 3 } + fadeOut(fade))
         },
-        label = "profileLook",
-    ) { look ->
-        holder.SaveableStateProvider(if (look) "look" else "profile") {
-            if (look) com.ltots.app.ui.components.SwipeBackPage("Look", keepOffset = true, onBack = { onShowLook(false) }) {
-                LookScreen(artwork, top = switch)
-            } else ProfileScreen(top = switch)
+        label = "settings",
+    ) { p ->
+        holder.SaveableStateProvider(p?.name ?: "menu") {
+            if (p == null) SettingsScreen(onOpen = onPage)
+            else com.ltots.app.ui.components.SwipeBackPage(p.title, keepOffset = true, onBack = { onPage(null) }) {
+                if (p == SettingsPage.LOOK) LookScreen(artwork, top = { com.ltots.app.ui.screens.SettingsBack { onPage(null) } })
+                else SettingsPageScreen(p, onBack = { onPage(null) }, onOpenRooms, onOpenSound)
+            }
         }
     }
 }
