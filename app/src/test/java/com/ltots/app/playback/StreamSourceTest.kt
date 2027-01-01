@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class StreamSourceTest {
     private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
     private lateinit var server: HttpServer
-    private val song = ByteArray(300_000) { (it * 31 % 251).toByte() }
+    private var song = ByteArray(300_000) { (it * 31 % 251).toByte() }
     private val served = AtomicInteger()
     private val lookups = AtomicInteger()
     /** Which path still works: addresses expire. */
@@ -88,6 +88,46 @@ class StreamSourceTest {
         val e = runCatching { read("refused") }.exceptionOrNull()
         assertTrue("$e", e is IOException)
         assertEquals(at + 2, lookups.get())
+    }
+
+    private fun player() = androidx.media3.test.utils.TestExoPlayerBuilder(ctx).setClock(androidx.media3.test.utils.FakeClock(true))
+        .setMediaSourceFactory(
+            androidx.media3.exoplayer.source.DefaultMediaSourceFactory(StreamSource.factory(ctx)).setLoadErrorHandlingPolicy(StreamSource.patience),
+        ).build()
+
+    /** The testers' bug itself: a song of 75 seconds plays for 75 seconds, in a real player. */
+    @Test fun theMusicDoesntStopAfterHalfAMinute() {
+        val f = java.io.File(ctx.cacheDir, "long.wav").also { com.ltots.app.audio.RealPlayerTest.writeWav(it, 75, sr = 8000) }
+        song = f.readBytes()
+        val p = player()
+        try {
+            p.setMediaItem(StreamSource.item(YtSong("seventyfive", "Long", listOf(YtRef("Someone", null)))))
+            p.prepare(); p.play()
+            for (state in listOf(androidx.media3.common.Player.STATE_READY, androidx.media3.common.Player.STATE_ENDED))
+                androidx.media3.test.utils.robolectric.TestPlayerRunHelper.advance(p).untilState(state)
+            assertEquals(75_000.0, p.duration.toDouble(), 50.0)
+            assertEquals("to its very end", p.duration.toDouble(), p.currentPosition.toDouble(), 100.0)
+        } finally {
+            p.release()
+        }
+    }
+
+    /** YouTube says no: it's asked once, not over and over, and the message says why. */
+    @Test fun aRefusalIsFinal() {
+        val no = "ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies"
+        StreamSource.finderForTest = { lookups.incrementAndGet(); throw com.ltots.app.download.WarmYtDlp.Refused(no) }
+        val p = player()
+        try {
+            p.setMediaItem(StreamSource.item(YtSong("no", "No", listOf(YtRef("Someone", null)))))
+            p.prepare(); p.play()
+            val e = androidx.media3.test.utils.robolectric.TestPlayerRunHelper.advance(p).untilPlayerError()
+            assertEquals(1, lookups.get())
+            assertTrue("sign-in check" in StreamSource.problem("No", e))
+        } finally {
+            p.release()
+        }
+        assertTrue("isn't available" in StreamSource.problem("Gone", IOException(com.ltots.app.download.WarmYtDlp.Refused("ERROR: Video unavailable"))))
+        assertTrue("connection" in StreamSource.problem("Off", IOException("Unable to resolve host")))
     }
 
     @Test fun readsWhatYtDlpSays() {

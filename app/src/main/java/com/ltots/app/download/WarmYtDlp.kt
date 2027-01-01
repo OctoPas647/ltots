@@ -30,7 +30,12 @@ internal object WarmYtDlp {
     private const val ANSWER_MS = 40_000L
 
     /** yt-dlp answered, and the answer is no (the song is gone, blocked…): asking another way is no use. */
-    class Refused(message: String) : IOException(message)
+    class Refused(message: String) : IOException(message) {
+        /** YouTube wants to see a person first: no song works from this connection for now, whichever way it's asked for. */
+        val botCheck: Boolean get() = isBotCheck(message)
+    }
+
+    fun isBotCheck(message: String?): Boolean = message != null && ("not a bot" in message || "Sign in to confirm" in message)
 
     private class Running(val process: Process) {
         val waiting = ConcurrentHashMap<Long, CompletableFuture<JSONObject>>()

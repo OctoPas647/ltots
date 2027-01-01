@@ -139,7 +139,7 @@ fun rememberPlayerUi(controller: MediaController?): PlayerUi {
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                if (ui.streaming != null) ui.problem = "Couldn't play “${ui.title}”. Check your connection and try again."
+                if (ui.streaming != null) ui.problem = com.ltots.app.playback.StreamSource.problem(ui.title, error)
             }
         }
         controller.addListener(listener)

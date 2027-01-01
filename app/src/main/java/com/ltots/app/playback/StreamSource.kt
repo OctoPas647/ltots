@@ -2,6 +2,7 @@ package com.ltots.app.playback
 
 import android.content.Context
 import android.net.Uri
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -13,6 +14,8 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.ltots.app.data.Track
 import com.ltots.app.download.Downloader
 import com.ltots.app.download.Engine
@@ -95,6 +98,7 @@ object StreamSource {
         } catch (e: IOException) {
             // The regular address asks YouTube as other kinds of player: often that still works.
             val other = "https://www.youtube.com/watch?v=$videoId"
+            if (e is WarmYtDlp.Refused && e.botCheck) throw e
             if (e is WarmYtDlp.Refused) WarmYtDlp.info(context, other, listOf("-f", Downloader.FORMAT)) else usualWay(url)
         }
         return read(info) ?: throw IOException("No audio for $videoId")
@@ -183,6 +187,23 @@ object StreamSource {
         override fun getUri(): Uri? = asked
         override fun getResponseHeaders(): Map<String, List<String>> = http.responseHeaders
         override fun close() { asked = null; http.close() }
+    }
+
+    /** YouTube said no: asking again and again changes nothing (and makes it worse). Anything else is tried again, as usual. */
+    internal val patience = object : DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+            if (generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }.any { it is WarmYtDlp.Refused }) C.TIME_UNSET
+            else super.getRetryDelayMsFor(loadErrorInfo)
+    }
+
+    /** What to tell about a song that couldn't be played. */
+    fun problem(title: String, error: Throwable): String {
+        val said = generateSequence(error) { it.cause }.take(8).mapNotNull { it.message }.toList()
+        return when {
+            said.any(WarmYtDlp::isBotCheck) -> "YouTube is asking for a sign-in check on this connection, so “$title” can't play right now. Try again later, or on another network."
+            said.any { "unavailable" in it || "not available" in it || "Private video" in it } -> "“$title” isn't available on YouTube any more, or not in your country."
+            else -> "Couldn't play “$title”. Check your connection and try again."
+        }
     }
 
     /**

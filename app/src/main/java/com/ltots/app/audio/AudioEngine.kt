@@ -287,7 +287,8 @@ object AudioEngine : SoundSource {
         // Songs lent by another phone in a room (Make this main) are read with LToTS's own client.
         val sources = com.ltots.app.rooms.RoomDataSource.Factory(
             androidx.media3.datasource.DefaultDataSource.Factory(context, com.ltots.app.playback.StreamSource.factory(context)))
-        val p = ExoPlayer.Builder(context, renderers, androidx.media3.exoplayer.source.DefaultMediaSourceFactory(sources, extractors))
+        val p = ExoPlayer.Builder(context, renderers, androidx.media3.exoplayer.source.DefaultMediaSourceFactory(sources, extractors)
+            .setLoadErrorHandlingPolicy(com.ltots.app.playback.StreamSource.patience))
             .setAudioAttributes(attributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
