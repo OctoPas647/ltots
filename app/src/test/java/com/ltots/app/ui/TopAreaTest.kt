@@ -37,7 +37,7 @@ class TopAreaTest {
         assertEquals("A", initialOf("abba"))
         assertEquals("Ч", initialOf("  чалга"))
         assertEquals("#", initialOf("2 Unlimited"))
-        assertEquals("#", initialOf(""))
-        assertEquals("B", initialOf("(Bonus) track"))
+        assertEquals("&", initialOf(""))
+        assertEquals("by what it starts with, symbols too", "&", initialOf("(Bonus) track"))
     }
 }
