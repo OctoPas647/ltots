@@ -175,8 +175,19 @@ class BarCollapse internal constructor(private val scope: CoroutineScope, privat
     /** [a] at full size, [b] when compact, in between while it changes. */
     fun lerp(a: Float, b: Float): Float = a + (b - a) * value
 
+    /**
+     * A list is at its end, with its last item where the full-size bars would cover it: they stay
+     * compact until it moves on (see [roomAtEnd]).
+     */
+    var atEnd = false
+        set(on) { if (field != on) { field = on; if (on) settleTo(1f, 0f) } }
+
+    /** Nearer to compact than to full size. Changes once per way, so it may be read while composing. */
+    val compact by androidx.compose.runtime.derivedStateOf { value > 0.5f }
+
     /** Back to full size (a new tab, a page that can't scroll, the top of a list). */
     fun expand() {
+        if (atEnd) return
         if (value == 0f && !settling) return
         if (settling && settleTarget == 0f) return
         settleTo(0f, 0f)
@@ -228,6 +239,7 @@ class BarCollapse internal constructor(private val scope: CoroutineScope, privat
                 // Released half-way: a clear fling decides the direction, otherwise the closer end.
                 // Positive y velocity moves the content down (towards the top): grow.
                 val target = when {
+                    atEnd -> 1f
                     abs(available.y) > FLING_DECIDES -> if (available.y > 0f) 0f else 1f
                     else -> if (v > 0.5f) 1f else 0f
                 }
@@ -244,6 +256,9 @@ class BarCollapse internal constructor(private val scope: CoroutineScope, privat
         const val FLING_DECIDES = 350f
     }
 }
+
+/** The bars at the bottom, for pages that end right above them ([roomAtEnd]); null in a page shown by itself. */
+val LocalBars = androidx.compose.runtime.staticCompositionLocalOf<BarCollapse?> { null }
 
 /** The app's [BarCollapse]; it lasts as long as the app's screen. */
 @Composable

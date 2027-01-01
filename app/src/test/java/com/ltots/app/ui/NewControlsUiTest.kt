@@ -6,6 +6,9 @@ import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -133,6 +136,15 @@ class NewControlsUiTest {
             rule.onAllNodesWithText("Song number $i").fetchSemanticsNodes().isNotEmpty()
         }
         shot("10_library_full_page")
+        // Down to the very end: the search stays where it is, and the last song is there.
+        fun searchTop() = rule.onNodeWithText("Search 30 songs").fetchSemanticsNode().boundsInRoot.top
+        val search = searchTop()
+        repeat(4) { rule.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.2f, durationMillis = 120) }; idle() }
+        rule.onNodeWithText("Song number 9").assertIsDisplayed()
+        rule.onNodeWithText("Search 30 songs").assertIsDisplayed()
+        org.junit.Assert.assertEquals(search, searchTop(), 0.5f)
+        shot("10a_library_end")
+        repeat(5) { rule.onRoot().performTouchInput { swipeDown(startY = height * 0.4f, endY = height * 0.8f, durationMillis = 120) }; idle() }
         println("LIBRARY rootH=$rootH shown=${shown.size}")
 
         // 2. EQ: reset and profiles, top right.

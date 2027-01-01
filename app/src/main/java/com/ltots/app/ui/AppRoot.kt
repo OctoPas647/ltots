@@ -151,6 +151,43 @@ fun topInset(): Dp = LocalTopInset.current
 @Composable
 fun bottomChrome(): Dp = LocalBottomChrome.current
 
+/** What the bars at the bottom cover, at full size and compact. */
+class BarsCover(val full: Dp, val compact: Dp)
+
+val LocalBarsCover = compositionLocalOf { BarsCover(158.dp, 126.dp) }
+
+/**
+ * The room a list leaves at its end so that its last item sits right above the bars, with nothing empty in
+ * between. The bars are compact down there, and kept so while full-size ones would cover that item: also in a
+ * list too short to shrink them by scrolling, and after a jump to the end. Give it to the list as its bottom padding.
+ */
+@Composable
+fun roomAtEnd(list: androidx.compose.foundation.lazy.LazyListState): Dp = roomAtEnd(list) { px ->
+    val l = list.layoutInfo
+    val last = l.visibleItemsInfo.lastOrNull()
+    !list.canScrollForward && last != null && last.index == l.totalItemsCount - 1 && last.offset + last.size > l.viewportEndOffset - l.afterContentPadding - px
+}
+
+@Composable
+fun roomAtEnd(grid: androidx.compose.foundation.lazy.grid.LazyGridState): Dp = roomAtEnd(grid) { px ->
+    val l = grid.layoutInfo
+    val last = l.visibleItemsInfo.lastOrNull()
+    !grid.canScrollForward && last != null && last.index == l.totalItemsCount - 1 && last.offset.y + last.size.height > l.viewportEndOffset - l.afterContentPadding - px
+}
+
+@Composable
+private fun roomAtEnd(of: Any, covered: (Float) -> Boolean): Dp {
+    val cover = LocalBarsCover.current
+    val bars = LocalBars.current
+    val more = with(androidx.compose.ui.platform.LocalDensity.current) { (cover.full - cover.compact).toPx() }
+    val atEnd by remember(of, more) { androidx.compose.runtime.derivedStateOf { covered(more) } }
+    if (bars != null) {
+        LaunchedEffect(bars, atEnd) { bars.atEnd = atEnd }
+        androidx.compose.runtime.DisposableEffect(bars, of) { onDispose { if (bars.atEnd) { bars.atEnd = false; bars.expand() } } }
+    }
+    return cover.compact + 4.dp
+}
+
 // Sizes of the bars at the bottom, full size and compact (while scrolling down a page).
 private val NAV_FULL = 68.dp
 private val NAV_COMPACT = 50.dp
@@ -356,9 +393,10 @@ fun AppRoot() {
         val miniShown = player.hasMedia && (tab != Tab.PLAYER || overlay != null || historyOpen)
         val sysBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val chrome = sysBar + NAV_FULL + 20.dp + (if (miniShown) MINI_FULL + 10.dp else 0.dp) + 32.dp
+        val cover = BarsCover(chrome - 42.dp, chrome - 42.dp - (NAV_FULL - NAV_COMPACT) - (if (miniShown) MINI_FULL - MINI_COMPACT else 0.dp))
         val top = WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)).asPaddingValues().calculateTopPadding()
 
-        CompositionLocalProvider(LocalBackdrop provides backdrop, LocalBottomChrome provides chrome, LocalEffects provides effects, LocalTopInset provides top) {
+        CompositionLocalProvider(LocalBackdrop provides backdrop, LocalBottomChrome provides chrome, LocalBarsCover provides cover, LocalBars provides bar, LocalEffects provides effects, LocalTopInset provides top) {
           Box(Modifier.fillMaxSize().then(if (bendPage) Modifier.layerBackdrop(pageBackdrop) else Modifier)) {
             // The glass panels on the pages refract this layer.
             AppBackground(artwork, Modifier.fillMaxSize().then(if (backgroundUsed) Modifier.layerBackdrop(backdrop) else Modifier))

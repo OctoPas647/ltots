@@ -118,6 +118,7 @@ import com.ltots.app.data.SongSort
 import com.ltots.app.data.SongSorter
 import com.ltots.app.data.Track
 import com.ltots.app.ui.bottomChrome
+import com.ltots.app.ui.roomAtEnd
 import com.ltots.app.ui.PlayerUi
 import com.ltots.app.ui.components.Logo
 import com.ltots.app.ui.components.Pill
@@ -273,7 +274,7 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
         }
     }
 
-    // The logo, the search and shuffle: each on its own. They go as you scroll down, and come back on the way up.
+    // The logo, the search and shuffle: each on its own, always there.
     val finder: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().height(FINDER_HEIGHT).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Logo(46.dp)
@@ -354,9 +355,8 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     }
 
     // The list is the rest of the page: no box around it. It runs down behind the mini player
-    // and the nav bar, and ends with enough room for the last song to scroll clear of them.
+    // and the nav bar, and ends with the last song right above them (roomAtEnd).
     val list: @Composable () -> Unit = {
-        val bottom = bottomChrome()
         when {
             !hasPerm -> EmptyState(
                 "LToTS needs access to your music",
@@ -367,17 +367,17 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
             tracks.isEmpty() && allTracks.isNotEmpty() -> EmptyState("No songs yet", "Only recordings and sounds were found. Tap All to see them.", "Show all") { showAll = true }
             tracks.isEmpty() -> EmptyState("No songs found", "Put some music files on your phone (any folder) and they'll show up here.", null) {}
             openGroup != null -> com.ltots.app.ui.components.SwipeBackPage("Library group", onBack = { openGroup = null }) {
-                GroupDetail(openGroup!!, player, bottom, onBack = { openGroup = null }, onPlayed = onOpenPlayer)
+                GroupDetail(openGroup!!, player, onBack = { openGroup = null }, onPlayed = onOpenPlayer)
             }
             view == LibView.DUPLICATES -> duplicates?.let { found ->
-                DuplicatesView(found, player, bottom, onOpenPlayer) {
+                DuplicatesView(found, player, onOpenPlayer) {
                     reload++
                     com.ltots.app.download.DownloadManager.onLibraryFilesDeleted()
                 }
             }
             view == LibView.SONGS -> SongList(
                 remember(filtered, sortBy, if (sortBy == SongSort.COLOR) colors else null) { SongSorter.sort(filtered, sortBy, colors) },
-                player, bottom, onOpenPlayer,
+                player, onOpenPlayer,
                 note = if (showAll) { t -> com.ltots.app.data.SongKinds.describe(t, kindVerdicts) } else null,
                 byTitle = sortBy == SongSort.TITLE,
                 // The slider's bubble follows the order: the letter, the genre, or the colour.
@@ -391,23 +391,21 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
             view == LibView.MIXES -> {
                 // Built off the main thread (see Mixes.buildAsync); shown at once when it's known.
                 val mixes by produceState(Mixes.peek(filtered, moods), filtered, moods) { value = Mixes.buildAsync(context, filtered, moods) }
-                mixes?.let { MixGrid(it, bottom) { m -> openGroup = Group(m.title, "${m.kind.label} · ${m.subtitle}", m.tracks) } }
+                mixes?.let { MixGrid(it) { m -> openGroup = Group(m.title, "${m.kind.label} · ${m.subtitle}", m.tracks) } }
             }
             view == LibView.ALBUMS -> AlbumGrid(
                 remember(filtered) {
                     filtered.groupBy { it.albumId }.values.map { g ->
                         Group(g.first().album.ifBlank { "Unknown album" }, g.first().artist.takeIf { it != Track.UNKNOWN } ?: "", g)
                     }.let { l -> com.ltots.app.data.Alphabet.sorted(l) { it.title } }
-                },
-                bottom,
+                },
             ) { openGroup = it }
             else -> ArtistList(
                 remember(filtered) {
                     filtered.groupBy { if (it.artist == Track.UNKNOWN) "Unknown artist" else it.artist }.map { (a, g) ->
                         Group(a, "${g.size} song${if (g.size == 1) "" else "s"}", g)
                     }.let { l -> com.ltots.app.data.Alphabet.sorted(l) { it.title } }
-                },
-                bottom,
+                },
             ) { openGroup = it }
         }
     }
@@ -415,64 +413,39 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     // The scroll slider (Look > Library page): starts a few pixels below the top menu and ends
     // just above the mini player and nav bar, or runs down behind them.
     val scrollHost = remember { ScrollbarHost() }
-    val sliderBottom = if (cfg.scrollbarFullHeight) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 12.dp
-        else bottomChrome() - 32.dp + 6.dp
     val listLayer = rememberLayerBackdrop()
     var morePx by remember { mutableIntStateOf(0) }
-    // An opened album, and the mixes with a card above them, begin below the whole top: there it stays.
-    val stays = openGroup != null || view == LibView.MIXES || view == LibView.DUPLICATES || query.isNotEmpty()
-    var away by remember { mutableStateOf(false) }
-    val gone by androidx.compose.animation.core.animateFloatAsState(if (away && !stays) 1f else 0f, androidx.compose.animation.core.tween(220), label = "finder")
     val scrolled = { scrollHost.target?.scrolledPx() ?: 0f }
     val atTop by remember { androidx.compose.runtime.derivedStateOf { scrolled() < morePx + 1f } }
-    LaunchedEffect(atTop, view) { if (atTop) away = false }
-    // Down a little: away. Up a little: back.
-    val turn = with(density) { 24.dp.toPx() }
-    val follow = remember(turn) {
-        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-            var run = 0f
-            override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                run = if (run * consumed.y < 0f) consumed.y else run + consumed.y
-                if (run < -turn && !atTop) away = true else if (run > turn) away = false
-                return androidx.compose.ui.geometry.Offset.Zero
-            }
-        }
-    }
-    LaunchedEffect(scrollHost.held) { if (scrollHost.held) away = true }
     val moreDp = with(density) { morePx.toDp() }
-    // Under a finger the slider keeps its place, whatever the top does.
-    var sliderTop by remember { mutableStateOf(0.dp) }
-    if (!scrollHost.held) sliderTop = placesEnd + (if (away && !stays) 0.dp else FINDER_HEIGHT) + (if (atTop && !away) moreDp else 0.dp) + 4.dp
+    val topEnd = placesEnd + FINDER_HEIGHT
 
-    Box(Modifier.fillMaxSize().nestedScroll(follow)) {
+    Box(Modifier.fillMaxSize()) {
         Box(
             Modifier.fillMaxSize().layerBackdrop(listLayer)
-                // The songs are gone by the time they get to the buttons and the camera.
+                // The songs fade out at the lower edge of the search: none behind its words, the buttons or the camera.
                 .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    val to = placesEnd.toPx()
+                    val to = topEnd.toPx()
                     drawRect(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = placesTop.toPx() + PLACE_HEIGHT.toPx() / 2, endY = to),
+                        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = to - 24.dp.toPx(), endY = to),
                         size = androidx.compose.ui.geometry.Size(size.width, to), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
                     )
                 }.padding(horizontal = 16.dp),
         ) {
-            CompositionLocalProvider(LocalListTop provides placesEnd + FINDER_HEIGHT + moreDp + 4.dp, LocalScrollbarHost provides scrollHost, content = list)
+            CompositionLocalProvider(LocalListTop provides topEnd + moreDp + 4.dp, LocalScrollbarHost provides scrollHost, content = list)
         }
         CompositionLocalProvider(LocalBackdrop provides listLayer, LocalGlassOverContent provides true) {
             Column(
-                Modifier.offset { androidx.compose.ui.unit.IntOffset(0, ((placesEnd + FINDER_HEIGHT).toPx() - if (stays) 0f else scrolled()).roundToInt()) }
-                    .graphicsLayer { alpha = if (stays) 1f else (1f - scrolled() / morePx.coerceAtLeast(1)).coerceIn(0f, 1f) }
+                Modifier.offset { androidx.compose.ui.unit.IntOffset(0, (topEnd.toPx() - scrolled()).roundToInt()) }
+                    .graphicsLayer { alpha = (1f - scrolled() / morePx.coerceAtLeast(1)).coerceIn(0f, 1f) }
                     .onSizeChanged { morePx = it.height }.padding(horizontal = 16.dp),
                 content = more,
             )
-            Box(
-                Modifier.offset { androidx.compose.ui.unit.IntOffset(0, (placesEnd.toPx() - gone * (placesEnd + FINDER_HEIGHT).toPx()).roundToInt()) }
-                    .graphicsLayer { alpha = 1f - gone },
-            ) { finder() }
+            Box(Modifier.padding(top = placesEnd)) { finder() }
             places()
-            GlassScrollbar(scrollHost, cfg.scrollbarShow, Modifier.align(Alignment.TopEnd).padding(top = sliderTop, bottom = sliderBottom))
+            LibrarySlider(scrollHost, topEnd + 4.dp, if (atTop) moreDp else 0.dp, Modifier.align(Alignment.TopEnd))
         }
     }
     if (showFilter) LibraryFilterDialog(tracks, settings, onDismiss = { showFilter = false })
@@ -500,6 +473,23 @@ private fun EmptyState(title: String, body: String, action: String?, onAction: (
     }
 }
 
+/** The scroll slider (Look > Library page): from below the search to right above the bars, or down behind them. */
+@Composable
+private fun LibrarySlider(host: ScrollbarHost, top: Dp, more: Dp, modifier: Modifier) {
+    val cfg = LocalThemeConfig.current
+    val cover = com.ltots.app.ui.LocalBarsCover.current
+    val compact = com.ltots.app.ui.LocalBars.current?.compact == true
+    val end = if (cfg.scrollbarFullHeight) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 12.dp
+        else (if (compact) cover.compact else cover.full) + 6.dp
+    // Under a finger it keeps its place, whatever happens around it.
+    var from by remember { mutableStateOf(top + more) }
+    var to by remember { mutableStateOf(end) }
+    if (!host.held) { from = top + more; to = end }
+    val t by androidx.compose.animation.core.animateDpAsState(from, androidx.compose.animation.core.tween(180), label = "slider top")
+    val b by androidx.compose.animation.core.animateDpAsState(to, androidx.compose.animation.core.tween(180), label = "slider end")
+    GlassScrollbar(host, cfg.scrollbarShow, modifier.padding(top = t, bottom = b))
+}
+
 /** How far in the first and last button stand, and how tall they are. */
 private val CORNER_PAD = 18.dp
 private val PLACE_HEIGHT = 38.dp
@@ -514,12 +504,12 @@ private fun Floating(glass: Boolean, shape: androidx.compose.ui.graphics.Shape, 
 
 @Composable
 private fun SongList(
-    tracks: List<Track>, player: PlayerUi, bottom: Dp, onPlayed: () -> Unit,
+    tracks: List<Track>, player: PlayerUi, onPlayed: () -> Unit,
     note: ((Track) -> String?)? = null, byTitle: Boolean = false, label: ((Track) -> ScrollLabel?)? = null,
 ) {
     val state = rememberLazyListState()
     RegisterScroll(state, index = remember(tracks, byTitle) { if (byTitle) com.ltots.app.data.Alphabet.index(tracks.map { it.title }) else null }, label = label?.let { l -> { i: Int -> tracks.getOrNull(i)?.let(l) } })
-    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = bottom, end = if (byTitle) LETTERS_ROOM else 0.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = roomAtEnd(state), end = if (byTitle) LETTERS_ROOM else 0.dp)) {
         itemsIndexed(tracks, key = { _, t -> t.id }) { i, t ->
             TrackRow(t, playing = player.trackId == t.id, note = note?.invoke(t), modifier = if (byTitle) Modifier.litByLetter(t.title, RoundedCornerShape(14.dp)) else Modifier) { player.play(tracks, i); onPlayed() }
         }
@@ -563,11 +553,11 @@ private fun Thumb(trackId: Long, sizeDp: Int) {
 }
 
 @Composable
-private fun AlbumGrid(groups: List<Group>, bottom: Dp, onOpen: (Group) -> Unit) {
+private fun AlbumGrid(groups: List<Group>, onOpen: (Group) -> Unit) {
     val pal = LocalPalette.current
     val state = rememberLazyGridState()
     RegisterScroll(state, index = remember(groups) { com.ltots.app.data.Alphabet.index(groups.map { it.title }) }, label = { i -> groups.getOrNull(i)?.let { ScrollLabel.Words(initialOf(it.title)) } })
-    LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(start = 2.dp, end = LETTERS_ROOM, top = LocalListTop.current + 4.dp, bottom = bottom),
+    LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(start = 2.dp, end = LETTERS_ROOM, top = LocalListTop.current + 4.dp, bottom = roomAtEnd(state)),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         items(groups, key = { it.tracks.first().albumId }) { g ->
             Column(Modifier.litByLetter(g.title, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).clickable { onOpen(g) }.padding(bottom = 10.dp)) {
@@ -585,12 +575,12 @@ private fun AlbumGrid(groups: List<Group>, bottom: Dp, onOpen: (Group) -> Unit) 
  * decades, genres. Each card shows its first song's cover.
  */
 @Composable
-private fun MixGrid(mixes: List<Mix>, bottom: Dp, onOpen: (Mix) -> Unit) {
+private fun MixGrid(mixes: List<Mix>, onOpen: (Mix) -> Unit) {
     if (mixes.none { it.kind == Mix.Kind.AI_ALBUM || it.kind == Mix.Kind.THEME } && mixes.isNotEmpty()) {
         // No AI mixes yet: the card that sets them up sits above the other mixes.
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.padding(top = LocalListTop.current + 4.dp)) { MoodsCard() }
-            Box(Modifier.weight(1f)) { CompositionLocalProvider(LocalListTop provides 8.dp) { MixGridBody(mixes, bottom, onOpen) } }
+            Box(Modifier.weight(1f)) { CompositionLocalProvider(LocalListTop provides 8.dp) { MixGridBody(mixes, onOpen) } }
         }
         return
     }
@@ -603,17 +593,17 @@ private fun MixGrid(mixes: List<Mix>, bottom: Dp, onOpen: (Mix) -> Unit) {
         ) {}
         return
     }
-    MixGridBody(mixes, bottom, onOpen)
+    MixGridBody(mixes, onOpen)
 }
 
 @Composable
-private fun MixGridBody(mixes: List<Mix>, bottom: Dp, onOpen: (Mix) -> Unit) {
+private fun MixGridBody(mixes: List<Mix>, onOpen: (Mix) -> Unit) {
     val pal = LocalPalette.current
     val state = rememberLazyGridState()
     // The bubble names the section: each section's title, then its mixes.
     val sections = remember(mixes) { mixes.groupBy { it.kind }.flatMap { (k, g) -> List(g.size + 1) { k.label } } }
     RegisterScroll(state, label = { i -> sections.getOrNull(i)?.let { ScrollLabel.Words(it) } })
-    LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = LocalListTop.current + 4.dp, bottom = bottom),
+    LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = LocalListTop.current + 4.dp, bottom = roomAtEnd(state)),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         for ((kind, group) in mixes.groupBy { it.kind }) {
             item(key = "head:${kind.name}", span = { GridItemSpan(maxLineSpan) }) {
@@ -648,11 +638,11 @@ private fun BigThumb(trackId: Long) {
 }
 
 @Composable
-private fun ArtistList(groups: List<Group>, bottom: Dp, onOpen: (Group) -> Unit) {
+private fun ArtistList(groups: List<Group>, onOpen: (Group) -> Unit) {
     val pal = LocalPalette.current
     val state = rememberLazyListState()
     RegisterScroll(state, index = remember(groups) { com.ltots.app.data.Alphabet.index(groups.map { it.title }) }, label = { i -> groups.getOrNull(i)?.let { ScrollLabel.Words(initialOf(it.title)) } })
-    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = bottom, end = LETTERS_ROOM)) {
+    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = roomAtEnd(state), end = LETTERS_ROOM)) {
         items(groups, key = { it.title }) { g ->
             Row(
                 Modifier.litByLetter(g.title, RoundedCornerShape(14.dp)).fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onOpen(g) }.padding(horizontal = 4.dp, vertical = 9.dp),
@@ -672,7 +662,7 @@ private fun ArtistList(groups: List<Group>, bottom: Dp, onOpen: (Group) -> Unit)
 }
 
 @Composable
-private fun GroupDetail(g: Group, player: PlayerUi, bottom: Dp, onBack: () -> Unit, onPlayed: () -> Unit) {
+private fun GroupDetail(g: Group, player: PlayerUi, onBack: () -> Unit, onPlayed: () -> Unit) {
     val pal = LocalPalette.current
     Column(Modifier.fillMaxSize().padding(top = LocalListTop.current)) {
         Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -688,7 +678,7 @@ private fun GroupDetail(g: Group, player: PlayerUi, bottom: Dp, onBack: () -> Un
         // The slider starts below this title row, clear of the play button.
         val state = rememberLazyListState()
         RegisterScroll(state, extraTop = 56.dp)
-        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = bottom)) {
+        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = roomAtEnd(state))) {
             itemsIndexed(g.tracks, key = { _, t -> t.id }) { i, t ->
                 TrackRow(t, playing = player.trackId == t.id) { player.play(g.tracks, i); onPlayed() }
             }
@@ -703,7 +693,7 @@ private fun GroupDetail(g: Group, player: PlayerUi, bottom: Dp, onBack: () -> Un
  * before anything is deleted.
  */
 @Composable
-private fun DuplicatesView(groups: List<List<Track>>, player: PlayerUi, bottom: Dp, onPlayed: () -> Unit, onDeleted: () -> Unit) {
+private fun DuplicatesView(groups: List<List<Track>>, player: PlayerUi, onPlayed: () -> Unit, onDeleted: () -> Unit) {
     val pal = LocalPalette.current
     val context = LocalContext.current
     if (groups.isEmpty()) {
@@ -724,7 +714,9 @@ private fun DuplicatesView(groups: List<List<Track>>, player: PlayerUi, bottom: 
         }.onFailure { android.widget.Toast.makeText(context, "Couldn't ask Android to delete these files", android.widget.Toast.LENGTH_SHORT).show() }
     }
     val bytes = groups.flatten().filter { it.id in remove }.sumOf { it.sizeBytes }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = bottom)) {
+    val state = rememberLazyListState()
+    RegisterScroll(state)
+    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = roomAtEnd(state))) {
         item("head") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)) {
                 Text(

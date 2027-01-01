@@ -249,8 +249,8 @@ newer APK updates the app and keeps your settings.
   stays exactly at Cover opacity (e.g. a solid cover the bars show through). Its reset makes it
   follow Cover opacity again.
 - **The Library's buttons** – Songs, Albums, Artists and Mixes float by themselves on the two sides of the
-  camera; the logo, search and shuffle float below, go away as you scroll down and come back as soon as you
-  scroll up. Look > Glass > **Glass Library buttons** (on by default): of glass, or plain.
+  camera; the logo, search and shuffle float below and stay there as you scroll. The lists end right above
+  the player, with nothing empty in between. Look > Glass > **Glass Library buttons** (on by default): of glass, or plain.
 - **Letters beside the Library** – the slider of Songs, Albums and Artists is an index: A–Z, `#` for numbers,
   `&` for names that start with a symbol, then А–Я. Touch or drag anywhere on it to go to a letter; everything
   that starts with it lights up.
