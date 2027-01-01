@@ -375,8 +375,11 @@ private fun LetterIndex(target: ScrollTarget, x: com.ltots.app.data.Alphabet.Ind
                 .drawWithCache {
                     val dot = pal.text.copy(alpha = 0.35f)
                     onDrawBehind {
+                        val at = (knob / n * h).coerceIn(KNOB.toPx() / 2f, (h - KNOB.toPx() / 2f).coerceAtLeast(KNOB.toPx() / 2f))
                         written.forEachIndexed { i, t ->
                             val y = (i + 0.5f) / n * size.height
+                            // (None peeks out from behind the knob.)
+                            if (kotlin.math.abs(y - at) < KNOB.toPx() / 2f + 3.dp.toPx()) return@forEachIndexed
                             if (t != null) drawText(t, topLeft = androidx.compose.ui.geometry.Offset((size.width - t.size.width) / 2f, y - t.size.height / 2f))
                             else if (every == 2) drawCircle(dot, 1.dp.toPx(), androidx.compose.ui.geometry.Offset(size.width / 2f, y))
                         }
