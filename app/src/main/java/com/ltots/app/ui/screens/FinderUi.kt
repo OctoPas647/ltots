@@ -406,8 +406,8 @@ private fun SuggestionRow(
                         })
                     song?.album?.id?.let { id -> Pill("Open album", false, { Preview.stop(); onOpenAlbum(id) }) }
                     song?.artists?.firstOrNull { it.id != null }?.id?.let { id -> Pill("Artist", false, { Preview.stop(); onOpenArtist(id) }) }
-                    if (song == null || !com.ltots.app.download.OtherSources.onYouTube(song.videoId)) Text("Not on YouTube Music: this copy comes from another site.", color = pal.textFaint, style = MaterialTheme.typography.bodySmall)
                 }
+                if (s.song == null || !com.ltots.app.download.OtherSources.onYouTube(s.song.videoId)) Text("Not on YouTube Music: this copy comes from another site.", color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }
         }
     }

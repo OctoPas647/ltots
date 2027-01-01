@@ -147,6 +147,16 @@ class RawFirstTest {
         assertEquals("songs with a similar name aren't it", 1, rows.size)
     }
 
+    /** The user's TikTok: it names the song itself, and Shazam knows the recording by another name. The named one comes first. */
+    @Test fun theSongTheVideoNamesComesBeforeAnotherName() = runBlocking {
+        val named = ClipAudio(clip(12).pcm, ClipTag("Paparazzi (Dubstep) (Slowed)", "Alximo"), "x")
+        val rows = finder { hit("Paparazzi") }.apply {
+            search = { q -> if ("Alximo" in q) listOf(song("yt", "Paparazzi (Dubstep) (Slowed)", "Alximo")) else emptyList() }
+        }.run(named, IdentifyMode.RAW)
+        assertEquals("yt", rows.first().song?.videoId)
+        assertEquals("the other name is there too", 2, rows.size)
+    }
+
     @Test fun theCatalogueKnowsItsOtherName() = runBlocking {
         val rows = finder { hit("Yoru ni Kakeru").copy(coverUrl = null) }.apply {
             catalog = { SongCatalog.Entry("Racing into the Night", "New Artist", "Album", "https://x/c.jpg", null, "2026") }

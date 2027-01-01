@@ -252,6 +252,8 @@ class Identifier(
         val rows = Ranking.suggestions(looked.map { it.first }, looked.associate { it.first.key to it.second })
         val known = looked.associate { it.first.key to it.first }
         val missing = rows.filter { it.song == null }.mapNotNull { known[it.identityKey] }
+        // With a likely song there to download already, uploads aren't fetched just to listen to them.
+        listenToUploads = rows.none { it.song != null && it.confidence >= 0.6 && it.identityKey !in missing.map { m -> m.key } }
         if (missing.isNotEmpty()) set(Step.YOUTUBE, StepState.RUNNING, "Not on YouTube Music: looking for it elsewhere…")
         val looks = coroutineScope { missing.map { id -> async { id.key to attempt { elsewhere(id) } } }.awaitAll() }.toMap()
         val copies = looks.mapValues { it.value.getOrNull() }
@@ -267,6 +269,8 @@ class Identifier(
         else "it isn't on YouTube Music, and the other sites didn't give it just now. Check your connection and try again.",
     )
 
+    @Volatile private var listenToUploads = true
+
     private suspend fun findElsewhere(id: Identity): YtSong? {
         val app = context ?: return null
         if (!com.ltots.app.download.Engine.ensureReady()) throw java.io.IOException("The download engine couldn't start")
@@ -276,7 +280,7 @@ class Identifier(
                     app, listOfNotNull(id.title to id.artist, id.otherName), id.album, id.coverUrl, id.seconds))
             }
         } ?: throw java.io.IOException("The other sites took too long")
-        return answer.single() ?: if (id.recognised) underAnotherName(app, id) else null
+        return answer.single() ?: if (id.recognised && listenToUploads) underAnotherName(app, id) else null
     }
 
     /**
@@ -528,11 +532,12 @@ class Identifier(
             val lacking = rows.filter { it.song == null }.map { it.identityKey }.toSet()
             return rows.mapNotNull { r ->
                 when {
-                    r.song == null -> copies[r.identityKey]?.let { r.copy(song = it) }
+                    // (A little less sure than the very song on YouTube Music.)
+                    r.song == null -> copies[r.identityKey]?.let { r.copy(song = it, confidence = r.confidence * 0.9) }
                     r.identityKey in lacking && known[r.identityKey]?.recognised == true -> null
                     else -> r
                 }
-            }
+            }.let { l -> if (l.any { it.part != null }) l else l.sortedByDescending { it.confidence } }
         }
 
         /** Listens sent to Shazam at a time. */
