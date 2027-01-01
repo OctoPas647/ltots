@@ -267,11 +267,12 @@ private fun ScrollbarFor(target: ScrollTarget, show: ScrollbarShow, modifier: Mo
         val thumbDp = with(density) { thumbPx.toDp() }
         val inset = 2.dp
         fun thumbTop(): Float = (trackPx - thumbPx) * metrics.value.fraction
-        fun jump(y: Float) {
-            val f = ((y - thumbPx / 2f) / (trackPx - thumbPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        // (Of the height it has at that moment: the slider grows and shrinks with what's around it.)
+        fun jump(y: Float, height: Int) {
+            val thumb = (height * thumbShare).coerceIn(minOf(with(density) { 44.dp.toPx() }, height.toFloat()), height.toFloat())
+            val f = ((y - thumb / 2f) / (height - thumb).coerceAtLeast(1f)).coerceIn(0f, 1f)
             target.jumpTo(f)
         }
-        val onTouch = rememberUpdatedState<(Float) -> Unit>(::jump)
         val layer = Modifier.graphicsLayer { this.alpha = alpha }
 
         // The rail: liquid glass, like the bars, following the Glass settings.
@@ -312,12 +313,12 @@ private fun ScrollbarFor(target: ScrollTarget, show: ScrollbarShow, modifier: Mo
                 .semantics { contentDescription = "Scroll slider" }
                 .pointerInput(target) {
                     detectVerticalDragGestures(
-                        onDragStart = { o -> drag(true); onTouch.value(o.y) },
+                        onDragStart = { o -> drag(true); jump(o.y, size.height) },
                         onDragEnd = { drag(false) },
                         onDragCancel = { drag(false) },
-                    ) { change, _ -> change.consume(); onTouch.value(change.position.y) }
+                    ) { change, _ -> change.consume(); jump(change.position.y, size.height) }
                 }
-                .pointerInput(target) { detectTapGestures { o -> onTouch.value(o.y) } },
+                .pointerInput(target) { detectTapGestures { o -> jump(o.y, size.height) } },
         )
     }
 }
@@ -399,12 +400,12 @@ private fun LetterIndex(target: ScrollTarget, x: com.ltots.app.data.Alphabet.Ind
                 .size(60.dp).glass(RoundedCornerShape(24.dp), strength = 0.8f, tintBoost = 0.08f),
             contentAlignment = Alignment.Center,
         ) { Text(x.letters[at], color = pal.text, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }
-        fun go(y: Float) {
-            val f = (y / h).coerceIn(0f, 1f)
+        // (Of the height it has at that moment: the slider grows and shrinks with what's around it.)
+        fun go(y: Float, height: Int) {
+            val f = (y / height.coerceAtLeast(1)).coerceIn(0f, 1f)
             put = f
             target.jumpToItem(x.item(f))
         }
-        val onTouch = rememberUpdatedState<(Float) -> Unit>(::go)
         Box(
             Modifier.align(Alignment.TopEnd).width(INDEX_TOUCH).fillMaxHeight()
                 // (A finger that slides along the letters isn't the phone's "back".)
@@ -416,12 +417,12 @@ private fun LetterIndex(target: ScrollTarget, x: com.ltots.app.data.Alphabet.Ind
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
                         held = true; onDrag(true)
-                        onTouch.value(down.position.y)
+                        go(down.position.y, size.height)
                         try {
                             while (true) {
                                 val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                                 if (!c.pressed) break
-                                if (c.positionChanged()) onTouch.value(c.position.y)
+                                if (c.positionChanged()) go(c.position.y, size.height)
                                 c.consume()
                             }
                         } finally {

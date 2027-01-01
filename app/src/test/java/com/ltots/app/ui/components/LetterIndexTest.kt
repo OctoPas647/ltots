@@ -121,6 +121,38 @@ class LetterIndexTest {
         assertTrue("the knob is at ${knob("Z")} of $end", knob("Z").center.y > end - room)
     }
 
+    /** The Library's slider gets taller once the filters have scrolled away: it goes by the height it has now. */
+    @Test fun theKnobIsUnderTheFingerAfterTheSliderGrew() {
+        val songs = Alphabet.sorted(('A'..'Z').flatMap { c -> List(8) { "$c song $it" } }) { it }
+        val host = ScrollbarHost()
+        val top = androidx.compose.runtime.mutableStateOf(400.dp)
+        lateinit var list: LazyListState
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            LToTSTheme {
+                list = rememberLazyListState()
+                Box(Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(LocalScrollbarHost provides host) {
+                        RegisterScroll(list, index = remember { Alphabet.index(songs) })
+                        LazyColumn(Modifier.fillMaxSize(), state = list) { items(songs) { Text(it, Modifier.height(56.dp)) } }
+                    }
+                    GlassScrollbar(host, ScrollbarShow.ALWAYS, Modifier.align(Alignment.TopEnd).padding(top = top.value))
+                }
+            }
+        }
+        pass()
+        rule.runOnIdle { top.value = 100.dp }
+        pass()
+        val bar = rule.onNodeWithContentDescription("Letters to scroll to")
+        bar.performTouchInput { down(percentOffset(0.5f, 0.5f)) }
+        pass()
+        assertEquals("N", host.lit)
+        bar.performTouchInput { moveTo(percentOffset(0.5f, 0.2f)) }
+        pass()
+        assertEquals("F", host.lit)
+        bar.performTouchInput { up() }
+    }
+
     @Test fun aTapIsEnoughAndItsSongsLightUp() {
         val songs = Alphabet.sorted(('A'..'Z').flatMap { c -> List(8) { "$c song $it" } } + listOf("99 Problems", "\$ave", "(Sittin' On)")) { it }
         val host = ScrollbarHost()
