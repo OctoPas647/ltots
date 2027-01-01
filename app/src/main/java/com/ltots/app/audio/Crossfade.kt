@@ -156,7 +156,11 @@ object Crossfade {
         if (running) return
         val length = lengthMs()
         val left = leftMs(p)
-        if (left == null || !allowed(p, length)) { dropGhost(); return }
+        if (left == null || !allowed(p, length)) {
+            if (length > 0) CrashReport.step("no fade: length ${p.duration}, next ${p.hasNextMediaItem()}, chip ${AudioEngine.direct.value}, timer ${sleepTimerBusy()}")
+            dropGhost()
+            return
+        }
         val untilFade = left - length
         when {
             // Seeked into the last seconds: too late to fade, the song just ends.
@@ -168,7 +172,10 @@ object Crossfade {
             }
             untilFade > GHOST_START_LATENCY_MS -> handler.postDelayed(check, (untilFade - GHOST_START_LATENCY_MS).coerceIn(5L, 100L))
             ghost?.playbackState == Player.STATE_READY -> begin(p, length)
-            else -> dropGhost() // not ready in time: no fade this once
+            else -> { // not ready in time: no fade this once
+                CrashReport.step("no fade: the song's end wasn't ready (${ghost?.playbackState})")
+                dropGhost()
+            }
         }
     }
 

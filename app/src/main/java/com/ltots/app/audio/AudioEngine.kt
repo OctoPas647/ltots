@@ -1139,6 +1139,8 @@ object AudioEngine : SoundSource {
         val fades = fadesFit()
         if (fades == fadesNow) return
         fadesNow = fades
+        if (settings.value.crossfade) com.ltots.app.CrashReport.step(
+            if (fades) "songs fade from here on" else "songs don't fade: the audio chip can play ${_player.value?.let { p -> p.currentTracks.groups.firstOrNull { it.isSelected }?.getTrackFormat(0)?.sampleMimeType } ?: "them"}")
         Crossfade.possibleChanged()
         if (settings.value.crossfade) updateDirect()
     }
