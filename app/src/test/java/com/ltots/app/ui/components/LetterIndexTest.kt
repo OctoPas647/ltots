@@ -84,5 +84,8 @@ class LetterIndexTest {
     @Test fun lettersMakeRoomForEachOther() {
         assertEquals(1, lettersShown(20, 36)); assertEquals(1, lettersShown(36, 36))
         assertEquals(2, lettersShown(54, 36)); assertEquals(3, lettersShown(80, 36)); assertEquals(5, lettersShown(5, 0))
+        val l = listOf("A", "B", "C", "D", "#", "А", "Б", "В")
+        assertEquals("each alphabet begins with its first letter", listOf("A", "C", "А", "В"), l.zip(lettersWritten(l, 2)).filter { it.second }.map { it.first })
+        assertTrue(lettersWritten(l, 1).all { it }); assertEquals(2, lettersWritten(listOf("A", "B", "C"), 2).count { it })
     }
 }

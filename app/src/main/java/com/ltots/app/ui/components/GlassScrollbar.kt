@@ -311,6 +311,12 @@ private val KNOB = 24.dp
 /** Which of [n] letters are written out when only [room] fit: all, or every second, third… (the knob names the others). */
 internal fun lettersShown(n: Int, room: Int): Int = if (room <= 0) n else ((n + room - 1) / room).coerceAtLeast(1)
 
+/** Which letters are written out, every [every]th: counted afresh from the first Cyrillic one, so each alphabet begins with its first. */
+internal fun lettersWritten(letters: List<String>, every: Int): List<Boolean> {
+    val second = letters.indexOfFirst { it[0] in '\u0400'..'\u04FF' }.let { if (it < 0) letters.size else it }
+    return letters.indices.map { i -> if (i >= second) (i - second) % every == 0 else i % every == 0 && (every == 1 || i != second - 1) }
+}
+
 /**
  * The slider of an alphabetical list: the letters there are songs for, down the edge, and the knob on the one
  * you're at, with that letter in it. Hold and drag (or tap) to jump: every letter has the same room, so the
@@ -333,7 +339,7 @@ private fun LetterIndex(target: ScrollTarget, x: com.ltots.app.data.Alphabet.Ind
         val layer = Modifier.graphicsLayer { this.alpha = alpha() }
         val text = androidx.compose.ui.text.rememberTextMeasurer(cacheSize = 0)
         val style = androidx.compose.ui.text.TextStyle(color = pal.text.copy(alpha = 0.75f), fontSize = with(density) { 10.dp.toSp() }, fontWeight = FontWeight.SemiBold)
-        val written = remember(x, every, style) { x.letters.mapIndexed { i, l -> if (i % every == 0) text.measure(l, style) else null } }
+        val written = remember(x, every, style) { x.letters.zip(lettersWritten(x.letters, every)).map { (l, on) -> if (on) text.measure(l, style) else null } }
         Box(
             Modifier.align(Alignment.TopEnd).padding(end = 3.dp).width(INDEX_WIDTH).fillMaxHeight()
                 .then(layer).glass(RoundedCornerShape(50), strength = 0.7f, tintBoost = 0.06f)

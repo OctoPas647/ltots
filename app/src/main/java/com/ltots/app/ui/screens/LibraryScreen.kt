@@ -424,7 +424,9 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
                     shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
                     tintBoost = 0.04f,
                 ) {
-                    Column(Modifier.padding(horizontal = 20.dp)) {
+                    // (Songs pass right behind the search text: glass alone left both unreadable.)
+                    val solid = com.ltots.app.ui.glass.pageBase(cfg.pureBlack, pal.dark).copy(alpha = 0.8f)
+                    Column(Modifier.background(solid).padding(horizontal = 20.dp)) {
                         Column(Modifier.onSizeChanged { barPx = it.height }, content = top)
                         Column(
                             Modifier.clipToBounds().layout { m, c ->
