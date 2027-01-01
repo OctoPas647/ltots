@@ -174,6 +174,8 @@ fun FinderList(
                     }
                 }
                 s.signIn?.let { p -> item("i${e.id}") { SignInRow(p, e.id) } }
+                // It was recognised, but there was nothing to download: that can be different next time.
+                if (s.nothingToDownload) item("t${e.id}") { Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { Pill("Try again", true, { SongFinder.retry(e.id) }) } }
                 // Only once there's a sound to search differently.
                 if (s.progress.steps[Step.SOUND] == StepState.DONE) item("r${e.id}") { RetryRow(e.id, s.progress) }
                 item("s${e.id}") { Steps(s.progress) }
@@ -395,16 +397,16 @@ private fun SuggestionRow(
                         })
                     }
                     val previewing = preview.id == key
-                    if (s.previewUrl != null || song != null) Pill(
+                    if (s.previewUrl != null || (song != null && com.ltots.app.download.OtherSources.onYouTube(song.videoId))) Pill(
                         when { previewing && preview.loading -> "Loading…"; previewing -> "Stop preview"; else -> "Preview" }, previewing, {
                             scope.launch {
-                                Preview.toggle(key, s.previewUrl, song?.videoId) { if (player.isPlaying) player.togglePlay() }
+                                Preview.toggle(key, s.previewUrl, song?.videoId?.takeIf(com.ltots.app.download.OtherSources::onYouTube)) { if (player.isPlaying) player.togglePlay() }
                                 Preview.state.value.error?.let(onToast)
                             }
                         })
                     song?.album?.id?.let { id -> Pill("Open album", false, { Preview.stop(); onOpenAlbum(id) }) }
                     song?.artists?.firstOrNull { it.id != null }?.id?.let { id -> Pill("Artist", false, { Preview.stop(); onOpenArtist(id) }) }
-                    if (song == null) Text("Not on YouTube Music: LToTS gets it from another site.", color = pal.textFaint, style = MaterialTheme.typography.bodySmall)
+                    if (song == null || !com.ltots.app.download.OtherSources.onYouTube(song.videoId)) Text("Not on YouTube Music: this copy comes from another site.", color = pal.textFaint, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

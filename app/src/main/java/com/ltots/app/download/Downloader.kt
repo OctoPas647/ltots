@@ -162,11 +162,15 @@ class Downloader(private val context: Context) {
             }
         }
         // YouTube Music doesn't give it: the same song from wherever else it is.
-        val copies = runCatching {
-            OtherSources.find(context, meta.videoId, meta.title, meta.artist, meta.durationSec, youTube = !WarmYtDlp.isBotCheck(last?.message))
-        }.getOrDefault(emptyList())
-        log.append("\n[LToTS] elsewhere: ").append(copies.joinToString { "${it.site}: ${it.title} (${it.from})" }.ifBlank { "nothing that's surely the same song" }).append('\n')
+        var youTubeRefuses = WarmYtDlp.isBotCheck(last?.message)
+        // (The copy that was checked when the song was found, if it was, comes first. More are only looked for if it's gone.)
+        val copies = sequence {
+            OtherSources.known(context, meta.videoId)?.let { yield(it) }
+            yieldAll(OtherSources.orNull { OtherSources.find(context, meta.videoId, meta.title, meta.artist, meta.durationSec, youTube = !youTubeRefuses) }.orEmpty())
+        }
         for ((i, c) in copies.withIndex()) {
+            if (youTubeRefuses && c.site == OtherSources.YOUTUBE) continue
+            log.append("\n[LToTS] elsewhere: ${c.site}: ${c.title} (${c.from}) ${c.url}\n")
             try {
                 return downloadFrom(c.url, "$processId-c$i", meta, log, onProgress, format = OtherSources.FORMAT, from = c.site)
             } catch (e: YoutubeDL.CanceledException) {
@@ -174,6 +178,7 @@ class Downloader(private val context: Context) {
             } catch (e: InterruptedException) {
                 throw e
             } catch (e: Throwable) {
+                youTubeRefuses = youTubeRefuses || WarmYtDlp.isBotCheck(e.message)
                 log.append("\n[LToTS] ${c.site} failed: ").append(e.message?.takeLast(1500)).append('\n')
                 if (e is Failure && !e.retryable) throw Failure(e.message ?: "Download failed", log.toString().takeLast(12_000), e)
             }
@@ -321,6 +326,8 @@ class Downloader(private val context: Context) {
         "--newline" to null,
         "--retries" to "5",
         "--fragment-retries" to "5",
+        // (Songs that come in pieces, as SoundCloud's do: several of them at once.)
+        "--concurrent-fragments" to "8",
         "-o" to File(work, "%(id)s.%(ext)s").absolutePath,
     )
 

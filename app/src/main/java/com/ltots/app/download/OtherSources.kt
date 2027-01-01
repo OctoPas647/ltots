@@ -10,7 +10,7 @@ import kotlin.math.abs
 
 /**
  * The same song somewhere else, for when YouTube Music doesn't give it: another upload of it on YouTube,
- * then SoundCloud. (A free lossless copy on the Internet Archive is looked for before any of this,
+ * Music, YouTube itself, then SoundCloud. (A free lossless copy on the Internet Archive is looked for before any of this,
  * see [FreeLossless].)
  *
  * Only ever the same recording ([same]): the title and artist have to be there, the length has to fit, and
@@ -28,8 +28,52 @@ object OtherSources {
     )
     fun onYouTube(videoId: String): Boolean = !videoId.startsWith(NOT_THERE)
 
-    /** At most this many are tried for a song. */
+    /** At most this many of each site are tried for a song. */
     const val TRIES = 3
+    const val YOUTUBE = "YouTube"
+
+    /**
+     * What [use] makes of the first copy it works for, or null. Once YouTube wants to see a person first, its
+     * other copies aren't asked for.
+     */
+    internal fun <T : Any> firstThatWorks(copies: List<Copy>, use: (Copy) -> T?): T? {
+        var refused = false
+        for (c in copies) {
+            if (refused && c.site == YOUTUBE) continue
+            orNull { try { use(c) } catch (e: WarmYtDlp.Refused) { refused = refused || e.botCheck; null } }?.let { return it }
+        }
+        return null
+    }
+
+    private fun checked(context: Context) = context.getSharedPreferences("checked_copies", Context.MODE_PRIVATE)
+    /** The copy that was found for a song that isn't on YouTube Music ([downloadable]): its address, and where that is. */
+    fun known(context: Context, videoId: String): Copy? = checked(context).getString(videoId, null)?.split('\n')?.takeIf { it.size == 2 }
+        ?.let { Copy(it[1], "", "", null, it[0]) }
+
+    /**
+     * A song that isn't on YouTube Music, if there's a copy of it that can really be downloaded: it's asked for
+     * here, not only searched. Null if there's none. [names]: what the song goes by (title and artist). Blocking.
+     * Throws when that can't be said: no site answered, or there are copies but none is given right now.
+     */
+    @Throws(java.io.IOException::class)
+    fun downloadable(context: Context, names: List<Pair<String, String>>, album: String?, cover: String?, seconds: Int?): YtSong? {
+        val (title, artist) = names.first()
+        val song = notOnYouTube(title, artist, album, cover)
+        var held = false
+        for ((t, a) in names) {
+            val copies = find(context, song.videoId, t, a, seconds, youTube = true)
+            held = held || copies.isNotEmpty()
+            val c = firstThatWorks(copies) { c -> c.takeIf { playable(WarmYtDlp.info(context, it.url, listOf("-f", FORMAT))) } } ?: continue
+            checked(context).edit().putString(song.videoId, c.site + "\n" + c.url).apply()
+            return song.copy(durationSec = seconds ?: c.seconds)
+        }
+        if (held) throw java.io.IOException("There are copies, but none of them is given right now")
+        return null
+    }
+
+    /** There's sound in it to fetch. */
+    internal fun playable(info: JSONObject): Boolean =
+        info.optString("url").isNotBlank() || (info.optJSONArray("requested_downloads")?.length() ?: 0) > 0
     /** Any audio that isn't a 30-second sample (SoundCloud gives those for its paid songs). */
     const val FORMAT = "bestaudio[acodec=opus][format_id!*=preview]/bestaudio[format_id!*=preview]"
 
@@ -40,7 +84,7 @@ object OtherSources {
         val work = File(context.cacheDir, "stream-work/$name").apply { mkdirs() }
         try {
             val info = File(work, "info.json").apply { writeText(WarmYtDlp.info(context, url, listOf("-f", FORMAT)).toString()) }
-            WarmYtDlp.download(context, name, info, listOf("-f", FORMAT, "--no-mtime", "-o", File(work, "song.%(ext)s").absolutePath)) {}
+            WarmYtDlp.download(context, name, info, listOf("-f", FORMAT, "--no-mtime", "--concurrent-fragments", "8", "-o", File(work, "song.%(ext)s").absolutePath)) {}
             val made = work.listFiles()?.firstOrNull(::whole) ?: throw java.io.IOException("No file came of $url")
             dir.deleteRecursively(); dir.mkdirs()
             val song = File(dir, made.name)
@@ -65,28 +109,42 @@ object OtherSources {
         null
     }
 
-    /** Copies of the song, the likeliest first. [youTube] false: YouTube refuses this connection altogether. Blocking. */
+    /** Copies of the song, the likeliest first. [youTube] false: YouTube refuses this connection altogether. Blocking. Throws when no site answers. */
     fun find(context: Context, videoId: String, title: String, artist: String, seconds: Int?, youTube: Boolean): List<Copy> {
         val who = SongMatch.mainArtist(artist).takeIf { it.isNotBlank() && it != "Unknown artist" } ?: return emptyList()
         val what = SongMatch.cleanTitle(title).ifBlank { return emptyList() }
         val out = ArrayList<Copy>()
+        var answers = 0
         if (youTube) orNull {
             kotlinx.coroutines.runBlocking { InnerTube.search("$what $who") }.sections.flatMap { it.items }.filterIsInstance<YtSong>()
                 .filter { it.videoId != videoId }.distinctBy { it.videoId }
-                .mapTo(out) { Copy("https://www.youtube.com/watch?v=${it.videoId}", it.title, it.artistText, it.durationSec, "YouTube") }
+                .mapTo(out) { Copy("https://www.youtube.com/watch?v=${it.videoId}", it.title, it.artistText, it.durationSec, YOUTUBE) }
         }
-        orNull { soundCloud(WarmYtDlp.info(context, "scsearch8:$who $what", listOf("--flat-playlist"))) }?.let { out += it }
-        return out.filter { same(title, artist, seconds, it.title, it.from, it.seconds) }
-            .sortedBy { c -> if (seconds != null && c.seconds != null) abs(seconds - c.seconds) else 3 }
-            // (Of equals YouTube's first: that's where the song was picked.)
-            .sortedBy { it.site != "YouTube" }.take(TRIES)
+        // YouTube itself: most of what people put there isn't on YouTube Music.
+        if (youTube) orNull { results(WarmYtDlp.info(context, "ytsearch10:$who $what", listOf("--flat-playlist")), YOUTUBE) }?.let { out += it; answers++ }
+        orNull { results(WarmYtDlp.info(context, "scsearch10:$who $what", listOf("--flat-playlist")), "SoundCloud") }?.let { out += it; answers++ }
+        if (answers == 0) throw java.io.IOException("No site answered")
+        return pick(out.filter { !it.url.endsWith("=$videoId") }, title, artist, seconds)
     }
 
-    internal fun soundCloud(found: JSONObject): List<Copy> {
+    /** The copies that are the song, the surest first: first those of its very length, then those a little longer or shorter (a few seconds of picture or silence). */
+    internal fun pick(found: List<Copy>, title: String, artist: String, seconds: Int?): List<Copy> {
+        val sure = found.filter { same(title, artist, seconds, it.title, it.from, it.seconds) }
+        val near = if (seconds == null) emptyList() else found.filter { it !in sure && same(title, artist, seconds, it.title, it.from, it.seconds, loose = true) }
+        fun order(l: List<Copy>) = l.distinctBy { it.url }
+            .sortedBy { c -> if (seconds != null && c.seconds != null) abs(seconds - c.seconds) else 3 }
+            .groupBy { it.site }.values.flatMap { it.take(TRIES) }
+            // (Of equals YouTube's first: that's where the song was picked.)
+            .sortedBy { it.site != YOUTUBE }
+        return order(sure) + order(near)
+    }
+
+    internal fun results(found: JSONObject, site: String): List<Copy> {
         val a = found.optJSONArray("entries") ?: return emptyList()
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull { e ->
             val url = e.optString("url").ifBlank { return@mapNotNull null }
-            Copy(url, e.optString("title"), e.optString("uploader"), e.optDouble("duration", 0.0).toInt().takeIf { it > 0 }, "SoundCloud")
+            val by = listOf("uploader", "channel").firstNotNullOfOrNull { k -> e.optString(k).takeIf { it.isNotBlank() && it != "null" } }.orEmpty()
+            Copy(url, e.optString("title"), by, e.optDouble("duration", 0.0).toInt().takeIf { it > 0 }, site)
         }
     }
 
@@ -100,7 +158,7 @@ object OtherSources {
     private fun words(s: String): List<String> = SongMatch.norm(s).split(' ').filter { it.isNotBlank() }
 
     /** Whether the copy ([foundTitle], put there by [foundBy]) is the song that's wanted, in the same version. */
-    internal fun same(title: String, artist: String, seconds: Int?, foundTitle: String, foundBy: String, foundSeconds: Int?): Boolean {
+    internal fun same(title: String, artist: String, seconds: Int?, foundTitle: String, foundBy: String, foundSeconds: Int?, loose: Boolean = false): Boolean {
         val want = words(SongMatch.cleanTitle(title)).ifEmpty { return false }
         val who = words(SongMatch.mainArtist(artist)).ifEmpty { return false }
         val name = words(foundTitle)
@@ -110,6 +168,6 @@ object OtherSources {
         if (name.any { it in versions && it !in asked } || asked.any { it in versions && it !in name }) return false
         // Without its length there's no telling a part, a loop or a longer cut from the song.
         if (foundSeconds == null) return false
-        return if (seconds == null) foundSeconds in 60..720 else abs(seconds - foundSeconds) <= maxOf(3, seconds * 2 / 100)
+        return if (seconds == null) foundSeconds in 60..720 else abs(seconds - foundSeconds) <= if (loose) 12 else maxOf(3, seconds * 2 / 100)
     }
 }

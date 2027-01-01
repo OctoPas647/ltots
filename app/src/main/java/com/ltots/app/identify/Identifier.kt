@@ -131,6 +131,8 @@ class Identifier(
     // Who is asked; tests answer themselves.
     internal var shazam: suspend (FloatArray) -> ShazamHit? = { Shazam.ask(ShazamSignature.from(it)) }
     internal var search: suspend (String) -> List<YtSong> = ::searchSongs
+    /** A song that isn't on YouTube Music, if it can be downloaded from somewhere else. */
+    internal var elsewhere: suspend (Identity) -> YtSong? = ::findElsewhere
     internal var catalog: suspend (Identity) -> SongCatalog.Entry? = SongCatalog::find
     internal var searchLyrics: suspend (String) -> List<Candidate> = { Lyrics.api.search(null, it) }
     internal var separate: (File, FloatArray, (Float) -> Unit) -> MusicSeparator.Stems = { model, pcm, onProgress ->
@@ -248,9 +250,33 @@ class Identifier(
         set(Step.YOUTUBE, StepState.RUNNING, "Looking up ${merged.size} song(s)…")
         val looked = coroutineScope { merged.map { id -> async(Dispatchers.IO) { lookUp(id) } }.awaitAll() }
         val rows = Ranking.suggestions(looked.map { it.first }, looked.associate { it.first.key to it.second })
-        val ready = rows.count { it.song != null }
-        set(Step.YOUTUBE, StepState.DONE, if (ready == 0) "Not on YouTube Music, looked for elsewhere" else "$ready ready to download")
-        rows
+        val known = looked.associate { it.first.key to it.first }
+        val missing = rows.filter { it.song == null }.mapNotNull { known[it.identityKey] }
+        if (missing.isNotEmpty()) set(Step.YOUTUBE, StepState.RUNNING, "Not on YouTube Music: looking for it elsewhere…")
+        val looks = coroutineScope { missing.map { id -> async { id.key to attempt { elsewhere(id) } } }.awaitAll() }.toMap()
+        val copies = looks.mapValues { it.value.getOrNull() }
+        val shown = onlyDownloadable(rows, copies, known)
+        set(Step.YOUTUBE, StepState.DONE, if (shown.isEmpty()) "Nowhere to download it from" else "${shown.size} ready to download")
+        if (shown.isEmpty()) missing.firstOrNull { it.recognised }?.let { throw NothingToDownload(it.title, it.artist, sure = looks[it.key]?.isSuccess == true) }
+        shown
+    }
+
+    /** It's known what the song is, but there's no copy of it to be had; not [sure]: that couldn't be checked now. */
+    class NothingToDownload(title: String, artist: String, sure: Boolean) : IllegalStateException(
+        "This sounds like “$title” by $artist, but " + if (sure) "there's no copy of it to download: not on YouTube Music, YouTube or SoundCloud. It may not be out yet."
+        else "it isn't on YouTube Music, and the other sites didn't give it just now. Check your connection and try again.",
+    )
+
+    private suspend fun findElsewhere(id: Identity): YtSong? {
+        val app = context ?: return null
+        if (!com.ltots.app.download.Engine.ensureReady()) throw java.io.IOException("The download engine couldn't start")
+        val answer = kotlinx.coroutines.withTimeoutOrNull(ELSEWHERE_MS) {
+            kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                listOf(com.ltots.app.download.OtherSources.downloadable(
+                    app, listOfNotNull(id.title to id.artist, id.otherName), id.album, id.coverUrl, id.seconds))
+            }
+        } ?: throw java.io.IOException("The other sites took too long")
+        return answer.single()
     }
 
     /** What the separator made of the clip. */
@@ -447,10 +473,11 @@ class Identifier(
         val c = attempt { catalog(id) }.getOrNull() ?: return id to found.values.toList()
         var known = id.copy(
             album = id.album ?: c.album, year = id.year ?: c.year,
-            coverUrl = id.coverUrl ?: c.coverUrl, previewUrl = id.previewUrl ?: c.previewUrl,
+            coverUrl = id.coverUrl ?: c.coverUrl, previewUrl = id.previewUrl ?: c.previewUrl, seconds = c.seconds,
         )
         val alias = id.copy(title = c.title, artist = c.artist)
         if (alias.key != id.key) {
+            known = known.copy(otherName = c.title to c.artist)
             val more = attempt { search(Ranking.queries(alias).first()) }.getOrNull().orEmpty()
             more.forEach { found.putIfAbsent(it.videoId, it) }
             (more.filter { !it.isVideo } + more).firstOrNull { Ranking.exact(alias, it) }?.let { known = known.copy(ytSong = it) }
@@ -471,6 +498,24 @@ class Identifier(
 
     companion object {
         const val SEG = 12
+        /** How long the other sites are searched for a song. */
+        private const val ELSEWHERE_MS = 45_000L
+
+        /**
+         * The results without those there's nothing to download for. [copies]: what was found elsewhere, by
+         * song. With a song that was recognised go the ones that only have a similar name: they're other songs.
+         */
+        internal fun onlyDownloadable(rows: List<Suggestion>, copies: Map<String, YtSong?>, known: Map<String, Identity>): List<Suggestion> {
+            val lacking = rows.filter { it.song == null }.map { it.identityKey }.toSet()
+            return rows.mapNotNull { r ->
+                when {
+                    r.song == null -> copies[r.identityKey]?.let { r.copy(song = it) }
+                    r.identityKey in lacking && known[r.identityKey]?.recognised == true -> null
+                    else -> r
+                }
+            }
+        }
+
         /** Listens sent to Shazam at a time. */
         private const val WAVE = 2
 

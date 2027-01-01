@@ -45,6 +45,35 @@ class OtherSourcesTest {
         assertFalse(OtherSources.same("A Song", "Someone", null, "Someone - A Song", "x", 3600))
     }
 
+    /** What ordinary YouTube really answers for this song: uploads, tutorials, loops and a talk show. */
+    @Test fun picksTheSongFromOrdinaryYouTube() {
+        fun yt(id: String, title: String, by: String, s: Int) = OtherSources.Copy("https://www.youtube.com/watch?v=$id", title, by, s, OtherSources.YOUTUBE)
+        val monkeys = listOf(
+            yt("a", "Kevin MacLeod: Monkeys Spinning Monkeys", "Kevin MacLeod Archive", 131), yt("b", "Kevin MacLeod: Monkeys Spinning Monkeys [1 HOUR]", "Kevin MacLeod Archive", 3750),
+            yt("c", "Kevin MacLeod - Monkeys Spinning Monkeys - Piano Tutorial", "Sheet Music Boss", 126), yt("d", "Monkeys Spinning Monkeys", "Kevin MacLeod", 125),
+        )
+        assertEquals("its own length first, a little longer after", listOf("d", "a"), OtherSources.pick(monkeys, "Monkeys Spinning Monkeys", "Kevin MacLeod", 125).map { it.url.last().toString() })
+        val espresso = listOf(
+            yt("e", "Sabrina Carpenter: Espresso | The Tonight Show Starring Jimmy Fallon", "The Tonight Show", 212), yt("f", "Sabrina Carpenter - Espresso (Official Audio)", "Sabrina Carpenter", 176),
+            yt("g", "Sabrina Carpenter - Espresso - Live at Coachella 2026", "Sabrina Carpenter", 176),
+        )
+        assertEquals(listOf("f"), OtherSources.pick(espresso, "Espresso", "Sabrina Carpenter", 175).map { it.url.last().toString() })
+    }
+
+    /** YouTube wants to see a person: its other copies aren't asked for, SoundCloud's are. */
+    @Test fun goesOnToTheNextSite() {
+        val asked = ArrayList<String>()
+        val copies = listOf("y1" to OtherSources.YOUTUBE, "y2" to OtherSources.YOUTUBE, "s1" to "SoundCloud", "s2" to "SoundCloud").map { OtherSources.Copy(it.first, "", "", 1, it.second) }
+        val got = OtherSources.firstThatWorks(copies) { c ->
+            asked += c.url
+            when (c.url) { "s2" -> "works"; "s1" -> throw java.io.IOException("gone"); else -> throw WarmYtDlp.Refused("Sign in to confirm you’re not a bot") }
+        }
+        assertEquals("works", got)
+        assertEquals(listOf("y1", "s1", "s2"), asked)
+        assertFalse(OtherSources.playable(JSONObject("{}")))
+        assertTrue(OtherSources.playable(JSONObject("""{"url":"https://x"}""")))
+    }
+
     /** A download that was cut off is never taken for the song, and one that isn't wanted any more goes on nowhere. */
     @Test fun onlyWholeFilesAndNothingAfterBeingStopped() {
         val d = java.io.File.createTempFile("copy", "").apply { delete(); mkdirs() }
@@ -59,7 +88,7 @@ class OtherSourcesTest {
     }
 
     @Test fun readsSoundCloudsAnswer() {
-        val a = OtherSources.soundCloud(JSONObject("""{"entries":[{"url":"https://api.soundcloud.com/tracks/1","title":"A","uploader":"B","duration":125.356},{"title":"no address"}]}"""))
+        val a = OtherSources.results(JSONObject("""{"entries":[{"url":"https://api.soundcloud.com/tracks/1","title":"A","uploader":"B","duration":125.356},{"title":"no address"}]}"""), "SoundCloud")
         assertEquals(1, a.size); assertEquals(125, a[0].seconds); assertEquals("SoundCloud", a[0].site)
         assertTrue("no samples", OtherSources.FORMAT.split("/").all { "format_id!*=preview" in it })
     }

@@ -5,7 +5,6 @@ import com.ltots.app.ytm.YtRef
 import com.ltots.app.ytm.YtSong
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -37,6 +36,7 @@ class RawFirstTest {
         this.shazam = { pcm -> shazam(synchronized(heard) { heard += pcm; heard.size }) }
         search = { q -> searched += q; emptyList() }
         catalog = { null }
+        elsewhere = { com.ltots.app.download.OtherSources.notOnYouTube(it.title, it.artist, it.album, it.coverUrl) }
         searchLyrics = { emptyList() }
         separate = { _, pcm, _ -> separated++; MusicSeparator.Stems(pcm.copyOf(), FloatArray(pcm.size)) }
         hearWords = { transcribed++; Heard("en", "never gonna give you up / we are no strangers to love my friend") }
@@ -115,19 +115,36 @@ class RawFirstTest {
         assertEquals(listOf("Never Gonna Give You Up"), rows.map { it.title })
     }
 
-    @Test fun aReleaseYoutubeMusicLacksIsStillShown() = runBlocking {
+    /** Not on YouTube Music and nowhere else: it isn't offered, nor are songs that only have a similar name. What it is is said. */
+    @Test fun aSongThatCantBeDownloadedIsntShown() = runBlocking {
+        val e = runCatching {
+            finder { hit("Love Story 2") }.apply { search = { listOf(song("old", "Love Story", "New Artist")) }; elsewhere = { null } }.run(clip(12), IdentifyMode.RAW)
+        }.exceptionOrNull()
+        assertTrue("$e", e is Identifier.NothingToDownload && "Love Story 2" in e.message!! && "New Artist" in e.message!!)
+        assertEquals("Nowhere to download it from", last.details[Step.YOUTUBE])
+        assertTrue("no copy of it" in e!!.message!!)
+        // Offline, or refused: nobody knows whether there's a copy, so that isn't claimed.
+        val unsure = runCatching { finder { hit("Love Story 2") }.apply { elsewhere = { throw java.io.IOException("offline") } }.run(clip(12), IdentifyMode.RAW) }.exceptionOrNull()
+        assertTrue("$unsure", "try again" in unsure!!.message!! && "no copy" !in unsure.message!!)
+    }
+
+    @Test fun aReleaseYoutubeMusicLacksComesFromElsewhere() = runBlocking {
+        val wanted = ArrayList<Identity>()
         val rows = finder { hit("Love Story 2") }.apply {
+            catalog = { SongCatalog.Entry("Love Story 2", "New Artist", "New Album", null, null, "2026", 187) }
+            elsewhere = { id -> wanted += id; com.ltots.app.download.OtherSources.notOnYouTube(id.title, id.artist, id.album, id.coverUrl) }
             // Only an older song of theirs with a similar name.
             search = { q -> searched += q; listOf(song("old", "Love Story", "New Artist")) }
         }.run(clip(12), IdentifyMode.RAW)
         val top = rows.first()
-        assertNull(top.song)
+        assertTrue("there's something to download for each", rows.all { it.song != null })
+        assertEquals("looked for by its length", listOf<Int?>(187), wanted.map { it.seconds })
         assertEquals("Love Story 2" to "New Artist", top.title to top.artist)
         assertEquals("https://x/cover.jpg", top.coverUrl)
         assertEquals("https://x/p.m4a", top.previewUrl)
         assertEquals("New Album", top.album)
         assertTrue("searched in several ways: $searched", searched.size >= 2)
-        assertTrue(rows.drop(1).all { it.confidence < top.confidence })
+        assertEquals("songs with a similar name aren't it", 1, rows.size)
     }
 
     @Test fun theCatalogueKnowsItsOtherName() = runBlocking {

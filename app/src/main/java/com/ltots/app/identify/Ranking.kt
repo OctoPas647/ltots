@@ -35,6 +35,9 @@ data class Identity(
     val heardAt: List<Double> = emptyList(),
     /** The recording's international code, when Shazam says it: finds it in any catalogue. */
     val isrc: String? = null,
+    /** How long the song is, and its other name (title, artist), as the catalogue says. */
+    val seconds: Int? = null,
+    val otherName: Pair<String, String>? = null,
 ) {
     /** Recognised by its sound: this is the song, whether YouTube Music has it or not. */
     val recognised: Boolean get() = clues.any { it.kind == Clue.Kind.SOUND || it.kind == Clue.Kind.SOUND_AI || it.kind == Clue.Kind.SOUND_SPEED }
@@ -48,7 +51,10 @@ data class Suggestion(
     val artist: String,
     val album: String?,
     val coverUrl: String?,
-    /** The song on YouTube Music, ready to download. Null when it couldn't be found there. */
+    /**
+     * The song, ready to download: on YouTube Music, or a copy of it elsewhere (OtherSources.downloadable).
+     * Null only while that's being looked for: what can't be downloaded isn't shown.
+     */
     val song: YtSong?,
     /** 0..1 */
     val confidence: Double,
@@ -277,7 +283,7 @@ object Ranking {
  * song's name and artist (or its ISRC) are sent.
  */
 object SongCatalog {
-    data class Entry(val title: String, val artist: String, val album: String?, val coverUrl: String?, val previewUrl: String?, val year: String?)
+    data class Entry(val title: String, val artist: String, val album: String?, val coverUrl: String?, val previewUrl: String?, val year: String?, val seconds: Int? = null)
 
     /** The song, or null when neither has it. Never throws for lack of network. */
     suspend fun find(id: Identity): Entry? = withContext(Dispatchers.IO) {
@@ -308,6 +314,7 @@ object SongCatalog {
                 it.optString("trackName"), it.optString("artistName"), it.optString("collectionName").ifBlank { null },
                 it.optString("artworkUrl100").ifBlank { null }?.replace("100x100", "600x600"),
                 it.optString("previewUrl").ifBlank { null }, it.optString("releaseDate").take(4).ifBlank { null },
+                (it.optLong("trackTimeMillis") / 1000).toInt().takeIf { s -> s > 0 },
             )
         }
     }
@@ -318,6 +325,7 @@ object SongCatalog {
         return Entry(
             title, o.optJSONObject("artist")?.optString("name").orEmpty(), album?.optString("title")?.ifBlank { null },
             album?.optString("cover_big")?.ifBlank { null }, o.optString("preview").ifBlank { null }, o.optString("release_date").take(4).ifBlank { null },
+            o.optInt("duration").takeIf { it > 0 },
         )
     }
 

@@ -31,6 +31,8 @@ sealed interface FinderState {
         val progress: IdentifyProgress,
         /** The site to sign in to before trying again, when that's why it failed. */
         val signIn: Platform? = null,
+        /** The song was recognised, but no copy of it can be downloaded (now). */
+        val nothingToDownload: Boolean = false,
     ) : FinderState
 }
 
@@ -155,7 +157,7 @@ object SongFinder {
         } catch (e: ClipLoader.SignInNeeded) {
             set(id) { FinderState.Failed(currentLabel, e.message ?: "Sign in needed", progress, e.platform) }
         } catch (e: Exception) {
-            set(id) { FinderState.Failed(currentLabel, e.message ?: "Something went wrong", progress) }
+            set(id) { FinderState.Failed(currentLabel, e.message ?: "Something went wrong", progress, nothingToDownload = e is Identifier.NothingToDownload) }
         }
     }
 

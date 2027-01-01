@@ -129,13 +129,12 @@ object StreamSource {
             val copies = OtherSources.orNull {
                 OtherSources.find(context, videoId, uri.getQueryParameter("t").orEmpty(), uri.getQueryParameter("a").orEmpty(), uri.getQueryParameter("d")?.toIntOrNull(), youTube = !e.botCheck)
             }.orEmpty()
-            for (c in copies) {
-                val f = OtherSources.orNull { copy(context, videoId, c.url) } ?: continue
-                runCatching { cache(context).removeResource(videoId) }
-                elsewhere(context).edit().putString(videoId, c.url).apply()
-                return f
-            }
-            throw e
+            OtherSources.firstThatWorks(copies) { c ->
+                copy(context, videoId, c.url).also {
+                    runCatching { cache(context).removeResource(videoId) }
+                    elsewhere(context).edit().putString(videoId, c.url).apply()
+                }
+            } ?: throw e
         }
     }
 
