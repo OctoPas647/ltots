@@ -243,6 +243,7 @@ class Downloader(private val context: Context) {
     private fun downloadFrom(url: String, pid: String, meta: TrackMeta, log: StringBuilder, onProgress: (Float, String?) -> Unit, info: JSONObject? = null,
         format: String = formatSelector, from: String? = null): Result {
         val work = File(context.cacheDir, "dl/$pid").apply { deleteRecursively(); mkdirs() }
+        var again: File? = null
         try {
             if (info == null) log.append("[LToTS] ").append(url).append('\n')
             // Fetch stream info (unless read ahead), then replace YouTube's video metadata with the album metadata.
@@ -262,6 +263,9 @@ class Downloader(private val context: Context) {
                 log.append("[LToTS] ").append(e.message).append('\n')
                 false
             }
+            // (Somewhere else: the one that was given up may still be writing there.)
+            val work = if (warm) work else File(work.parentFile, "$pid-again").apply { deleteRecursively(); mkdirs() }
+            again = work
             if (!warm) {
             val req = YoutubeDLRequest(emptyList()).apply { downloadArgs(infoFile, work, context.cacheDir, format).forEach { (k, v) -> if (v == null) addOption(k) else addOption(k, v) } }
             val dl = YoutubeDL.execute(req, pid) { progress, _, line ->
@@ -286,6 +290,7 @@ class Downloader(private val context: Context) {
             return Result(uri, m, "$codec$abr$coverNote · original stream, not re-encoded" + (from?.let { " · from $it" } ?: ""))
         } finally {
             work.deleteRecursively()
+            again?.deleteRecursively()
         }
     }
 

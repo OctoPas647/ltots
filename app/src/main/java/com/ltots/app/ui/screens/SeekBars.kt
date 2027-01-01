@@ -200,7 +200,11 @@ internal fun WaveSeekBar(player: PlayerUi, active: Boolean) {
     val s = rememberSeek(player, active)
     val uri by AudioEngine.songUri.collectAsStateWithLifecycle()
     val ready by WaveIndex.ready.collectAsStateWithLifecycle()
-    WhileOnScreen(active, uri) { uri?.let { if (active && SpectrumIndex.canIndex(it)) WaveIndex.request(context, listOf(it)) } }
+    WhileOnScreen(active, uri) {
+        val u = uri?.takeIf { active && SpectrumIndex.canIndex(it) } ?: return@WhileOnScreen
+        // (Asked for again when LToTS comes back: leaving it dropped what wasn't done.)
+        com.ltots.app.data.AppVisibility.foreground.collect { seen -> if (seen) WaveIndex.request(context, listOf(u)) }
+    }
     val bars by produceState<FloatArray?>(null, uri, ready) {
         value = uri?.let { u -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { WaveIndex.peek(u)?.let { waveBars(it) } } }
     }

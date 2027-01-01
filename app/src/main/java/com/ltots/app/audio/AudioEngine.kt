@@ -150,7 +150,7 @@ object AudioEngine : SoundSource {
         if (!settings.value.perSongPitchSpeed) loadGlobalPitchSpeed()
         if (remote) return
         outputStage.int16Output = settings.value.bitPerfectUsb
-        output.onDeviceChanged = { reapplyBitPerfect(); measureDelay() }
+        output.onDeviceChanged = { reapplyBitPerfect(); measureDelay(); if (!_direct.value) latchFades() }
         scope.launch { tap.info.collect { reapplyBitPerfect() } }
         // Battery EQ follows every EQ change (edits, presets, a new song's own EQ) as it happens.
         scope.launch { effectiveEq.collect { syncPhoneEq() } }
@@ -1132,9 +1132,21 @@ object AudioEngine : SoundSource {
         }.getOrDefault(false)
     }
 
+    /**
+     * A fade is over. If the chip could play the new song, songs don't fade from here on, and the next one is
+     * the chip's: this one plays on as it is, as changing over now would be heard.
+     */
+    internal fun fadeOver() {
+        if (!initialized) return
+        checkChip()
+        fadesNow = fadesFit()
+        recheckOffload()
+    }
+
     /** Songs fade, or don't, from here on. (Where the chip doesn't play the song anyway nothing is interrupted by it.) */
     private fun latchFades() {
-        if (!initialized) return
+        // Two songs are sounding right now: nothing changes over until they're done ([fadeOver]).
+        if (!initialized || Crossfade.isRunning) return
         checkChip()
         val fades = fadesFit()
         if (fades == fadesNow) return
@@ -1152,14 +1164,18 @@ object AudioEngine : SoundSource {
     private fun latchLean(opening: Boolean = false) {
         if (!initialized) return
         checkBattery()
-        if (!(opening && _isPlaying.value && _direct.value)) latchFades()
         val (e, p) = modesFor(_player.value?.currentMediaItem)
-        if (e == leanEq && p == leanPitch) return
-        leanEq = e
-        leanPitch = p
-        _screenOffModes.value = e != ScreenOffEq.SAME || p != ScreenOffPitch.SAME
-        changed()
-        syncPhoneEq()
+        val same = e == leanEq && p == leanPitch
+        if (!same) {
+            leanEq = e
+            leanPitch = p
+            _screenOffModes.value = e != ScreenOffEq.SAME || p != ScreenOffPitch.SAME
+            changed()
+            syncPhoneEq()
+        }
+        // (After the modes: what they leave to do decides whether the chip can play it.)
+        if (!(opening && _isPlaying.value && _direct.value)) latchFades()
+        if (same) return
         applySpeedToPlayer()
         updateDirect()
         refreshRendered(includeCurrent = true)

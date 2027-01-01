@@ -94,9 +94,9 @@ internal object WarmYtDlp {
         val r = synchronized(this) { get(context.applicationContext) }
         val id = ids.incrementAndGet()
         val answer = CompletableFuture<JSONObject>()
-        var movedAt = SystemClock.elapsedRealtime()
+        val movedAt = AtomicLong(SystemClock.elapsedRealtime())
         r.waiting[id] = answer
-        r.progress[id] = { movedAt = SystemClock.elapsedRealtime(); onProgress(it) }
+        r.progress[id] = { movedAt.set(SystemClock.elapsedRealtime()); if (it >= 0f) onProgress(it) }
         downloads[name] = r to id
         try {
             send(r, JSONObject().put("id", id).put("load", infoFile.absolutePath).put("args", JSONArray(common(context) + listOf(
@@ -106,7 +106,7 @@ internal object WarmYtDlp {
                     answer.get(1, TimeUnit.SECONDS)
                 } catch (_: TimeoutException) {
                     if (!downloads.containsKey(name)) throw YoutubeDL.CanceledException()
-                    if (SystemClock.elapsedRealtime() - movedAt > STALL_MS) { tellCancel(r, id); throw IOException("The download stopped moving") }
+                    if (SystemClock.elapsedRealtime() - movedAt.get() > STALL_MS) { tellCancel(r, id); throw IOException("The download stopped moving") }
                     continue
                 }
                 if (!downloads.containsKey(name)) throw YoutubeDL.CanceledException()
@@ -152,7 +152,7 @@ internal object WarmYtDlp {
         val base = File(app.noBackupFilesDir, YoutubeDL.baseName)
         val python = File(base, "packages/python/usr")
         val lib = app.applicationInfo.nativeLibraryDir
-        val script = File(app.cacheDir, "ytdlp_warm.py")
+        val script = File(app.cacheDir, "ytdlp_warm_${if (com.ltots.app.AppProcess.isPlayback) "playback" else "main"}.py") // (each process its own)
         app.resources.openRawResource(R.raw.ytdlp_warm).use { i -> script.outputStream().use { i.copyTo(it) } }
         val p = ProcessBuilder(
             File(lib, "libpython.so").absolutePath, script.absolutePath,

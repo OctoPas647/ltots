@@ -53,6 +53,8 @@ object Crossfade {
     /** The second player has been started (the fade is under way, or about to be). */
     private var running = false
     private var handedOver = false
+    /** Two songs are sounding, or about to. */
+    val isRunning: Boolean get() = running
     private var fadeStart = 0L
     private var fadeLength = 0L
     private var pausedAt = 0L
@@ -300,6 +302,7 @@ object Crossfade {
         running = false
         handedOver = false
         dropGhost()
+        AudioEngine.fadeOver()
         replan()
     }
 

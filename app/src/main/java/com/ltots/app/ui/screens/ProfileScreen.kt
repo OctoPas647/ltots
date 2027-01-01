@@ -249,10 +249,11 @@ private class ProfileFiles(val export: (String, () -> String) -> Unit, val impor
 private fun rememberProfileFiles(): ProfileFiles {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var exportText by remember { mutableStateOf<String?>(null) }
+    // In a file until the place is picked: LToTS may be closed meanwhile, and the place would get an empty file.
+    val waiting = remember { java.io.File(context.cacheDir, "profile-export.json") }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val text = exportText
-        exportText = null
+        val text = runCatching { waiting.readText() }.getOrNull()
+        waiting.delete()
         if (uri == null || text == null) return@rememberLauncherForActivityResult
         scope.launch {
             val ok = ProfileTransfer.write(context, uri, text)
@@ -260,7 +261,7 @@ private fun rememberProfileFiles(): ProfileFiles {
         }
     }
     fun export(fileName: String, text: () -> String) {
-        exportText = runCatching(text).getOrNull() ?: return
+        if (runCatching { waiting.writeText(text()) }.isFailure) return
         runCatching { exporter.launch(fileName) }.onFailure {
             Toast.makeText(context, "No app to save files with.", Toast.LENGTH_SHORT).show()
         }

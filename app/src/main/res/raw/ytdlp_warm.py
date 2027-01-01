@@ -54,9 +54,10 @@ def ask(q):
                 if q['id'] in cancelled:
                     raise yt_dlp.utils.DownloadCancelled('cancelled')
                 total = d.get('total_bytes') or d.get('total_bytes_estimate')
-                if total:
-                    say({'id': q['id'], 'progress': d.get('downloaded_bytes', 0) / total})
+                # (-1: it's moving, no telling how far.)
+                say({'id': q['id'], 'progress': d.get('downloaded_bytes', 0) / total if total else -1})
             opts['progress_hooks'] = [hook]
+            opts['postprocessor_hooks'] = [lambda d: say({'id': q['id'], 'progress': -1})]
             with yt_dlp.YoutubeDL(opts) as y:
                 failed = y.download_with_info_file(q['load'])
             if failed:

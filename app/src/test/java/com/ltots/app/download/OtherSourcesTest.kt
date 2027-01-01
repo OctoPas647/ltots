@@ -45,6 +45,19 @@ class OtherSourcesTest {
         assertFalse(OtherSources.same("A Song", "Someone", null, "Someone - A Song", "x", 3600))
     }
 
+    /** A download that was cut off is never taken for the song, and one that isn't wanted any more goes on nowhere. */
+    @Test fun onlyWholeFilesAndNothingAfterBeingStopped() {
+        val d = java.io.File.createTempFile("copy", "").apply { delete(); mkdirs() }
+        fun f(n: String, size: Int = 9) = java.io.File(d, n).apply { writeBytes(ByteArray(size)) }
+        assertTrue(OtherSources.whole(f("song.m4a")))
+        for (bad in listOf("song.m4a.part", "song.m4a.part-Frag3", "song.m4a.ytdl", "info.json")) assertFalse(bad, OtherSources.whole(f(bad)))
+        assertFalse(OtherSources.whole(f("song.opus", 0)))
+        d.deleteRecursively()
+        assertEquals(null, OtherSources.orNull<Int> { throw java.io.IOException("no") })
+        assertEquals(null, OtherSources.orNull<Int> { throw java.net.SocketTimeoutException() })
+        assertTrue(runCatching { OtherSources.orNull<Int> { throw InterruptedException() } }.exceptionOrNull() is InterruptedException)
+    }
+
     @Test fun readsSoundCloudsAnswer() {
         val a = OtherSources.soundCloud(JSONObject("""{"entries":[{"url":"https://api.soundcloud.com/tracks/1","title":"A","uploader":"B","duration":125.356},{"title":"no address"}]}"""))
         assertEquals(1, a.size); assertEquals(125, a[0].seconds); assertEquals("SoundCloud", a[0].site)

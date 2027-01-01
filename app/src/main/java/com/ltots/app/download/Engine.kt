@@ -122,7 +122,7 @@ object Engine {
         // (A download that starts meanwhile waits in [ensureReady] until the file has been replaced.)
         val result = mutex.withLock {
             WarmYtDlp.stop()
-            withContext(Dispatchers.IO) { runCatching { YoutubeDL.updateYoutubeDL(app, YoutubeDL.UpdateChannel.STABLE) } }
+            withContext(Dispatchers.IO) { runCatching { alone { YoutubeDL.updateYoutubeDL(app, YoutubeDL.UpdateChannel.STABLE) } } }
         }
         val prefs = readPrefs().put("lastCheck", System.currentTimeMillis())
         val msg = result.fold(

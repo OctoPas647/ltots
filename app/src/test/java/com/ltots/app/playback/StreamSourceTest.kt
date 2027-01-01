@@ -139,6 +139,16 @@ class StreamSourceTest {
         assertArrayEquals("kept", song, read("elsewhere"))
     }
 
+    /** Only the last few copies are kept: one that's gone is fetched again, not looked for in vain. */
+    @Test fun aCopyThatWasClearedAwayIsFetchedAgain() {
+        fun copy(n: Int) = java.io.File(ctx.cacheDir, "gone$n.m4a")
+        StreamSource.finderForTest = { val n = lookups.incrementAndGet(); copy(n).writeBytes(song); StreamSource.Found(Uri.fromFile(copy(n)).toString(), emptyMap(), System.currentTimeMillis() + 60_000) }
+        StreamSource.find(ctx, StreamSource.uri("gone"))
+        copy(1).delete()
+        assertArrayEquals(song, read("gone"))
+        assertEquals(2, lookups.get())
+    }
+
     @Test fun readsWhatYtDlpSays() {
         val later = (System.currentTimeMillis() + 6 * 3_600_000L) / 1000
         val f = StreamSource.read(JSONObject("""{"id":"a","requested_downloads":[{"url":"https://x/v?expire=$later&a=1","http_headers":{"User-Agent":"UA"}}]}"""))!!

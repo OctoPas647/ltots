@@ -35,11 +35,34 @@ object OtherSources {
 
     /** Fetches the copy at [url] into [dir] and returns the file: SoundCloud gives songs in pieces, which yt-dlp puts together. */
     fun fetch(context: Context, url: String, dir: File): File {
-        dir.deleteRecursively(); dir.mkdirs()
-        val info = File(dir, "info.json").apply { writeText(WarmYtDlp.info(context, url, listOf("-f", FORMAT)).toString()) }
-        WarmYtDlp.download(context, "copy-${dir.name}", info, listOf("-f", FORMAT, "--no-mtime", "-o", File(dir, "song.%(ext)s").absolutePath)) {}
-        info.delete()
-        return dir.listFiles()?.firstOrNull { it.name.startsWith("song.") && it.length() > 0 } ?: throw java.io.IOException("No file came of $url")
+        // Made somewhere else and moved here once it's whole: what was cut off is never taken for a song.
+        val name = "copy-${dir.name}-${System.nanoTime()}"
+        val work = File(context.cacheDir, "stream-work/$name").apply { mkdirs() }
+        try {
+            val info = File(work, "info.json").apply { writeText(WarmYtDlp.info(context, url, listOf("-f", FORMAT)).toString()) }
+            WarmYtDlp.download(context, name, info, listOf("-f", FORMAT, "--no-mtime", "-o", File(work, "song.%(ext)s").absolutePath)) {}
+            val made = work.listFiles()?.firstOrNull(::whole) ?: throw java.io.IOException("No file came of $url")
+            dir.deleteRecursively(); dir.mkdirs()
+            val song = File(dir, made.name)
+            if (!made.renameTo(song)) throw java.io.IOException("Couldn't keep $url")
+            return song
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    /** A finished song, not a piece of one still being fetched. */
+    internal fun whole(f: File): Boolean = f.name.startsWith("song.") && f.length() > 0 && f.name.count { it == '.' } == 1
+
+    /** [block]'s answer, or null if it didn't work out. Being told to stop isn't that: it goes on up. */
+    internal fun <T> orNull(block: () -> T): T? = try {
+        block()
+    } catch (e: InterruptedException) {
+        throw e
+    } catch (e: java.io.InterruptedIOException) {
+        if (e is java.net.SocketTimeoutException) null else throw e
+    } catch (e: Exception) {
+        null
     }
 
     /** Copies of the song, the likeliest first. [youTube] false: YouTube refuses this connection altogether. Blocking. */
@@ -47,12 +70,12 @@ object OtherSources {
         val who = SongMatch.mainArtist(artist).takeIf { it.isNotBlank() && it != "Unknown artist" } ?: return emptyList()
         val what = SongMatch.cleanTitle(title).ifBlank { return emptyList() }
         val out = ArrayList<Copy>()
-        if (youTube) runCatching {
+        if (youTube) orNull {
             kotlinx.coroutines.runBlocking { InnerTube.search("$what $who") }.sections.flatMap { it.items }.filterIsInstance<YtSong>()
                 .filter { it.videoId != videoId }.distinctBy { it.videoId }
                 .mapTo(out) { Copy("https://www.youtube.com/watch?v=${it.videoId}", it.title, it.artistText, it.durationSec, "YouTube") }
         }
-        runCatching { soundCloud(WarmYtDlp.info(context, "scsearch8:$who $what", listOf("--flat-playlist"))) }.onSuccess { out += it }
+        orNull { soundCloud(WarmYtDlp.info(context, "scsearch8:$who $what", listOf("--flat-playlist"))) }?.let { out += it }
         return out.filter { same(title, artist, seconds, it.title, it.from, it.seconds) }
             .sortedBy { c -> if (seconds != null && c.seconds != null) abs(seconds - c.seconds) else 3 }
             // (Of equals YouTube's first: that's where the song was picked.)

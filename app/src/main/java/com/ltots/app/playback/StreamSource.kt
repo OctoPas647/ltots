@@ -74,7 +74,12 @@ object StreamSource {
     // ---- where the sound comes from ------------------------------------------------------------------
 
     /** A stream as YouTube calls it, and until when that works. */
-    internal class Found(val url: String, val headers: Map<String, String>, val goodUntil: Long)
+    internal class Found(val url: String, val headers: Map<String, String>, val goodUntil: Long) {
+        /** A copy from elsewhere is a file, and only the last few of those are kept. */
+        fun there(): Boolean = !url.startsWith("file:") || File(Uri.parse(url).path.orEmpty()).isFile
+    }
+
+    private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
     private val found = object : LinkedHashMap<String, Found>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Found>?) = size > 64
@@ -88,8 +93,17 @@ object StreamSource {
     internal fun find(context: Context, uri: Uri, again: Boolean = false, fromStart: Boolean = true): Found {
         val videoId = videoId(uri) ?: throw IOException("Not a song: $uri")
         // (One song at a time is looked up twice at most: here and when it's played.)
-        synchronized(found) { if (again) found.remove(videoId) else found[videoId]?.takeIf { System.currentTimeMillis() < it.goodUntil }?.let { return it } }
-        val f = finderForTest?.invoke(videoId) ?: ask(context, videoId, uri, fromStart)
+        synchronized(found) { if (again) found.remove(videoId) else found[videoId]?.takeIf { System.currentTimeMillis() < it.goodUntil && it.there() }?.let { return it } }
+        // (One at a time for a song: the player and the fade's second one may both want it. Told to stop, as the player expects it.)
+        val f = try {
+            synchronized(locks.getOrPut(videoId) { Any() }) {
+                (if (again) null else synchronized(found) { found[videoId] }?.takeIf { System.currentTimeMillis() < it.goodUntil && it.there() })
+                    ?: finderForTest?.invoke(videoId) ?: ask(context, videoId, uri, fromStart)
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw java.io.InterruptedIOException("Not wanted any more").apply { initCause(e) }
+        }
         synchronized(found) { found[videoId] = f }
         return f
     }
@@ -101,18 +115,22 @@ object StreamSource {
         Engine.init(context)
         if (!kotlinx.coroutines.runBlocking { Engine.ensureReady() }) throw IOException(Engine.state.value.error ?: "The download engine couldn't start")
         elsewhere(context).getString(videoId, null)?.let { other ->
-            runCatching { copy(context, videoId, other) }.getOrNull()?.let { return it }
+            // In the middle of a song only the rest of the same file will do.
+            if (!fromStart) return copy(context, videoId, other)
+            OtherSources.orNull { copy(context, videoId, other) }?.let { return it }
+            elsewhere(context).edit().remove(videoId).apply()
+            runCatching { cache(context).removeResource(videoId) }
         }
         return try {
             youTube(context, videoId)
         } catch (e: WarmYtDlp.Refused) {
             // YouTube doesn't give it: the same song from wherever else it is.
             if (!fromStart) throw e
-            val copies = runCatching {
+            val copies = OtherSources.orNull {
                 OtherSources.find(context, videoId, uri.getQueryParameter("t").orEmpty(), uri.getQueryParameter("a").orEmpty(), uri.getQueryParameter("d")?.toIntOrNull(), youTube = !e.botCheck)
-            }.getOrDefault(emptyList())
+            }.orEmpty()
             for (c in copies) {
-                val f = runCatching { copy(context, videoId, c.url) }.getOrNull() ?: continue
+                val f = OtherSources.orNull { copy(context, videoId, c.url) } ?: continue
                 runCatching { cache(context).removeResource(videoId) }
                 elsewhere(context).edit().putString(videoId, c.url).apply()
                 return f
@@ -125,7 +143,7 @@ object StreamSource {
     private fun copy(context: Context, videoId: String, url: String): Found {
         val all = File(context.cacheDir, "stream-copies")
         val dir = File(all, videoId)
-        val f = dir.listFiles()?.firstOrNull { it.name.startsWith("song.") } ?: OtherSources.fetch(context, url, dir)
+        val f = dir.listFiles()?.firstOrNull(OtherSources::whole) ?: OtherSources.fetch(context, url, dir)
         all.listFiles()?.filter { it != dir }?.sortedByDescending { it.lastModified() }?.drop(2)?.forEach { it.deleteRecursively() }
         return Found(Uri.fromFile(f).toString(), emptyMap(), System.currentTimeMillis() + 3_600_000L)
     }
