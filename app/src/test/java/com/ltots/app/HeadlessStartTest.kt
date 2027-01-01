@@ -119,7 +119,6 @@ class PlaybackProcessStartTest {
     @org.junit.After fun tearDown() { AppProcess.nameForTest = null }
 
     private fun nothingOfTheScreen() {
-        assertNull("previews", started(com.ltots.app.recs.SongPreview, "app"))
         assertFalse("screen", started(LToTSApp.Companion, "uiReady", LToTSApp::class.java) as Boolean)
         assertFalse("songs' waveforms, beats, lyrics, AI", started(LToTSApp.Companion, "libraryReady", LToTSApp::class.java) as Boolean)
         assertNull("the preview hook", AudioEngine.onPlayingStarted)

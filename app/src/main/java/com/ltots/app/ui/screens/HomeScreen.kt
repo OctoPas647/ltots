@@ -35,7 +35,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -76,7 +76,6 @@ import com.ltots.app.download.DownloadManager
 import com.ltots.app.recs.RecSong
 import com.ltots.app.recs.Recommender
 import com.ltots.app.recs.Shelf
-import com.ltots.app.recs.SongPreview
 import com.ltots.app.ui.Inbox
 import com.ltots.app.ui.PlayerUi
 import com.ltots.app.ui.bottomChrome
@@ -106,7 +105,7 @@ private val MOODS = listOf("Energize", "Relax", "Feel good", "Workout", "Focus",
  * "Because you listened to …", the AI's picks for the vibe of what you've been playing, your
  * YouTube Music shelves when signed in, your mixes and songs to listen to again.
  *
- * Every new song can be previewed — 30 seconds of the hook — and downloaded from where it is,
+ * Every new song plays whole with a tap, without being saved, and can be downloaded from where it is,
  * so you hear whether you want it before getting it.
  */
 @Composable
@@ -118,7 +117,8 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
     val loading by Recommender.loading.collectAsStateWithLifecycle()
     val error by Recommender.error.collectAsStateWithLifecycle()
     val account by YtmAccount.account.collectAsStateWithLifecycle()
-    val preview by SongPreview.state.collectAsStateWithLifecycle()
+    val now = NowOn(player.streaming, player.loading, player.isPlaying)
+    val saved by DownloadManager.downloaded.collectAsStateWithLifecycle()
     val history by ListenHistory.items.collectAsStateWithLifecycle()
     val accountKnown by YtmAccount.loaded.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
@@ -149,7 +149,6 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
         radioSongs = null
         radio?.let { r -> radioSongs = runCatching { com.ltots.app.recs.Discover.radioSongs(r) }.getOrDefault(emptyList()) }
     }
-    LaunchedEffect(preview.error) { preview.error?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); SongPreview.clearError() } }
 
     // The phone's songs, for the parts that play straight away.
     val library by produceState(emptyList<Track>()) {
@@ -175,7 +174,6 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
 
     fun playLocal(tracks: List<Track>, index: Int = 0) {
         if (tracks.isEmpty()) return
-        SongPreview.stop()
         player.play(tracks, index)
         onOpenPlayer()
     }
@@ -201,12 +199,16 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
         }
     }
     val actions = SongActions(
-        preview = { s -> SongPreview.toggle(s) { player.controller?.pause() } },
+        play = { songs, s ->
+            // (A tap on the one that's playing pauses it.) The songs after it on the shelf follow.
+            if (player.streaming == s.videoId) player.togglePlay()
+            else player.playSongs(songs, songs.indexOfFirst { it.videoId == s.videoId }) { savedTrack(it, saved[it.videoId]) }
+        },
         download = { s ->
             val n = DownloadManager.enqueueSong(s)
             Toast.makeText(context, if (n > 0) "Downloading “${s.title}”" else "Already downloaded or in the queue", Toast.LENGTH_SHORT).show()
         },
-        notInterested = { s -> Recommender.notInterested(s); if (preview.videoId == s.videoId) SongPreview.stop() },
+        notInterested = { s -> Recommender.notInterested(s); if (player.streaming == s.videoId) player.controller?.seekToNextMediaItem() },
         lessOf = { a -> Recommender.lessOfArtist(a) },
     )
 
@@ -244,7 +246,7 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
 
     com.ltots.app.ui.components.SwipeBackPage("Radio", enabled = radio != null, onBack = { radio = null }) {
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topInset() + 10.dp, bottom = bottomChrome() + if (preview.active) 76.dp else 0.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topInset() + 10.dp, bottom = bottomChrome())) {
             // Greeting, refresh, account
             item("head") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -284,15 +286,15 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
                 val ms = moodSongs
                 if (ms == null) item("moodl") { LoadingRow() }
                 else if (ms.isEmpty()) item("mood0") { Hint("Nothing found right now — check your connection.") }
-                else item("moodq") { QuickPicks(ms, preview, actions) }
+                else item("moodq") { QuickPicks(ms, now, actions) }
             }
 
             radio?.let { r ->
-                item("radioh") { ShelfHeader(small = "Radio", title = r.title, sub = "Songs like ${r.seed.title}" + (if (r.seed.artistText.isNotBlank()) " by ${r.seed.artistText}" else "") + " · tap one to preview") }
+                item("radioh") { ShelfHeader(small = "Radio", title = r.title, sub = "Songs like ${r.seed.title}" + (if (r.seed.artistText.isNotBlank()) " by ${r.seed.artistText}" else "") + " · tap one to play") }
                 val rs = radioSongs
                 if (rs == null) item("radiol") { LoadingRow() }
                 else if (rs.isEmpty()) item("radio0") { Hint("Couldn't load this radio — check your connection.") }
-                else item("radioq") { QuickPicks(rs, preview, actions) }
+                else item("radioq") { QuickPicks(rs, now, actions) }
                 item("radiob") { Pill("← Back to Home", false, { radio = null }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             }
 
@@ -345,19 +347,19 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
                     when (shelf.kind) {
                         Shelf.Kind.QUICK_PICKS -> {
                             item("h:${shelf.id}") { ShelfHeader(small = null, title = shelf.title, sub = shelf.subtitle) }
-                            item("q:${shelf.id}") { QuickPicks(shelf.songs, preview, actions) }
+                            item("q:${shelf.id}") { QuickPicks(shelf.songs, now, actions) }
                         }
                         Shelf.Kind.BECAUSE -> {
                             item("h:${shelf.id}") { ShelfHeader(small = shelf.title, title = shelf.subtitle ?: "", sub = null) }
-                            item("c:${shelf.id}") { SongCarousel(shelf.songs, preview, actions) }
+                            item("c:${shelf.id}") { SongCarousel(shelf.songs, now, actions) }
                         }
                         Shelf.Kind.AI_VIBE -> {
                             item("h:${shelf.id}") { ShelfHeader(small = "AI picks", title = shelf.title.removePrefix("AI picks · "), sub = shelf.subtitle, ai = true) }
-                            item("c:${shelf.id}") { SongCarousel(shelf.songs, preview, actions) }
+                            item("c:${shelf.id}") { SongCarousel(shelf.songs, now, actions) }
                         }
                         Shelf.Kind.YOUTUBE -> {
                             item("h:${shelf.id}") { ShelfHeader(small = "YouTube Music", title = shelf.title, sub = null) }
-                            if (shelf.songs.isNotEmpty()) item("c:${shelf.id}") { SongCarousel(shelf.songs, preview, actions) }
+                            if (shelf.songs.isNotEmpty()) item("c:${shelf.id}") { SongCarousel(shelf.songs, now, actions) }
                             if (shelf.items.isNotEmpty()) item("i:${shelf.id}") {
                                 CollectionCarousel(shelf.items) { link -> Inbox.sharedText.value = link; onOpenGet() }
                             }
@@ -383,11 +385,11 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
                 val region = com.ltots.app.recs.Discover.regionName(d.region)
                 if (d.trending.isNotEmpty()) {
                     item("trendh") { RegionHeader("Trending", if (d.region == "ZZ") "Trending worldwide" else "Trending in $region") { pickRegion = true } }
-                    item("trend") { SongCarousel(d.trending.map { RecSong(it, 0.0, "Trending") }, preview, actions) }
+                    item("trend") { SongCarousel(d.trending.map { RecSong(it, 0.0, "Trending") }, now, actions) }
                 }
                 if (d.topSongs.isNotEmpty()) {
                     item("toph") { RegionHeader("Charts", if (d.region == "ZZ") "Top songs worldwide" else "Top songs in $region") { pickRegion = true } }
-                    item("top") { QuickPicks(d.topSongs.map { RecSong(it, 0.0, "Top song") }, preview, actions) }
+                    item("top") { QuickPicks(d.topSongs.map { RecSong(it, 0.0, "Top song") }, now, actions) }
                 }
                 if (d.artists.isNotEmpty()) {
                     item("arth") { ShelfHeader(small = "Charts", title = "Popular artists", sub = if (d.region == "ZZ") "Most played worldwide" else "Most played in $region") }
@@ -441,17 +443,24 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
             pickRegion = false
             com.ltots.app.audio.AudioEngine.updateSettings { it.copy(chartsRegion = code) }
         }
-
-        // The preview playing, with its download button.
-        if (preview.active) PreviewBar(preview, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomChrome() - 16.dp, start = 14.dp, end = 14.dp)) {
-            preview.song?.let(actions.download)
-        }
     }
     }
 }
 
+/** What's playing of the songs that aren't saved: its video id, and whether the sound is still on its way. */
+private data class NowOn(val videoId: String?, val loading: Boolean, val playing: Boolean)
+
+/** A song that's on the phone already: that file is played. */
+internal fun savedTrack(s: YtSong, uri: String?): Track? = uri?.let { android.net.Uri.parse(it) }?.let { u ->
+    Track(
+        id = u.lastPathSegment?.toLongOrNull() ?: -1L, uri = u, title = s.title, artist = s.artistText, album = s.album?.name ?: "",
+        albumId = -1, durationMs = (s.durationSec ?: 0) * 1000L, sampleRate = null, bitsPerSample = null, mime = null,
+    )
+}
+
 private class SongActions(
-    val preview: (YtSong) -> Unit,
+    /** Plays a song whole; the others given with it follow. */
+    val play: (List<YtSong>, YtSong) -> Unit,
     val download: (YtSong) -> Unit,
     val notInterested: (YtSong) -> Unit,
     val lessOf: (String) -> Unit,
@@ -549,7 +558,7 @@ private fun JumpBackIn(tracks: List<Track>, onPlay: (Track) -> Unit) {
 
 /** YouTube Music's Quick picks: pages of four songs side by side, swiped sideways. */
 @Composable
-private fun QuickPicks(songs: List<RecSong>, preview: SongPreview.State, actions: SongActions) {
+private fun QuickPicks(songs: List<RecSong>, now: NowOn, actions: SongActions) {
     val width = LocalConfiguration.current.screenWidthDp.dp
     LazyHorizontalGrid(
         GridCells.Fixed(4),
@@ -557,14 +566,14 @@ private fun QuickPicks(songs: List<RecSong>, preview: SongPreview.State, actions
         contentPadding = PaddingValues(horizontal = 12.dp),
     ) {
         items(songs, key = { it.song.videoId }) { r ->
-            QuickPickRow(r, preview, actions, Modifier.width(width * 0.86f))
+            QuickPickRow(r, now, actions, Modifier.width(width * 0.86f)) { actions.play(songs.map { it.song }, r.song) }
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun QuickPickRow(r: RecSong, preview: SongPreview.State, actions: SongActions, modifier: Modifier) {
+private fun QuickPickRow(r: RecSong, now: NowOn, actions: SongActions, modifier: Modifier, onPlay: () -> Unit) {
     val pal = LocalPalette.current
     val downloaded by DownloadManager.downloaded.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
@@ -572,37 +581,33 @@ private fun QuickPickRow(r: RecSong, preview: SongPreview.State, actions: SongAc
     Box(modifier) {
         Row(
             Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(12.dp))
-                .combinedClickable(onClick = { actions.preview(s) }, onLongClick = { menu = true })
+                .combinedClickable(onClick = onPlay, onLongClick = { menu = true })
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(contentAlignment = Alignment.Center) {
                 NetImage(s.thumbUrl, 50.dp, RoundedCornerShape(8.dp))
-                PreviewBadge(s, preview, 50.dp)
+                PlayingBadge(s, now, 50.dp)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(s.title, color = if (preview.videoId == s.videoId) pal.accent else pal.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(s.title, color = if (now.videoId == s.videoId) pal.accent else pal.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(listOf(s.artistText, r.reason).filter { it.isNotBlank() }.joinToString(" · "), color = pal.textDim,
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             DownloadButton(s, s.videoId in downloaded || DownloadManager.isQueued(s.videoId), actions)
         }
-        SongMenu(menu, s, actions) { menu = false }
+        SongMenu(menu, s, actions, onPlay) { menu = false }
     }
 }
 
-/** Over a cover: the preview's progress ring while it plays, a spinner while it loads. */
+/** Over a cover: this is the song that's playing; a spinner until there's sound. */
 @Composable
-private fun PreviewBadge(s: YtSong, preview: SongPreview.State, size: Dp) {
-    val pal = LocalPalette.current
-    if (preview.videoId != s.videoId) return
+private fun PlayingBadge(s: YtSong, now: NowOn, size: Dp) {
+    if (now.videoId != s.videoId) return
     Box(Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-        if (preview.loading) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(size * 0.45f))
-        else {
-            CircularProgressIndicator(progress = { preview.progress }, color = pal.accent, trackColor = Color.White.copy(alpha = 0.25f), strokeWidth = 2.5.dp, modifier = Modifier.size(size * 0.6f))
-            Icon(Icons.Rounded.Stop, "Stop preview", tint = Color.White, modifier = Modifier.size(size * 0.32f))
-        }
+        if (now.loading) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(size * 0.45f))
+        else Icon(if (now.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (now.playing) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(size * 0.45f))
     }
 }
 
@@ -615,46 +620,46 @@ private fun DownloadButton(s: YtSong, have: Boolean, actions: SongActions) {
 }
 
 @Composable
-private fun SongMenu(open: Boolean, s: YtSong, actions: SongActions, onDismiss: () -> Unit) {
+private fun SongMenu(open: Boolean, s: YtSong, actions: SongActions, onPlay: () -> Unit, onDismiss: () -> Unit) {
     DropdownMenu(open, onDismissRequest = onDismiss) {
-        DropdownMenuItem(text = { Text("Preview 30 seconds") }, onClick = { onDismiss(); actions.preview(s) })
+        DropdownMenuItem(text = { Text("Play") }, onClick = { onDismiss(); onPlay() })
         DropdownMenuItem(text = { Text("Download") }, onClick = { onDismiss(); actions.download(s) })
         DropdownMenuItem(text = { Text("Not interested") }, onClick = { onDismiss(); actions.notInterested(s) })
         s.artists.firstOrNull()?.name?.let { a -> DropdownMenuItem(text = { Text("Fewer songs by $a") }, onClick = { onDismiss(); actions.lessOf(a) }) }
     }
 }
 
-/** Spotify-style shelf of big square covers; tapping one previews it. */
+/** Spotify-style shelf of big square covers; tapping one plays it. */
 @Composable
-private fun SongCarousel(songs: List<RecSong>, preview: SongPreview.State, actions: SongActions) {
+private fun SongCarousel(songs: List<RecSong>, now: NowOn, actions: SongActions) {
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(songs, key = { it.song.videoId }) { r -> SongCard(r, preview, actions) }
+        items(songs, key = { it.song.videoId }) { r -> SongCard(r, now, actions) { actions.play(songs.map { it.song }, r.song) } }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SongCard(r: RecSong, preview: SongPreview.State, actions: SongActions) {
+private fun SongCard(r: RecSong, now: NowOn, actions: SongActions, onPlay: () -> Unit) {
     val pal = LocalPalette.current
     val downloaded by DownloadManager.downloaded.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
     val s = r.song
     val have = s.videoId in downloaded || DownloadManager.isQueued(s.videoId)
     Box {
-        Column(Modifier.width(150.dp).clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = { actions.preview(s) }, onLongClick = { menu = true }).padding(bottom = 8.dp)) {
+        Column(Modifier.width(150.dp).clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onPlay, onLongClick = { menu = true }).padding(bottom = 8.dp)) {
             Box {
                 NetImage(s.thumbUrl, 150.dp, RoundedCornerShape(12.dp), px = 400)
-                PreviewBadge(s, preview, 150.dp)
-                // Play-the-preview and download, over the cover's bottom corners.
+                PlayingBadge(s, now, 150.dp)
+                // Play and download, over the cover's bottom corners.
                 Row(Modifier.align(Alignment.BottomEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     CoverButton(if (have) Icons.Rounded.Check else Icons.Rounded.Download, if (have) "Downloaded" else "Download") { if (!have) actions.download(s) }
-                    if (preview.videoId != s.videoId) CoverButton(Icons.Rounded.PlayArrow, "Preview", accent = true) { actions.preview(s) }
+                    if (now.videoId != s.videoId) CoverButton(Icons.Rounded.PlayArrow, "Play", accent = true, onClick = onPlay)
                 }
             }
             Text(s.title, color = pal.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             Text(s.artistText, color = pal.textDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        SongMenu(menu, s, actions) { menu = false }
+        SongMenu(menu, s, actions, onPlay) { menu = false }
     }
 }
 
@@ -772,7 +777,7 @@ private fun ArtistCarousel(artists: List<com.ltots.app.ytm.YtArtist>, onOpen: (S
     }
 }
 
-/** Radios: the song's cover with "Radio" over it; tapping opens its songs to preview. */
+/** Radios: the song's cover with "Radio" over it; tapping opens its songs. */
 @Composable
 private fun RadioCarousel(radios: List<com.ltots.app.recs.Radio>, onOpen: (com.ltots.app.recs.Radio) -> Unit) {
     val pal = LocalPalette.current
@@ -803,26 +808,6 @@ private fun LocalArt(trackId: Long, size: Dp, shape: androidx.compose.ui.graphic
         val b = bmp
         if (b != null) Image(remember(b) { b.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Icon(Icons.Rounded.MusicNote, null, tint = pal.textFaint, modifier = Modifier.size(size / 2.5f))
-    }
-}
-
-/** The preview playing: its song, 30 seconds of progress, download and stop. */
-@Composable
-private fun PreviewBar(p: SongPreview.State, modifier: Modifier, onDownload: () -> Unit) {
-    val pal = LocalPalette.current
-    GlassPanel(modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(20.dp), tintBoost = 0.1f) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            NetImage(p.thumbUrl, 44.dp, RoundedCornerShape(10.dp))
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(if (p.loading) "Loading preview…" else "Preview · ${p.title}", color = pal.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(p.artist, color = pal.textDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
-                LinearProgressIndicator(progress = { p.progress }, Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)), color = pal.accent, trackColor = pal.text.copy(alpha = 0.12f))
-            }
-            IconButton(onClick = onDownload) { Icon(Icons.Rounded.Download, "Download", tint = pal.accent) }
-            IconButton(onClick = { SongPreview.stop() }) { Icon(Icons.Rounded.Close, "Stop preview", tint = pal.text) }
-        }
     }
 }
 

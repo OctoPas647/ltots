@@ -70,12 +70,18 @@ object Engine {
         }
     }
 
+    /** The screen's process and the player's both use the engine: only one of them unpacks it at a time. */
+    private fun <T> alone(block: () -> T): T {
+        val f = File(app.filesDir, "ltots/engine.lock").apply { parentFile?.mkdirs() }
+        return java.io.RandomAccessFile(f, "rw").use { r -> r.channel.lock().use { block() } }
+    }
+
     suspend fun ensureReady(): Boolean = mutex.withLock {
         if (_state.value.ready) return true
         _state.value = _state.value.copy(preparing = true, error = null, message = "Preparing the download engine…")
 
         val ok = withContext(Dispatchers.IO) {
-            runCatching {
+            runCatching { alone {
                 val prefs = readPrefs()
                 val installed = prefs.optString("installed").ifBlank { null }
                 val binary = File(app.noBackupFilesDir, "${YoutubeDL.baseName}/${YoutubeDL.ytdlpDirName}/${YoutubeDL.ytdlpBin}")
@@ -85,7 +91,7 @@ object Engine {
                 prefs.put("installed", now)
                 writePrefs(prefs)
                 _state.value = _state.value.copy(version = now)
-            }.recoverCatching { firstFailure ->
+            } }.recoverCatching { firstFailure -> alone {
                 Log.e(TAG, "Download-engine startup failed; clearing cached runtime and retrying once", firstFailure)
                 clearEngineRuntime()
                 initEngine()
@@ -95,7 +101,7 @@ object Engine {
                 prefs.put("installed", now)
                 writePrefs(prefs)
                 _state.value = _state.value.copy(version = now)
-            }
+            } }
         }
 
         _state.value = _state.value.copy(
@@ -115,6 +121,7 @@ object Engine {
         _state.value = _state.value.copy(updating = true, error = null)
         // (A download that starts meanwhile waits in [ensureReady] until the file has been replaced.)
         val result = mutex.withLock {
+            WarmYtDlp.stop()
             withContext(Dispatchers.IO) { runCatching { YoutubeDL.updateYoutubeDL(app, YoutubeDL.UpdateChannel.STABLE) } }
         }
         val prefs = readPrefs().put("lastCheck", System.currentTimeMillis())

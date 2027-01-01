@@ -104,7 +104,7 @@ object BeatIndex {
 
     /** Works out [uri]'s beats in the background, unless they're there: the classic way, or by the AI with [useAi]. */
     fun request(context: Context, uri: Uri, useAi: Boolean = false) {
-        if (useAi && !aiInstalled) return
+        if (useAi && !aiInstalled || !SpectrumIndex.canIndex(uri)) return
         val app = context.applicationContext
         val tag = "$uri|$useAi"
         val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {

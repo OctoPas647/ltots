@@ -38,6 +38,14 @@ class PlayerUi {
     var mediaId by mutableStateOf<String?>(null)
     var trackId by mutableLongStateOf(-1L)
     var artworkData by mutableStateOf<ByteArray?>(null)
+    /** Where the cover of a song that isn't on the phone is (see [StreamSource][com.ltots.app.playback.StreamSource]). */
+    var artworkUrl by mutableStateOf<String?>(null)
+    /** The video id of the playing song when it's streamed, not a file on the phone. */
+    var streaming by mutableStateOf<String?>(null)
+    /** It's to play, but the sound isn't there yet. */
+    var loading by mutableStateOf(false)
+    /** What couldn't be played, to be told once. */
+    var problem by mutableStateOf<String?>(null)
     var durationMs by mutableLongStateOf(0L)
     var positionMs by mutableLongStateOf(0L)
     var bufferedFraction by mutableFloatStateOf(0f)
@@ -57,6 +65,9 @@ class PlayerUi {
         mediaId = c.currentMediaItem?.mediaId
         trackId = c.currentMediaItem?.mediaMetadata?.extras?.getLong("trackId", -1L) ?: -1L
         artworkData = md.artworkData
+        streaming = com.ltots.app.playback.StreamSource.videoId(c.currentMediaItem?.let { it.localConfiguration?.uri ?: it.requestMetadata.mediaUri })
+        artworkUrl = if (streaming != null) c.currentMediaItem?.mediaMetadata?.artworkUri?.toString() else null
+        loading = c.playWhenReady && c.playbackState == Player.STATE_BUFFERING
         durationMs = c.duration.takeIf { it > 0 } ?: (c.currentMediaItem?.mediaMetadata?.durationMs ?: 0L)
         positionMs = c.currentPosition
         bufferedFraction = c.bufferedPercentage / 100f
@@ -76,9 +87,33 @@ class PlayerUi {
     fun play(tracks: List<Track>, startIndex: Int, shuffle: Boolean = false) {
         val c = controller ?: return
         if (tracks.isEmpty()) return
-        com.ltots.app.recs.SongPreview.stop()
         c.shuffleModeEnabled = shuffle
         c.setMediaItems(tracks.map { it.toMediaItem() }, startIndex.coerceIn(0, tracks.size - 1), 0L)
+        c.prepare()
+        c.play()
+    }
+
+    /** The streamed song that's playing, to save it. */
+    fun playingSong(): com.ltots.app.ytm.YtSong? = streaming?.let { id ->
+        com.ltots.app.ytm.YtSong(
+            id, title, artist.split(", ").filter { it.isNotBlank() }.map { com.ltots.app.ytm.YtRef(it, null) },
+            album = album.takeIf { it.isNotBlank() }?.let { com.ltots.app.ytm.YtRef(it, null) },
+            durationSec = (durationMs / 1000).toInt().takeIf { it > 0 }, thumbUrl = artworkUrl,
+        )
+    }
+
+    /**
+     * Plays songs from YouTube Music whole, without saving them, starting with the one at [startIndex]
+     * and going on with those after it. [saved]: where a song is on the phone, if it is: then that's played.
+     */
+    fun playSongs(songs: List<com.ltots.app.ytm.YtSong>, startIndex: Int, saved: (com.ltots.app.ytm.YtSong) -> Track? = { null }) {
+        val c = controller ?: return
+        if (songs.isEmpty()) return
+        c.shuffleModeEnabled = false
+        c.setMediaItems(
+            songs.map { s -> saved(s)?.toMediaItem() ?: com.ltots.app.playback.StreamSource.item(s) },
+            startIndex.coerceIn(0, songs.size - 1), 0L,
+        )
         c.prepare()
         c.play()
     }
@@ -101,6 +136,10 @@ fun rememberPlayerUi(controller: MediaController?): PlayerUi {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) ui.jumps++
                 ui.refresh()
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (ui.streaming != null) ui.problem = "Couldn't play “${ui.title}”. Check your connection and try again."
             }
         }
         controller.addListener(listener)
@@ -126,16 +165,22 @@ fun rememberPlayerUi(controller: MediaController?): PlayerUi {
 
 /** Artwork of the current song: the cached album thumbnail, else art embedded in the file. */
 @Composable
-fun rememberArtwork(trackId: Long, embedded: ByteArray?, px: Int = 768): Bitmap? {
+fun rememberArtwork(trackId: Long, embedded: ByteArray?, px: Int = 768, url: String? = null): Bitmap? {
     val context = LocalContext.current
     // In memory already (the next song's cover is fetched ahead, see [prefetchArtwork]): shown in
     // the same frame as the song change. Otherwise the last cover stays until the new one is
     // ready, instead of the page flashing empty.
-    val state = produceState(if (trackId >= 0) LocalLibrary.peekArtwork(trackId, px) else null, trackId, embedded) {
+    val state = produceState(if (trackId >= 0) LocalLibrary.peekArtwork(trackId, px) else com.ltots.app.ui.components.NetImages.peek(url, px), trackId, embedded, url) {
         val cached = if (trackId >= 0) LocalLibrary.peekArtwork(trackId, px) else null
-        value = cached ?: loadArtwork(context, trackId, embedded, px)
+        value = cached ?: loadArtwork(context, trackId, embedded, px) ?: url?.let { com.ltots.app.ui.components.NetImages.load(it, px) }?.let(::square)
     }
     return state.value
+}
+
+/** A video's picture is wide: its middle, as a cover. */
+private fun square(b: Bitmap): Bitmap {
+    val side = minOf(b.width, b.height)
+    return if (kotlin.math.abs(b.width - b.height) <= 2) b else Bitmap.createBitmap(b, (b.width - side) / 2, (b.height - side) / 2, side, side)
 }
 
 /** Loads the cover of the song after [controller]'s current one, so it's ready when it starts. */

@@ -72,9 +72,6 @@ open class LToTSApp : Application(), androidx.work.Configuration.Provider {
             uiReady = true
             val app = context.applicationContext
             com.ltots.app.ui.components.NetImages.init(app)
-            com.ltots.app.recs.SongPreview.init(app)
-            // A song playing ends a recommendation preview.
-            AudioEngine.onPlayingStarted = { com.ltots.app.recs.SongPreview.stop() }
             val pkg = app.packageManager.getPackageInfo(app.packageName, 0)
             ThemeState.init(freshInstall = pkg.firstInstallTime == pkg.lastUpdateTime)
             com.ltots.app.data.EqProfiles.load()

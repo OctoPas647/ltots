@@ -177,6 +177,7 @@ object WaveIndex {
     fun request(context: Context, uris: List<Uri>) {
         val app = context.applicationContext
         for (u in uris) {
+            if (!SpectrumIndex.canIndex(u)) continue
             val key = u.toString()
             val job = synchronized(jobs) {
                 if (!AppVisibility.foreground.value) return

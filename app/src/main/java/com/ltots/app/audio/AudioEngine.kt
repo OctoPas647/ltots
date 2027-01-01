@@ -285,7 +285,8 @@ object AudioEngine : SoundSource {
             .setMp3ExtractorFlags(androidx.media3.extractor.mp3.Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
             .setConstantBitrateSeekingEnabled(true)
         // Songs lent by another phone in a room (Make this main) are read with LToTS's own client.
-        val sources = com.ltots.app.rooms.RoomDataSource.Factory(androidx.media3.datasource.DefaultDataSource.Factory(context))
+        val sources = com.ltots.app.rooms.RoomDataSource.Factory(
+            androidx.media3.datasource.DefaultDataSource.Factory(context, com.ltots.app.playback.StreamSource.factory(context)))
         val p = ExoPlayer.Builder(context, renderers, androidx.media3.exoplayer.source.DefaultMediaSourceFactory(sources, extractors))
             .setAudioAttributes(attributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
@@ -293,6 +294,7 @@ object AudioEngine : SoundSource {
             // Let the playback loop sleep until the audio output actually needs more data,
             // instead of waking every 10 ms.
             .experimentalSetDynamicSchedulingEnabled(true)
+            .setLoadControl(com.ltots.app.playback.StreamSource.loadControl())
             // Direct playback is decided for each song on its own.
             .setTrackSelector(PerSongOffload(context, ::mayOffload).also { songOffload = it })
             .build()

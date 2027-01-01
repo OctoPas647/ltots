@@ -183,7 +183,10 @@ object Crossfade {
                 DefaultAudioSink.Builder(context).setAudioProcessorChain(chain)
                     .setAudioOutputProvider(ScreenOffBuffer.provider(context, crossfade = true)).build()
         }
-        return ExoPlayer.Builder(context, renderers)
+        // (Songs that aren't saved come from the same cache as the main player's.)
+        val sources = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+            androidx.media3.datasource.DefaultDataSource.Factory(context, com.ltots.app.playback.StreamSource.factory(context)))
+        return ExoPlayer.Builder(context, renderers, sources)
             .setAudioAttributes(AudioEngine.attributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(false)
             // It waits ready before a fade and only ever sounds alongside the main player, whose

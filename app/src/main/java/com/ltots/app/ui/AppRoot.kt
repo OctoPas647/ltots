@@ -45,6 +45,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -167,7 +168,12 @@ fun AppRoot() {
     var historyOpen by rememberSaveable { mutableStateOf(false) }
     // The Profile tab shows Look instead of the profiles.
     var lookOpen by rememberSaveable { mutableStateOf(false) }
-    val artwork = rememberArtwork(player.trackId, player.artworkData)
+    val artwork = rememberArtwork(player.trackId, player.artworkData, url = player.artworkUrl)
+    // A song that couldn't be played, wherever it was started from.
+    player.problem?.let { p ->
+        val c = androidx.compose.ui.platform.LocalContext.current
+        LaunchedEffect(p) { android.widget.Toast.makeText(c, p, android.widget.Toast.LENGTH_LONG).show(); player.problem = null }
+    }
     // The next song's cover, fetched ahead so it shows the moment that song starts.
     val appContext = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(player.trackId) { runCatching { prefetchArtwork(appContext, player.controller) } }
@@ -583,8 +589,10 @@ private fun MiniPlayer(player: PlayerUi, artwork: android.graphics.Bitmap?, bar:
                     modifier = Modifier.graphicsLayer { alpha = (1f - bar.value * 1.8f).coerceIn(0f, 1f) },
                 )
             }
+            SaveStreamed(player)
             IconButton(onClick = { player.togglePlay() }) {
-                Icon(if (player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/pause", tint = pal.accent, modifier = Modifier.size(30.dp))
+                if (player.loading) androidx.compose.material3.CircularProgressIndicator(color = pal.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(24.dp))
+                else Icon(if (player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/pause", tint = pal.accent, modifier = Modifier.size(30.dp))
             }
             IconButton(onClick = { player.controller?.seekToNext() }) {
                 Icon(Icons.Rounded.SkipNext, "Next", tint = pal.text)
@@ -612,6 +620,23 @@ private fun MiniPlayer(player: PlayerUi, artwork: android.graphics.Bitmap?, bar:
                     }
                 }
         )
+    }
+}
+
+/** For a song that's only being played, not on the phone: keep it. */
+@Composable
+internal fun SaveStreamed(player: PlayerUi) {
+    val id = player.streaming ?: return
+    val pal = LocalPalette.current
+    val saved by com.ltots.app.download.DownloadManager.downloaded.collectAsStateWithLifecycle()
+    val tasks by com.ltots.app.download.DownloadManager.tasks.collectAsStateWithLifecycle()
+    val going = tasks.any { it.meta.videoId == id && !it.state.finished }
+    IconButton(onClick = { player.playingSong()?.let { com.ltots.app.download.DownloadManager.enqueueSong(it) } }, enabled = id !in saved && !going) {
+        when {
+            going -> androidx.compose.material3.CircularProgressIndicator(color = pal.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
+            id in saved -> Icon(Icons.Rounded.Check, "Saved", tint = pal.accent)
+            else -> Icon(Icons.Rounded.Download, "Save this song", tint = pal.text)
+        }
     }
 }
 
