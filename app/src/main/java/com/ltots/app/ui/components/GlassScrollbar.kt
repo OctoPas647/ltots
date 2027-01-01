@@ -239,10 +239,11 @@ private fun ScrollbarFor(target: ScrollTarget, show: ScrollbarShow, modifier: Mo
     val density = LocalDensity.current
 
     var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(dragging) { host.held = dragging }
+    // (Told at the touch itself: a frame later the page around it has already moved the slider away under the finger.)
+    fun drag(on: Boolean) { dragging = on; host.held = on }
     DisposableEffect(Unit) { onDispose { host.held = false; host.lit = null } }
     // Letters are there all the time: what's hidden can't be taken hold of.
-    target.index?.let { x -> LetterIndex(target, x, host, modifier) { dragging = it }; return }
+    target.index?.let { x -> LetterIndex(target, x, host, modifier, ::drag); return }
     val scrolling by remember(target) { derivedStateOf { target.scrolling } }
     // While scrolling: shows as the list moves, stays a moment after it stops.
     var lingering by remember { mutableStateOf(false) }
@@ -311,9 +312,9 @@ private fun ScrollbarFor(target: ScrollTarget, show: ScrollbarShow, modifier: Mo
                 .semantics { contentDescription = "Scroll slider" }
                 .pointerInput(target) {
                     detectVerticalDragGestures(
-                        onDragStart = { o -> dragging = true; onTouch.value(o.y) },
-                        onDragEnd = { dragging = false },
-                        onDragCancel = { dragging = false },
+                        onDragStart = { o -> drag(true); onTouch.value(o.y) },
+                        onDragEnd = { drag(false) },
+                        onDragCancel = { drag(false) },
                     ) { change, _ -> change.consume(); onTouch.value(change.position.y) }
                 }
                 .pointerInput(target) { detectTapGestures { o -> onTouch.value(o.y) } },

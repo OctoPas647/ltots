@@ -130,6 +130,7 @@ class LetterIndexTest {
         // Idle, never scrolled: the letters are there all the same.
         val bar = rule.onNodeWithContentDescription("Letters to scroll to")
         bar.performTouchInput { down(percentOffset(0.1f, (letters.indexOf("K") + 0.1f) / letters.size)) }
+        assertTrue("held from the touch itself, before the next frame", host.held)
         pass()
         assertEquals("K", Alphabet.initial(songs[list.firstVisibleItemIndex]))
         assertEquals("K", host.lit)
