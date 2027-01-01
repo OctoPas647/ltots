@@ -314,7 +314,7 @@ internal fun lettersShown(n: Int, room: Int): Int = if (room <= 0) n else ((n + 
 /** Which letters are written out, every [every]th: counted afresh from the first Cyrillic one, so each alphabet begins with its first. */
 internal fun lettersWritten(letters: List<String>, every: Int): List<Boolean> {
     val second = letters.indexOfFirst { it[0] in '\u0400'..'\u04FF' }.let { if (it < 0) letters.size else it }
-    return letters.indices.map { i -> if (i >= second) (i - second) % every == 0 else i % every == 0 && (every == 1 || i != second - 1) }
+    return letters.indices.map { i -> if (i >= second) (i - second) % every == 0 else i % every == 0 && (every == 1 || i != second - 1 || second == letters.size) }
 }
 
 /**
