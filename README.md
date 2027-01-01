@@ -248,12 +248,12 @@ newer APK updates the app and keeps your settings.
   as strongly as the visualizer is drawn there; between the bars and everywhere else the cover
   stays exactly at Cover opacity (e.g. a solid cover the bars show through). Its reset makes it
   follow Cover opacity again.
-- **Glass Library top** (Look > Glass, on by default) – the whole top of the Library page (title,
-  search, the Songs / Albums / Artists / Mixes buttons and the sort buttons) sits on one liquid-glass
-  panel that floats over the page like the bars at the bottom: the songs scroll on under it and
-  its glass blurs and bends them as they pass; off puts them straight on the background above the
-  list. Kept per Look profile and when
-  switching themes.
+- **The Library's buttons** – Songs, Albums, Artists and Mixes float by themselves on the two sides of the
+  camera; the logo, search and shuffle float below, go away as you scroll down and come back as soon as you
+  scroll up. Look > Glass > **Glass Library buttons** (on by default): of glass, or plain.
+- **Letters beside the Library** – the slider of Songs, Albums and Artists is an index: A–Z, `#` for numbers,
+  `&` for names that start with a symbol, then А–Я. Touch or drag anywhere on it to go to a letter; everything
+  that starts with it lights up.
 - **Gradient flow** (Look > Visualizer) – like a TV's backlight: the screen round the cover glows in
   the colours of the cover's edges (each spot along an edge takes the average of the cover's
   outermost 10 pixels there). On AMOLED it melts into your own colour further out; on the other
