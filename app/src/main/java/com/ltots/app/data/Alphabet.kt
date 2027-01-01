@@ -4,15 +4,18 @@ import java.text.Normalizer
 import java.util.Locale
 
 /**
- * How names are put in order in the Library: A to Z first, then numbers and everything that's neither
- * ("#"), and the Cyrillic ones last, А to Я. Punctuation in front doesn't count, and a letter with an
- * accent goes with the plain one (É with E). The index beside the lists ([index]) follows the same order.
+ * How names are put in order in the Library, by the very first character as it's seen: A to Z, then numbers
+ * ("#"), then the ones that start with a symbol or another kind of writing ("&"), and the Cyrillic ones last,
+ * А to Я. A letter with an accent goes with the plain one (É with E). The index beside the lists ([index])
+ * follows the same order.
  */
 object Alphabet {
     private const val LATIN = 0
-    private const val OTHER = 1
-    private const val CYRILLIC = 2
-    const val SYMBOL = "#"
+    private const val DIGIT = 1
+    private const val OTHER = 2
+    private const val CYRILLIC = 3
+    const val NUMBER = "#"
+    const val SYMBOL = "&"
 
     /** A name's place. Made once per name: comparing it is cheap. */
     class Key internal constructor(private val part: Int, private val text: String) : Comparable<Key> {
@@ -20,8 +23,6 @@ object Alphabet {
     }
 
     private val MARKS = Regex("\\p{Mn}+")
-
-    private fun start(s: String): Int = s.indexOfFirst { it.isLetterOrDigit() }
 
     /** The first letter as it's listed: Latin without its accent, Cyrillic as it is (Ё with Е); null: neither. */
     private fun letter(c: Char): Char? = when (Character.UnicodeScript.of(c.code)) {
@@ -36,16 +37,23 @@ object Alphabet {
         .replace("æ", "ae").replace("Æ", "AE").replace("œ", "oe").replace("Œ", "OE").replace("ß", "ss")
 
     fun key(name: String): Key {
-        val i = start(name)
-        if (i < 0) return Key(OTHER, name)
-        val rest = name.substring(i).lowercase(Locale.ROOT)
-        val l = letter(name[i]) ?: return Key(OTHER, rest)
+        val n = name.trimStart()
+        val c = n.firstOrNull() ?: return Key(OTHER, "")
+        val low = n.lowercase(Locale.ROOT)
+        if (c.isDigit()) return Key(DIGIT, numbered(low))
+        val l = letter(c) ?: return Key(OTHER, low)
         // (Й is a letter of its own, not И with a mark: Cyrillic is compared as it's written.)
-        return if (l in 'A'..'Z') Key(LATIN, plain(rest)) else Key(CYRILLIC, rest.replace('ё', 'е'))
+        return if (l in 'A'..'Z') Key(LATIN, plain(low)) else Key(CYRILLIC, low.replace('ё', 'е'))
     }
 
-    /** The letter a name is found under, or [SYMBOL]. */
-    fun initial(name: String): String = start(name).takeIf { it >= 0 }?.let { letter(name[it]) }?.toString() ?: SYMBOL
+    /** The number in front counts as a number: 7 comes before 24, and 24 before 1999. */
+    private fun numbered(s: String): String = s.takeWhile { it.isDigit() }.let { d -> d.trimStart('0').padStart(12, '0') + s.substring(d.length) }
+
+    /** What a name is found under: its first letter, [NUMBER] or [SYMBOL]. */
+    fun initial(name: String): String {
+        val c = name.trimStart().firstOrNull() ?: return SYMBOL
+        return if (c.isDigit()) NUMBER else letter(c)?.toString() ?: SYMBOL
+    }
 
     fun <T> sorted(items: List<T>, name: (T) -> String): List<T> =
         items.map { key(name(it)) to it }.sortedWith(compareBy { it.first }).map { it.second }

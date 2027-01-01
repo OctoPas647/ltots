@@ -85,6 +85,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import com.ltots.app.ui.components.LETTERS_ROOM
+import com.ltots.app.ui.components.litByLetter
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -214,47 +224,71 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
         }
     }
 
-    // The top of the page: on one liquid-glass panel (Look > Glass > Glass Library top), or
-    // straight on the background. On the panel, the search box and shuffle button are plain
-    // tinted shapes rather than glass on glass.
+    // The top of the page: single things floating over the songs (Look > Glass > Glass Library buttons: of glass, or plain).
     val cfg = LocalThemeConfig.current
     val density = LocalDensity.current
     val headerGlass = cfg.libraryHeaderGlass
     val inner = pal.text.copy(alpha = 0.08f)
 
-    // The very top. By default the clock and status icons are hidden on this page and the menu
-    // moves up to the top of the screen: the logo in the top-left corner, level with the camera
-    // (kept inside the screen's rounded corner, and below the camera if it's right above).
-    // With the clock shown (Look > Library page), the menu sits right below it.
+    // By default the clock and status icons are hidden on this page and the buttons stand beside the camera;
+    // with them shown (Look > Library page) the buttons are right below.
     val compactTop = !cfg.libraryStatusBar
     PageBars.StatusBar(hide = compactTop && !cfg.hideStatusBar, show = cfg.libraryStatusBar && cfg.hideStatusBar)
     val area = rememberTopArea()
-    val sidePad = if (headerGlass) 20.dp else 16.dp
-    // The bar runs the whole way across: below the clock, or with that hidden below a camera in the edge.
-    val rowTop = if (!compactTop) topInset() + 10.dp
-        else maxOf(area.minTop(sidePad, 40.dp, 11.dp), if (area.hasCutout) area.cutoutBottom + 6.dp else 0.dp, 10.dp)
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    // Songs and Albums to the left of the camera, Artists and Mixes to the right: inside the screen's rounded
+    // corners, and clear of the camera. With the clock shown, or the camera elsewhere, they're one row below.
+    val around = compactTop && area.hasCutout && area.cutoutLeft > 110.dp && screenWidth - area.cutoutRight > 110.dp
+    val placesTop = when {
+        !compactTop -> topInset() + 6.dp
+        around || !area.hasCutout -> area.minTop(CORNER_PAD, 60.dp, PLACE_HEIGHT / 2)
+        else -> maxOf(area.cutoutBottom + 4.dp, area.minTop(CORNER_PAD, 60.dp, PLACE_HEIGHT / 2))
+    }
+    val placesEnd = placesTop + PLACE_HEIGHT + 8.dp
     val albums = remember(filtered) { filtered.distinctBy { it.albumId }.size }
     val artists = remember(filtered) { filtered.distinctBy { it.artist }.size }
-    fun show(v: LibView) { view = if (view == v) LibView.SONGS else v; openGroup = null }
+    fun show(v: LibView) { view = v; openGroup = null }
     androidx.activity.compose.BackHandler(enabled = view != LibView.SONGS && openGroup == null) { view = LibView.SONGS }
+    // Songs pass behind what floats here: it has to be solid enough to read.
+    val solid = com.ltots.app.ui.glass.pageBase(cfg.pureBlack, pal.dark).copy(alpha = if (headerGlass) 0.72f else 0.94f)
 
-    // Always there: the logo, and beside it one bar to search, see the history and shuffle.
-    val top: @Composable ColumnScope.() -> Unit = {
-        Row(Modifier.padding(top = rowTop, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Logo(44.dp)
-            Spacer(Modifier.width(10.dp))
-            val shape = RoundedCornerShape(26.dp)
-            val bar: @Composable (@Composable BoxScope.() -> Unit) -> Unit = { content ->
-                if (headerGlass) Box(Modifier.weight(1f).height(52.dp).clip(shape).background(inner), content = content)
-                else GlassPanel(Modifier.weight(1f).height(52.dp), shape = shape, strength = 0.8f, content = content)
+    val places: @Composable () -> Unit = {
+        @Composable fun RowScope.place(v: LibView, name: String) = Floating(headerGlass, RoundedCornerShape(50), if (view == v) pal.accent else solid, Modifier.weight(1f).height(PLACE_HEIGHT)) {
+            Box(
+                Modifier.fillMaxSize().clickable { show(v) }.semantics { selected = view == v }, contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    name, color = if (view == v) pal.onAccent else pal.text, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+                    // (Its size follows the button, not the phone's text size: between the camera and the corner there's no more room.)
+                    fontSize = with(density) { 13.5.dp.toSp() },
+                )
             }
-            bar {
-                Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        }
+        Row(Modifier.fillMaxWidth().padding(start = CORNER_PAD, end = CORNER_PAD, top = placesTop), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (around) {
+                Row(Modifier.width(area.cutoutLeft - CORNER_PAD - 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { place(LibView.SONGS, "Songs"); place(LibView.ALBUMS, "Albums") }
+                Spacer(Modifier.weight(1f))
+                Row(Modifier.width(screenWidth - area.cutoutRight - CORNER_PAD - 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { place(LibView.ARTISTS, "Artists"); place(LibView.MIXES, "Mixes") }
+            } else { place(LibView.SONGS, "Songs"); place(LibView.ALBUMS, "Albums"); place(LibView.ARTISTS, "Artists"); place(LibView.MIXES, "Mixes") }
+        }
+    }
+
+    // The logo, the search and shuffle: each on its own. They go as you scroll down, and come back on the way up.
+    val finder: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth().height(FINDER_HEIGHT).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Logo(46.dp)
+            Floating(headerGlass, RoundedCornerShape(24.dp), solid, Modifier.weight(1f).height(48.dp)) {
+                Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Search, null, tint = pal.textDim, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(10.dp))
                     Box(Modifier.weight(1f)) {
                         if (query.isEmpty()) Text(
-                            if (songsOnly.isEmpty()) "Search your music" else "Search ${"%,d".format(Locale.ROOT, songsOnly.size)} songs",
+                            when {
+                                songsOnly.isEmpty() -> "Search your music"
+                                view == LibView.ALBUMS -> "Search ${"%,d".format(Locale.ROOT, albums)} albums"
+                                view == LibView.ARTISTS -> "Search ${"%,d".format(Locale.ROOT, artists)} artists"
+                                else -> "Search ${"%,d".format(Locale.ROOT, songsOnly.size)} songs"
+                            },
                             color = pal.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         BasicTextField(
@@ -266,32 +300,19 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
                     }
                     if (query.isNotEmpty()) IconButton(onClick = { query = "" }, Modifier.size(42.dp)) { Icon(Icons.Rounded.Close, "Clear", tint = pal.text) }
                     else IconButton(onClick = onOpenHistory, Modifier.size(42.dp)) { Icon(Icons.Rounded.History, "History", tint = pal.textDim) }
-                    Box(
-                        Modifier.size(42.dp).clip(CircleShape).background(if (filtered.isEmpty()) pal.text.copy(alpha = 0.08f) else pal.accent)
-                            .clickable(enabled = filtered.isNotEmpty()) { player.play(filtered, filtered.indices.random(), shuffle = true); onOpenPlayer() },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.Shuffle, "Shuffle all", tint = if (filtered.isEmpty()) pal.textFaint else pal.onAccent, modifier = Modifier.size(22.dp)) }
                 }
+            }
+            Floating(headerGlass, CircleShape, if (filtered.isEmpty()) solid else pal.accent, Modifier.size(48.dp)) {
+                Box(
+                    Modifier.fillMaxSize().clickable(enabled = filtered.isNotEmpty()) { player.play(filtered, filtered.indices.random(), shuffle = true); onOpenPlayer() },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.Shuffle, "Shuffle all", tint = if (filtered.isEmpty()) pal.textFaint else pal.onAccent, modifier = Modifier.size(23.dp)) }
             }
         }
     }
 
-    // Goes up with the songs: what to look at, and how it's sorted.
+    // Goes up with the songs: how they're sorted, and what's left out.
     val more: @Composable ColumnScope.() -> Unit = {
-        val mixes = Mixes.peek(filtered, moods)?.size
-        val gap = 8.dp
-        Column(Modifier.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                LibTile(Icons.Rounded.Album, "Albums", albums.takeIf { it > 0 }, view == LibView.ALBUMS, inner, Modifier.weight(1f)) { show(LibView.ALBUMS) }
-                LibTile(Icons.Rounded.Person, "Artists", artists.takeIf { it > 0 }, view == LibView.ARTISTS, inner, Modifier.weight(1f)) { show(LibView.ARTISTS) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                LibTile(Icons.AutoMirrored.Rounded.QueueMusic, "Mixes", mixes, view == LibView.MIXES, inner, Modifier.weight(1f)) { show(LibView.MIXES) }
-                LibTile(Icons.Rounded.Shuffle, "Shuffle", null, false, inner, Modifier.weight(1f)) {
-                    if (filtered.isNotEmpty()) { player.play(filtered, filtered.indices.random(), shuffle = true); onOpenPlayer() }
-                }
-            }
-        }
         if (hasPerm && allTracks.isNotEmpty() && openGroup == null && (view == LibView.SONGS || view == LibView.DUPLICATES)) {
             val filtering = settings.hiddenArtists.isNotEmpty() || settings.onlyHits || settings.onlyMostPlayed
             Row(
@@ -305,7 +326,7 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
                 // The same recording saved more than once (remixes, live and sped-up versions don't count).
                 Pill(
                     duplicates.orEmpty().sumOf { it.size - 1 }.let { if (it == 0) "Duplicates" else "Duplicates · $it" },
-                    view == LibView.DUPLICATES, { show(LibView.DUPLICATES) },
+                    view == LibView.DUPLICATES, { show(if (view == LibView.DUPLICATES) LibView.SONGS else LibView.DUPLICATES) },
                 )
             }
             val readingColors = remember(tracks, colors, sortBy) { sortBy == SongSort.COLOR && tracks.any { it.id !in colors } }
@@ -396,67 +417,62 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     val scrollHost = remember { ScrollbarHost() }
     val sliderBottom = if (cfg.scrollbarFullHeight) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 12.dp
         else bottomChrome() - 32.dp + 6.dp
-    var headerHeight by remember { mutableStateOf(0.dp) }
-
-    if (headerGlass) {
-        // The top floats over the page like the bars at the bottom: the songs scroll on under it
-        // (and under the status bar), and its glass blurs and bends them as they pass. Its lower part goes
-        // up with them, until only the bar is left.
-        val listLayer = rememberLayerBackdrop()
-        var barPx by remember { mutableIntStateOf(0) }
-        var morePx by remember { mutableIntStateOf(0) }
-        // (Read while laying out only: scrolling moves the glass, and builds nothing again.)
-        // (An opened album, and the mixes with a card above them, begin below the whole top: there it stays.)
-        val gone = { if (openGroup != null || view == LibView.MIXES || view == LibView.DUPLICATES) 0 else scrollHost.target?.scrolledPx()?.toInt()?.coerceIn(0, morePx) ?: 0 }
-        val folded by remember { androidx.compose.runtime.derivedStateOf { morePx > 0 && gone() >= morePx } }
-        // Under a finger the slider keeps its place, whatever the top does.
-        var sliderTop by remember { mutableStateOf(0.dp) }
-        if (!scrollHost.held) sliderTop = with(density) { (barPx + if (folded) 0 else morePx).toDp() } + 6.dp
-        Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().layerBackdrop(listLayer).padding(horizontal = 16.dp)) {
-                CompositionLocalProvider(LocalListTop provides with(density) { (barPx + morePx).toDp() } + 8.dp, LocalScrollbarHost provides scrollHost, content = list)
-            }
-            // The panel is fixed to the very top of the screen, status bar included, so nothing
-            // scrolls into view above it; only its bottom corners are rounded.
-            CompositionLocalProvider(LocalBackdrop provides listLayer, LocalGlassOverContent provides true) {
-                GlassPanel(
-                    Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
-                    tintBoost = 0.04f,
-                ) {
-                    // (Songs pass right behind the search text: glass alone left both unreadable.)
-                    val solid = com.ltots.app.ui.glass.pageBase(cfg.pureBlack, pal.dark).copy(alpha = 0.8f)
-                    Column(Modifier.background(solid).padding(horizontal = 20.dp)) {
-                        Column(Modifier.onSizeChanged { barPx = it.height }, content = top)
-                        Column(
-                            Modifier.clipToBounds().layout { m, c ->
-                                val p = m.measure(c)
-                                val up = gone()
-                                layout(p.width, (p.height - up).coerceAtLeast(0)) { p.place(0, -up) }
-                            }.onSizeChanged { morePx = it.height },
-                            content = more,
-                        )
-                    }
-                }
-                // Over the list too, so its glass bends the songs passing under it.
-                GlassScrollbar(
-                    scrollHost, cfg.scrollbarShow,
-                    Modifier.align(Alignment.TopEnd).padding(top = sliderTop, bottom = sliderBottom),
-                )
+    val listLayer = rememberLayerBackdrop()
+    var morePx by remember { mutableIntStateOf(0) }
+    // An opened album, and the mixes with a card above them, begin below the whole top: there it stays.
+    val stays = openGroup != null || view == LibView.MIXES || view == LibView.DUPLICATES || query.isNotEmpty()
+    var away by remember { mutableStateOf(false) }
+    val gone by androidx.compose.animation.core.animateFloatAsState(if (away && !stays) 1f else 0f, androidx.compose.animation.core.tween(220), label = "finder")
+    val scrolled = { scrollHost.target?.scrolledPx() ?: 0f }
+    val atTop by remember { androidx.compose.runtime.derivedStateOf { scrolled() < morePx + 1f } }
+    LaunchedEffect(atTop, view) { if (atTop) away = false }
+    // Down a little: away. Up a little: back.
+    val turn = with(density) { 24.dp.toPx() }
+    val follow = remember(turn) {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            var run = 0f
+            override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                run = if (run * consumed.y < 0f) consumed.y else run + consumed.y
+                if (run < -turn && !atTop) away = true else if (run > turn) away = false
+                return androidx.compose.ui.geometry.Offset.Zero
             }
         }
-    } else {
-        Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                Column(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }) { top(); more() }
-                Box(Modifier.fillMaxWidth().weight(1f)) {
-                    CompositionLocalProvider(LocalScrollbarHost provides scrollHost) { list() }
-                }
-            }
-            GlassScrollbar(
-                scrollHost, cfg.scrollbarShow,
-                Modifier.align(Alignment.TopEnd).padding(top = headerHeight + 6.dp, bottom = sliderBottom),
+    }
+    LaunchedEffect(scrollHost.held) { if (scrollHost.held) away = true }
+    val moreDp = with(density) { morePx.toDp() }
+    // Under a finger the slider keeps its place, whatever the top does.
+    var sliderTop by remember { mutableStateOf(0.dp) }
+    if (!scrollHost.held) sliderTop = placesEnd + (if (away && !stays) 0.dp else FINDER_HEIGHT) + (if (atTop && !away) moreDp else 0.dp) + 4.dp
+
+    Box(Modifier.fillMaxSize().nestedScroll(follow)) {
+        Box(
+            Modifier.fillMaxSize().layerBackdrop(listLayer)
+                // The songs are gone by the time they get to the buttons and the camera.
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val to = placesEnd.toPx()
+                    drawRect(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = placesTop.toPx() + PLACE_HEIGHT.toPx() / 2, endY = to),
+                        size = androidx.compose.ui.geometry.Size(size.width, to), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                    )
+                }.padding(horizontal = 16.dp),
+        ) {
+            CompositionLocalProvider(LocalListTop provides placesEnd + FINDER_HEIGHT + moreDp + 4.dp, LocalScrollbarHost provides scrollHost, content = list)
+        }
+        CompositionLocalProvider(LocalBackdrop provides listLayer, LocalGlassOverContent provides true) {
+            Column(
+                Modifier.offset { androidx.compose.ui.unit.IntOffset(0, ((placesEnd + FINDER_HEIGHT).toPx() - if (stays) 0f else scrolled()).roundToInt()) }
+                    .graphicsLayer { alpha = if (stays) 1f else (1f - scrolled() / morePx.coerceAtLeast(1)).coerceIn(0f, 1f) }
+                    .onSizeChanged { morePx = it.height }.padding(horizontal = 16.dp),
+                content = more,
             )
+            Box(
+                Modifier.offset { androidx.compose.ui.unit.IntOffset(0, (placesEnd.toPx() - gone * (placesEnd + FINDER_HEIGHT).toPx()).roundToInt()) }
+                    .graphicsLayer { alpha = 1f - gone },
+            ) { finder() }
+            places()
+            GlassScrollbar(scrollHost, cfg.scrollbarShow, Modifier.align(Alignment.TopEnd).padding(top = sliderTop, bottom = sliderBottom))
         }
     }
     if (showFilter) LibraryFilterDialog(tracks, settings, onDismiss = { showFilter = false })
@@ -484,19 +500,16 @@ private fun EmptyState(title: String, body: String, action: String?, onAction: (
     }
 }
 
-/** One of the big buttons under the bar: [count] of what's behind it, lit while that's what is shown. */
+/** How far in the first and last button stand, and how tall they are. */
+private val CORNER_PAD = 18.dp
+private val PLACE_HEIGHT = 38.dp
+private val FINDER_HEIGHT = 60.dp
+
+/** One thing floating over the songs by itself: glass (Look › Glass Library buttons), or plain. */
 @Composable
-private fun LibTile(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, count: Int?, on: Boolean, back: Color, modifier: Modifier, onClick: () -> Unit) {
-    val pal = LocalPalette.current
-    Row(
-        modifier.height(50.dp).clip(RoundedCornerShape(16.dp)).background(if (on) pal.accent.copy(alpha = 0.26f) else back).clickable(onClick = onClick).padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, tint = pal.accent, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(title, color = pal.text, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
-        if (count != null) Text("%,d".format(Locale.ROOT, count), color = pal.textDim, style = MaterialTheme.typography.bodySmall)
-    }
+private fun Floating(glass: Boolean, shape: androidx.compose.ui.graphics.Shape, fill: Color, modifier: Modifier, content: @Composable () -> Unit) {
+    if (glass) GlassPanel(modifier, shape = shape, strength = 0.7f) { Box(Modifier.fillMaxSize().clip(shape).background(fill)) { content() } }
+    else Box(modifier.clip(shape).background(fill)) { content() }
 }
 
 @Composable
@@ -506,18 +519,18 @@ private fun SongList(
 ) {
     val state = rememberLazyListState()
     RegisterScroll(state, index = remember(tracks, byTitle) { if (byTitle) com.ltots.app.data.Alphabet.index(tracks.map { it.title }) else null }, label = label?.let { l -> { i: Int -> tracks.getOrNull(i)?.let(l) } })
-    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = bottom, end = if (byTitle) 12.dp else 0.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = bottom, end = if (byTitle) LETTERS_ROOM else 0.dp)) {
         itemsIndexed(tracks, key = { _, t -> t.id }) { i, t ->
-            TrackRow(t, playing = player.trackId == t.id, note = note?.invoke(t)) { player.play(tracks, i); onPlayed() }
+            TrackRow(t, playing = player.trackId == t.id, note = note?.invoke(t), modifier = if (byTitle) Modifier.litByLetter(t.title, RoundedCornerShape(14.dp)) else Modifier) { player.play(tracks, i); onPlayed() }
         }
     }
 }
 
 @Composable
-private fun TrackRow(t: Track, playing: Boolean, note: String? = null, onClick: () -> Unit) {
+private fun TrackRow(t: Track, playing: Boolean, note: String? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val pal = LocalPalette.current
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 7.dp),
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Thumb(t.id, 48)
@@ -554,10 +567,10 @@ private fun AlbumGrid(groups: List<Group>, bottom: Dp, onOpen: (Group) -> Unit) 
     val pal = LocalPalette.current
     val state = rememberLazyGridState()
     RegisterScroll(state, index = remember(groups) { com.ltots.app.data.Alphabet.index(groups.map { it.title }) }, label = { i -> groups.getOrNull(i)?.let { ScrollLabel.Words(initialOf(it.title)) } })
-    LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = LocalListTop.current + 4.dp, bottom = bottom),
+    LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(start = 2.dp, end = LETTERS_ROOM, top = LocalListTop.current + 4.dp, bottom = bottom),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         items(groups, key = { it.tracks.first().albumId }) { g ->
-            Column(Modifier.clip(RoundedCornerShape(14.dp)).clickable { onOpen(g) }.padding(bottom = 10.dp)) {
+            Column(Modifier.litByLetter(g.title, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).clickable { onOpen(g) }.padding(bottom = 10.dp)) {
                 Box(Modifier.fillMaxWidth().aspectRatio(1f)) { BigThumb(g.tracks.first().id) }
                 Spacer(Modifier.height(6.dp))
                 Text(g.title, color = pal.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -639,10 +652,10 @@ private fun ArtistList(groups: List<Group>, bottom: Dp, onOpen: (Group) -> Unit)
     val pal = LocalPalette.current
     val state = rememberLazyListState()
     RegisterScroll(state, index = remember(groups) { com.ltots.app.data.Alphabet.index(groups.map { it.title }) }, label = { i -> groups.getOrNull(i)?.let { ScrollLabel.Words(initialOf(it.title)) } })
-    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = bottom)) {
+    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = bottom, end = LETTERS_ROOM)) {
         items(groups, key = { it.title }) { g ->
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onOpen(g) }.padding(horizontal = 4.dp, vertical = 9.dp),
+                Modifier.litByLetter(g.title, RoundedCornerShape(14.dp)).fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onOpen(g) }.padding(horizontal = 4.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(46.dp).clip(CircleShape).background(pal.accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {

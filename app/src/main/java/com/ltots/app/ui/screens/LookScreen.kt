@@ -203,8 +203,8 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                     color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp),
                 )
                 SwitchRow(
-                    "Glass Library top", cfg.libraryHeaderGlass, { on -> set { it.copy(libraryHeaderGlass = on) } },
-                    sub = "The top of the Library page (title, search, buttons) floats on one glass panel, like the bars at the bottom: the songs scroll on under it, blurred. Off: it sits straight on the background above the list.",
+                    "Glass Library buttons", cfg.libraryHeaderGlass, { on -> set { it.copy(libraryHeaderGlass = on) } },
+                    sub = "Songs, Albums, Artists and Mixes, the search and shuffle float over the Library, each by itself, as glass. Off: they're plain and solid.",
                 )
             }
         }
@@ -248,8 +248,8 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                 SectionTitle("Library page")
                 SwitchRow(
                     "Clock & icons on Library", cfg.libraryStatusBar, { on -> set { it.copy(libraryStatusBar = on) } },
-                    sub = "Off: hidden on the Library, and its top menu moves up to the very top of the screen, logo in the top-left corner. " +
-                        "On: the Library shows them and the menu sits right below, even with Hide status bar on in App settings.",
+                    sub = "Off: hidden on the Library, and its buttons move up beside the camera. " +
+                        "On: the Library shows them and the buttons sit right below, even with Hide status bar on in App settings.",
                 )
                 Spacer(Modifier.height(6.dp))
                 Text("Scroll slider", color = pal.text, fontWeight = FontWeight.SemiBold)

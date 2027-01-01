@@ -81,6 +81,68 @@ class LetterIndexTest {
         assertEquals("the very last song shows", names.lastIndex, list.layoutInfo.visibleItemsInfo.last().index)
     }
 
+    /** Only English songs, and the slider as it is when nothing's been touched. */
+    private fun english(host: ScrollbarHost, songs: List<String>): LazyListState {
+        lateinit var list: LazyListState
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            LToTSTheme {
+                list = rememberLazyListState()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    CompositionLocalProvider(LocalScrollbarHost provides host) {
+                        RegisterScroll(list, index = remember { Alphabet.index(songs) })
+                        LazyColumn(Modifier.fillMaxSize(), state = list) {
+                            items(songs) { Text(it, Modifier.litByLetter(it, androidx.compose.ui.graphics.RectangleShape).height(56.dp).padding(16.dp), color = Color.White) }
+                        }
+                    }
+                    GlassScrollbar(host, ScrollbarShow.SCROLLING, Modifier.align(Alignment.TopEnd).padding(vertical = 120.dp))
+                }
+            }
+        }
+        pass()
+        return list
+    }
+
+    private fun pass(ms: Long = 200) { rule.waitForIdle(); rule.mainClock.advanceTimeBy(ms); rule.waitForIdle() }
+
+    /** The knob's own letter: the lowest text there is on the slider. */
+    private fun knob(l: String) = rule.onAllNodes(androidx.compose.ui.test.hasText(l)).fetchSemanticsNodes().last().boundsInRoot
+
+    @Test fun withOnlyEnglishSongsTheKnobComesDownToTheBottom() {
+        // Two songs on Z: nowhere near enough to bring Z to the top of the screen.
+        val songs = Alphabet.sorted(('A'..'Y').flatMap { c -> List(8) { "$c song $it" } } + listOf("Zebra", "Zoo")) { it }
+        val list = english(ScrollbarHost(), songs)
+        val bar = rule.onNodeWithContentDescription("Letters to scroll to")
+        rule.runOnIdle { list.requestScrollToItem(songs.lastIndex) }
+        pass(1000); pass(1000)
+        assertEquals(songs.lastIndex, list.layoutInfo.visibleItemsInfo.last().index)
+        val end = bar.fetchSemanticsNode().boundsInRoot.bottom
+        val room = with(rule.density) { 24.dp.toPx() }
+        assertTrue("the knob is at ${knob("Z")} of $end", knob("Z").center.y > end - room)
+    }
+
+    @Test fun aTapIsEnoughAndItsSongsLightUp() {
+        val songs = Alphabet.sorted(('A'..'Z').flatMap { c -> List(8) { "$c song $it" } } + listOf("99 Problems", "\$ave", "(Sittin' On)")) { it }
+        val host = ScrollbarHost()
+        val list = english(host, songs)
+        val letters = Alphabet.index(songs)!!.letters
+        assertEquals(listOf("Z", "#", "&"), letters.takeLast(3))
+        // Idle, never scrolled: the letters are there all the same.
+        val bar = rule.onNodeWithContentDescription("Letters to scroll to")
+        bar.performTouchInput { down(percentOffset(0.1f, (letters.indexOf("K") + 0.1f) / letters.size)) }
+        pass()
+        assertEquals("K", Alphabet.initial(songs[list.firstVisibleItemIndex]))
+        assertEquals("K", host.lit)
+        rule.onRoot().captureRoboImage("build/ui-shots/61_letter_lit.png")
+        bar.performTouchInput { up() }
+        pass(); assertEquals("still, for a moment", "K", host.lit)
+        pass(2000); assertEquals(null, host.lit)
+        bar.performTouchInput { down(percentOffset(0.5f, 0.999f)) }
+        pass(); assertEquals("&", host.lit)
+        assertEquals(songs.lastIndex, list.layoutInfo.visibleItemsInfo.last().index)
+        bar.performTouchInput { up() }
+    }
+
     @Test fun lettersMakeRoomForEachOther() {
         assertEquals(1, lettersShown(20, 36)); assertEquals(1, lettersShown(36, 36))
         assertEquals(2, lettersShown(54, 36)); assertEquals(3, lettersShown(80, 36)); assertEquals(5, lettersShown(5, 0))

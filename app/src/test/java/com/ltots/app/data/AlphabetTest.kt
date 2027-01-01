@@ -10,11 +10,16 @@ import org.junit.Test
 class AlphabetTest {
     private fun sorted(vararg s: String) = Alphabet.sorted(s.toList()) { it }
 
-    @Test fun latinThenSymbolsThenCyrillic() {
+    @Test fun lettersThenNumbersThenSymbolsThenCyrillic() {
         assertEquals(
-            listOf("Afterglow", "zebra", "24K Magic", "夜に駆ける", "Ален мак", "Ягода"),
-            sorted("Ягода", "夜に駆ける", "zebra", "Ален мак", "24K Magic", "Afterglow"),
+            listOf("Afterglow", "zebra", "7 rings", "24K Magic", "1999", "\$ave Dat Money", "(What's the Story)", "夜に駆ける", "Ален мак", "Ягода"),
+            sorted("Ягода", "夜に駆ける", "zebra", "Ален мак", "24K Magic", "Afterglow", "1999", "7 rings", "(What's the Story)", "\$ave Dat Money"),
         )
+        assertEquals(
+            listOf("A", "Z", "#", "#", "#", "&", "&", "&", "А", "Я"),
+            sorted("Ягода", "夜に駆ける", "zebra", "Ален мак", "24K Magic", "Afterglow", "1999", "7 rings", "(What's the Story)", "\$ave Dat Money").map(Alphabet::initial),
+        )
+        assertEquals("numbers by size", listOf("7 rings", "24K Magic", "1999"), sorted("1999", "24K Magic", "7 rings"))
     }
 
     @Test fun theBulgarianAlphabet() {
@@ -24,9 +29,12 @@ class AlphabetTest {
         assertEquals(listOf("Игра", "Йод", "Кой"), sorted("Кой", "Йод", "Игра"))
     }
 
-    @Test fun whatsInFrontAndAccentsDontCount() {
-        assertEquals(listOf("(A) Song", "\"Be\"", "École", "Elephant", "…Før", "Fox"), sorted("Fox", "Elephant", "…Før", "École", "\"Be\"", "(A) Song"))
-        assertEquals(listOf("E", "A", "#", "Й", "#", "#", "O"), listOf("École", "'a", "99", "йод", "", "!!!", "Øye").map(Alphabet::initial))
+    @Test fun byTheFirstCharacterAsItsSeen() {
+        assertEquals(listOf("École", "Elephant", "Før", "Fox"), sorted("Før", "Fox", "Elephant", "École"))
+        assertEquals(
+            listOf("E", "&", "&", "&", "#", "Й", "&", "&", "O", "A"),
+            listOf("École", "'a", "(Everything) I Do", "🔥 Fire", "99", "йод", "", "!!!", "Øye", "  Afterglow").map(Alphabet::initial),
+        )
     }
 
     @Test fun theIndexFindsEveryLetter() {
