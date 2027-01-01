@@ -472,6 +472,9 @@ object DownloadManager {
         pump()
     }
 
+    /** Takes one finished song off the list (the song itself stays). */
+    fun forget(id: String) = update { l -> l.filterNot { it.id == id && it.state.finished } }
+
     fun clearFinished() = update { l -> l.filter { !it.state.finished } }
 
     fun cancelAll() = _tasks.value.filter { !it.state.finished }.forEach { cancel(it.id) }

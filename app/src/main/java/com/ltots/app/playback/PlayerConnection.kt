@@ -92,6 +92,12 @@ object PlayerConnection {
         if (on) { failures = 0; connect(context) } else if (AudioEngine.remote) letGoLater(LINGER_MS)
     }
 
+    /** Somebody asked for music and the player isn't there: no waiting for the next try. */
+    fun wanted() {
+        failures = 0
+        app?.let { connect(it) }
+    }
+
     private val letGo = Runnable { if (!onScreen) disconnect() }
 
     private fun letGoLater(ms: Long) {

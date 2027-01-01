@@ -145,6 +145,24 @@ object Platforms {
     private fun cookieDir(context: Context) = File(context.filesDir, "cookies").apply { mkdirs() }
     private fun cookieFile(context: Context, p: Platform) = File(cookieDir(context), "${p.name.lowercase()}.txt")
 
+    private val _changes = kotlinx.coroutines.flow.MutableStateFlow(0)
+    /** Goes up whenever a sign-in comes or goes. */
+    val changes: kotlinx.coroutines.flow.StateFlow<Int> = _changes
+
+    /** The ones signed out of by hand: those aren't taken up again by themselves, whatever the browser remembers. */
+    private fun left(context: Context) = context.getSharedPreferences("signed_out", Context.MODE_PRIVATE)
+    fun leftByHand(context: Context, name: String): Boolean = left(context).getBoolean(name, false)
+    fun setLeftByHand(context: Context, name: String, on: Boolean) = left(context).edit().putBoolean(name, on).apply()
+
+    /**
+     * Takes up every sign-in LToTS's browser has that isn't known yet: one page often signs in to several
+     * sites (Facebook and Instagram and Threads, Google and YouTube), and a page may be closed before it was
+     * noticed. Returns what's new. Never of an app or a browser outside LToTS: Android keeps those apart.
+     */
+    fun recognise(context: Context): List<Platform> = Platform.entries.filter { p ->
+        p in AUTH_COOKIES && !isSignedIn(context, p) && !leftByHand(context, p.name) && browserSignedIn(p) && saveSignIn(context, p)
+    }
+
     fun isSignedIn(context: Context, p: Platform) = cookieFile(context, p).let { it.isFile && it.length() > 0 }
 
     fun signedIn(context: Context): List<Platform> = Platform.entries.filter { it.needsLoginSometimes && isSignedIn(context, it) }
@@ -191,16 +209,22 @@ object Platforms {
         }
         if (lines.isEmpty()) return false
         cookieFile(context, p).writeText("# Netscape HTTP Cookie File\n" + lines.distinct().joinToString("\n") + "\n")
+        setLeftByHand(context, p.name, false)
+        _changes.value++
         return true
     }
 
     fun signOut(context: Context, p: Platform) {
         cookieFile(context, p).delete()
+        setLeftByHand(context, p.name, true)
+        _changes.value++
         val cm = CookieManager.getInstance()
         for (u in p.cookieUrls) {
             cm.getCookie(u)?.split(';')?.forEach { part ->
                 val name = part.substringBefore('=').trim()
-                if (name.isNotEmpty()) cm.setCookie(u, "$name=; Max-Age=0; Path=/")
+                // (Sites set theirs for the whole domain: without saying so here it would stay.)
+                val host = Platform.hostOf(u) ?: return@forEach
+                if (name.isNotEmpty()) for (d in listOf("", " Domain=.$host;")) cm.setCookie(u, "$name=;$d Max-Age=0; Path=/")
             }
         }
         cm.flush()

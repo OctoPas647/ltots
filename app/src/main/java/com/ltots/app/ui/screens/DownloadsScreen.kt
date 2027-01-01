@@ -11,6 +11,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -514,6 +516,7 @@ private fun ArtistContent(a: ArtistPage, padding: PaddingValues, onOpen: (YtItem
 
 // ---- the shelf: what's downloading, the newest songs as covers, then everything before -----------
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ShelfContent(player: PlayerUi, onOpenPlayer: () -> Unit, onVideo: () -> Unit, padding: PaddingValues) {
     val pal = LocalPalette.current
@@ -522,6 +525,7 @@ private fun ShelfContent(player: PlayerUi, onOpenPlayer: () -> Unit, onVideo: ()
     val deleted by DownloadManager.deleted.collectAsStateWithLifecycle()
     val active = tasks.filter { !it.state.finished }
     val history = tasks.filter { it.state.finished }
+    val saved by DownloadManager.downloaded.collectAsStateWithLifecycle()
     // The one that's furthest along stands for all of them; the others unfold.
     val first = active.firstOrNull { it.state.active } ?: active.firstOrNull()
     val newest = history.filter { it.state == TaskState.DONE && it.savedUri != null }.sortedByDescending { it.finishedAt }.take(12)
@@ -537,8 +541,14 @@ private fun ShelfContent(player: PlayerUi, onOpenPlayer: () -> Unit, onVideo: ()
             item("new") {
                 androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(newest, key = { it.id }) { t ->
-                        Column(Modifier.width(116.dp).clip(RoundedCornerShape(12.dp)).clickable { playSaved(t, player); onOpenPlayer() }.padding(bottom = 6.dp)) {
-                            NetImage(t.meta.coverUrl, 116.dp, RoundedCornerShape(12.dp), px = 300)
+                        var menu by remember { mutableStateOf(false) }
+                        val mine = player.mediaId != null && player.mediaId == playable(t, saved)?.mediaId
+                        Column(Modifier.width(116.dp).clip(RoundedCornerShape(12.dp)).combinedClickable(onLongClick = { menu = true }) { playTask(t, saved, player) }.padding(bottom = 6.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                NetImage(t.meta.coverUrl, 116.dp, RoundedCornerShape(12.dp), px = 300)
+                                if (mine) PlayingMark(player)
+                                QuickMenu(menu, t, saved, player, onOpenPlayer) { menu = false }
+                            }
                             Text(t.meta.title, color = pal.text, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                             Text(t.meta.artist, color = pal.textDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -628,14 +638,47 @@ private fun NowDownloading(t: DownloadTask, more: Int, paused: Boolean, unfolded
     }
 }
 
-/** Plays a song that was downloaded. */
-private fun playSaved(t: DownloadTask, player: PlayerUi) {
-    val uri = Uri.parse(t.savedUri ?: return)
+/** The song of a download, to play: the file, or the stream while (or if) there's none. Null if it can't be had that way. */
+private fun playable(t: DownloadTask, saved: Map<String, String>): androidx.media3.common.MediaItem? {
     val m = t.meta
-    player.play(listOf(Track(
-        id = uri.lastPathSegment?.toLongOrNull() ?: -1L, uri = uri, title = m.title, artist = m.artist,
+    val file = (t.savedUri ?: saved[m.videoId])?.let { Uri.parse(it) }
+    if (file != null) return Track(
+        id = file.lastPathSegment?.toLongOrNull() ?: -1L, uri = file, title = m.title, artist = m.artist,
         album = m.album ?: "", albumId = -1, durationMs = (m.durationSec ?: 0) * 1000L, sampleRate = null, bitsPerSample = null, mime = null,
-    )), 0)
+    ).toMediaItem()
+    return com.ltots.app.playback.StreamSource.item(YtSong(
+        m.videoId, m.title, m.artist.split(", ").map { com.ltots.app.ytm.YtRef(it, null) }, album = m.album?.let { com.ltots.app.ytm.YtRef(it, null) },
+        durationSec = m.durationSec, thumbUrl = m.coverUrl,
+    ))
+}
+
+/** Plays a download at once, here: the page stays as it is. The one that's playing already is paused, or goes on. */
+private fun playTask(t: DownloadTask, saved: Map<String, String>, player: PlayerUi) {
+    val item = playable(t, saved) ?: return
+    if (player.mediaId == item.mediaId) player.togglePlay() else player.playNow(item)
+}
+
+/** Over the cover of the song that's playing. */
+@Composable
+private fun PlayingMark(player: PlayerUi) {
+    Box(Modifier.size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+        if (player.loading) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+        else Icon(if (player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(22.dp))
+    }
+}
+
+/** Hold a song on Get: what can be done with it. */
+@Composable
+private fun QuickMenu(open: Boolean, t: DownloadTask, saved: Map<String, String>, player: PlayerUi, onOpenPlayer: () -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.DropdownMenu(open, onDismissRequest = onDismiss) {
+        @Composable fun entry(text: String, go: () -> Unit) =
+            androidx.compose.material3.DropdownMenuItem(text = { Text(text) }, onClick = { onDismiss(); go() })
+        entry("Play") { playable(t, saved)?.let(player::playNow) }
+        entry("Play next") { playable(t, saved)?.let { player.enqueue(it, next = true) } }
+        entry("Add to queue") { playable(t, saved)?.let { player.enqueue(it, next = false) } }
+        entry("Open Playing") { playable(t, saved)?.let { if (player.mediaId != it.mediaId) player.playNow(it) }; onOpenPlayer() }
+        if (t.state.finished) entry("Remove from this list") { DownloadManager.forget(t.id) }
+    }
 }
 
 /** A deleted download: tap the arrow to download it again, the cross to forget it for good. */
@@ -678,22 +721,30 @@ internal fun DownloadSettingsSection() {
     EngineCard(onToast)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TaskRow(t: DownloadTask, player: PlayerUi, onOpenPlayer: () -> Unit) {
     val pal = LocalPalette.current
     val m = t.meta
     var showLog by remember(t.id) { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val saved by DownloadManager.downloaded.collectAsStateWithLifecycle()
     Column(
-        Modifier.fillMaxWidth().clickable(enabled = (t.state == TaskState.DONE && t.savedUri != null) || t.state == TaskState.FAILED) {
-            if (t.state == TaskState.FAILED) { showLog = !showLog; return@clickable }
-            playSaved(t, player); onOpenPlayer()
+        // A tap plays the song, whatever it's doing: saved it's the file, else it's streamed meanwhile. Held: what else there is.
+        Modifier.fillMaxWidth().combinedClickable(onLongClick = { menu = true }) {
+            if (t.state == TaskState.FAILED) showLog = !showLog else playTask(t, saved, player)
         }.padding(horizontal = 12.dp, vertical = 7.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            NetImage(m.coverUrl, 46.dp, RoundedCornerShape(10.dp))
+            val mine = player.mediaId != null && player.mediaId == playable(t, saved)?.mediaId
+            Box(contentAlignment = Alignment.Center) {
+                NetImage(m.coverUrl, 46.dp, RoundedCornerShape(10.dp))
+                if (mine) PlayingMark(player)
+                QuickMenu(menu, t, saved, player, onOpenPlayer) { menu = false }
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(m.title, color = pal.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(m.title, color = if (mine) pal.accent else pal.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = when (t.state) {
                     TaskState.DONE -> listOfNotNull(m.artist, m.album, t.qualityNote).joinToString(" · ")
                     TaskState.FAILED -> t.error ?: "Failed"

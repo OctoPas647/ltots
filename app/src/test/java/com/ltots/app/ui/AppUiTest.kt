@@ -174,6 +174,16 @@ class AppUiTest {
         rule.onNodeWithText("No crashes recorded", substring = true).assertExists()
         tab("Settings"); tab("Settings")
         shot("06_settings")
+        // The quick tiles switch what they say, and with the menu they reach down to the bars: no empty space.
+        val faded = AudioEngine.settings.value.crossfade
+        rule.onNodeWithText("Fade songs").performSemanticsAction(SemanticsActions.OnClick); idle(300)
+        assertEquals(!faded, AudioEngine.settings.value.crossfade)
+        rule.onNodeWithText("Fade songs").performSemanticsAction(SemanticsActions.OnClick); idle(300)
+        val page = rule.onRoot().fetchSemanticsNode().size.height
+        val menuEnd = rule.onNodeWithText("Crash reports, performance, export").fetchSemanticsNode().boundsInRoot.bottom
+        assertTrue("the menu ends at $menuEnd of $page", menuEnd > page * 0.74f)
+        rule.onNodeWithText("Fade songs").performSemanticsAction(SemanticsActions.OnLongClick); idle(1200)
+        rule.onNodeWithText("Fade into the next song").assertExists()
         tab("Battery")
         rule.onNodeWithText("Battery-saving pitch & speed").performSemanticsAction(SemanticsActions.OnClick)
         idle(400)

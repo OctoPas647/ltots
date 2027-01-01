@@ -84,13 +84,42 @@ class PlayerUi {
         }
     }
 
+    /** What was asked for while the player was away (its process had ended): done as soon as it's back. */
+    private var waiting: ((MediaController) -> Unit)? = null
+
+    /** Runs [block] with the player: now, or as soon as it's there. Only the last thing asked for counts. */
+    private fun withPlayer(block: (MediaController) -> Unit) {
+        val c = controller
+        if (c != null) { waiting = null; block(c); return }
+        waiting = block
+        loading = true
+        com.ltots.app.playback.PlayerConnection.wanted()
+    }
+
+    internal fun playerIsBack(c: MediaController) { waiting?.also { waiting = null }?.invoke(c) }
+
     fun play(tracks: List<Track>, startIndex: Int, shuffle: Boolean = false) {
-        val c = controller ?: return
         if (tracks.isEmpty()) return
+        withPlayer { c ->
         c.shuffleModeEnabled = shuffle
         c.setMediaItems(tracks.map { it.toMediaItem() }, startIndex.coerceIn(0, tracks.size - 1), 0L)
         c.prepare()
         c.play()
+        }
+    }
+
+    /** This one song, now. */
+    fun playNow(item: androidx.media3.common.MediaItem) = withPlayer { c ->
+        c.shuffleModeEnabled = false
+        c.setMediaItem(item)
+        c.prepare()
+        c.play()
+    }
+
+    /** Puts a song after the one that's playing ([next]), or at the end of the queue. With nothing there it just plays. */
+    fun enqueue(item: androidx.media3.common.MediaItem, next: Boolean) = withPlayer { c ->
+        if (c.mediaItemCount == 0) { c.setMediaItem(item); c.prepare(); c.play() }
+        else if (next) c.addMediaItem(c.currentMediaItemIndex + 1, item) else c.addMediaItem(item)
     }
 
     /** The streamed song that's playing, to save it. */
@@ -107,8 +136,8 @@ class PlayerUi {
      * and going on with those after it. [saved]: where a song is on the phone, if it is: then that's played.
      */
     fun playSongs(songs: List<com.ltots.app.ytm.YtSong>, startIndex: Int, saved: (com.ltots.app.ytm.YtSong) -> Track? = { null }) {
-        val c = controller ?: return
         if (songs.isEmpty()) return
+        withPlayer { c ->
         c.shuffleModeEnabled = false
         c.setMediaItems(
             songs.map { s -> saved(s)?.toMediaItem() ?: com.ltots.app.playback.StreamSource.item(s) },
@@ -116,6 +145,7 @@ class PlayerUi {
         )
         c.prepare()
         c.play()
+        }
     }
 }
 
@@ -144,6 +174,7 @@ fun rememberPlayerUi(controller: MediaController?): PlayerUi {
         }
         controller.addListener(listener)
         ui.refresh()
+        ui.playerIsBack(controller)
         onDispose { controller.removeListener(listener) }
     }
     // Seek bar position, refreshed only while the app is visible (awaitOnScreen): with the

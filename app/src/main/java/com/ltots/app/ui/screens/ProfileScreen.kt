@@ -51,6 +51,18 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.WbIncandescent
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Swipe
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,42 +114,105 @@ enum class SettingsPage(val title: String, val about: String, val icon: androidx
     REPORTS("Reports", "Crash reports, performance, export", Icons.Rounded.Description),
 }
 
-/** Settings: a short menu. Each row opens a page of its own ([SettingsPageScreen], and Look). */
+/**
+ * Settings: what's switched most, as tiles to tap, and under them a menu with a page for everything else
+ * ([SettingsPageScreen], and Look). Together they fill the screen, whatever its height: the tiles take
+ * what the menu leaves. On a small screen, or with large text, the page scrolls.
+ */
 @Composable
 fun SettingsScreen(onOpen: (SettingsPage) -> Unit) {
     val pal = LocalPalette.current
-    val context = LocalContext.current
     val users by Users.users.collectAsStateWithLifecycle()
     val activeId by Users.active.collectAsStateWithLifecycle()
     val me = users.firstOrNull { it.id == activeId }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topInset()).padding(horizontal = 14.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Settings", style = MaterialTheme.typography.displaySmall, color = pal.text)
-                Text(me?.name ?: "", color = pal.textDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val tiles = quickTiles()
+    val rows = tiles.chunked(TILES_ACROSS)
+    // Everything but the tiles, measured: what's left of the screen is theirs.
+    var head by remember { mutableStateOf(0) }
+    var menu by remember { mutableStateOf(0) }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val left = with(density) { maxHeight - head.toDp() - menu.toDp() } - topInset() - bottomChrome() + 20.dp - TILE_GAP * rows.size
+        val tile = (left / rows.size).coerceIn(74.dp, 168.dp)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topInset()).padding(horizontal = 14.dp)) {
+            Column(Modifier.onSizeChanged { head = it.height }) {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Settings", style = MaterialTheme.typography.displaySmall, color = pal.text)
+                        Text("Tap to switch, hold for more", color = pal.textDim, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Box(Modifier.clip(CircleShape).clickable { onOpen(SettingsPage.LIBRARY) }) { Avatar(me?.name ?: "?", active = true, size = 44) }
+                }
+                // Only after the phone ended LToTS mid-song, until dismissed.
+                ReliabilitySuggestion()
             }
-            Avatar(me?.name ?: "?", active = true, size = 44)
+            rows.forEach { row ->
+                Row(Modifier.fillMaxWidth().padding(bottom = TILE_GAP), horizontalArrangement = Arrangement.spacedBy(TILE_GAP)) {
+                    row.forEach { t -> QuickTileView(t, Modifier.weight(1f).height(tile)) { onOpen(t.page) } }
+                    repeat(TILES_ACROSS - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            Box(Modifier.onSizeChanged { menu = it.height }) {
+                GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
+                    Column(Modifier.padding(vertical = 4.dp)) { SettingsPage.entries.forEach { p -> SettingsRow(p.icon, p.title, p.about) { onOpen(p) } } }
+                }
+            }
+            // (The bars' own space, without the extra a long list wants.)
+            Spacer(Modifier.height((bottomChrome() - 20.dp).coerceAtLeast(0.dp)))
         }
-        Spacer(Modifier.height(14.dp))
-
-        // Only after the phone ended LToTS mid-song, until dismissed.
-        ReliabilitySuggestion()
-
-        SettingsGroup(listOf(SettingsPage.LOOK, SettingsPage.SOUND), onOpen)
-        Spacer(Modifier.height(12.dp))
-        SettingsGroup(listOf(SettingsPage.BATTERY, SettingsPage.LIBRARY, SettingsPage.REPORTS), onOpen)
-        Text(
-            "LToTS ${appVersion(context)}", color = pal.textFaint, style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
-        )
-        Spacer(Modifier.height(bottomChrome()))
     }
 }
 
+private const val TILES_ACROSS = 3
+private val TILE_GAP = 8.dp
+
+/** One thing to switch: [state] says how it is, [page] has the rest of it. */
+internal class QuickTile(
+    val title: String, val state: String, val on: Boolean, val icon: androidx.compose.ui.graphics.vector.ImageVector, val page: SettingsPage, val onTap: () -> Unit,
+)
+
 @Composable
-private fun SettingsGroup(pages: List<SettingsPage>, onOpen: (SettingsPage) -> Unit) {
-    GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
-        Column(Modifier.padding(vertical = 6.dp)) { pages.forEach { p -> SettingsRow(p.icon, p.title, p.about) { onOpen(p) } } }
+private fun quickTiles(): List<QuickTile> {
+    val context = LocalContext.current
+    val s by AudioEngine.settings.collectAsStateWithLifecycle()
+    val look by ThemeState.config.collectAsStateWithLifecycle()
+    val eq by AudioEngine.effectiveEq.collectAsStateWithLifecycle()
+    val timer by com.ltots.app.playback.SleepTimer.state.collectAsStateWithLifecycle()
+    fun sound(t: (com.ltots.app.data.AppSettings) -> com.ltots.app.data.AppSettings) = AudioEngine.updateSettings(t)
+    fun look(t: (ThemeConfig) -> ThemeConfig) = ThemeState.update(t)
+    fun onOff(on: Boolean) = if (on) "On" else "Off"
+    val styles = com.ltots.app.data.PlayingStyle.entries
+    return listOf(
+        QuickTile("Equalizer", onOff(eq.enabled), eq.enabled, Icons.Rounded.GraphicEq, SettingsPage.SOUND) { AudioEngine.updateEq { it.copy(enabled = !it.enabled) } },
+        QuickTile("Fade songs", if (s.crossfade) "${s.crossfadeSeconds} s" else "Off", s.crossfade, Icons.Rounded.Tune, SettingsPage.SOUND) { sound { it.copy(crossfade = !it.crossfade) } },
+        QuickTile("Sleep timer", timer?.let { t -> android.text.format.DateUtils.formatDateTime(context, System.currentTimeMillis() + (t.endsAt - android.os.SystemClock.elapsedRealtime()), android.text.format.DateUtils.FORMAT_SHOW_TIME).let { "Until $it" } } ?: "${s.sleepMinutes} min",
+            timer != null, Icons.Rounded.Bedtime, SettingsPage.SOUND) { com.ltots.app.playback.SleepTimer.toggle(context) },
+        QuickTile("Playing page", look.playingStyle.label, look.playingStyle != styles.first(), Icons.Rounded.MusicNote, SettingsPage.LOOK) { look { it.copy(playingStyle = styles[(it.playingStyle.ordinal + 1) % styles.size]) } },
+        QuickTile("Visualizer", if (look.visualizerFps > 0) "${look.visualizerFps} fps" else "Off", look.visualizerFps > 0, Icons.Rounded.Equalizer, SettingsPage.LOOK) { look { it.copy(visualizerFps = if (it.visualizerFps > 0) 0 else 30) } },
+        QuickTile("Cover light", onOff(look.gradientFlow), look.gradientFlow, Icons.Rounded.WbIncandescent, SettingsPage.LOOK) { look { it.copy(gradientFlow = !it.gradientFlow) } },
+        QuickTile("Beat", onOff(look.coverBeat), look.coverBeat, Icons.Rounded.Favorite, SettingsPage.LOOK) { look { it.copy(coverBeat = !it.coverBeat) } },
+        QuickTile("Rest", if (s.restAfterSeconds > 0) "After ${s.restAfterSeconds} s" else "Never", s.restAfterSeconds > 0, Icons.Rounded.BatteryChargingFull, SettingsPage.BATTERY) { sound { it.copy(restAfterSeconds = if (it.restAfterSeconds > 0) 0 else 10) } },
+        QuickTile("Swipe pages", onOff(look.swipeTabs), look.swipeTabs, Icons.Rounded.Swipe, SettingsPage.LOOK) { look { it.copy(swipeTabs = !it.swipeTabs) } },
+    )
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun QuickTileView(t: QuickTile, modifier: Modifier, onMore: () -> Unit) {
+    val pal = LocalPalette.current
+    val ink = pal.text
+    Column(
+        modifier.clip(RoundedCornerShape(22.dp)).background(if (t.on) pal.accent.copy(alpha = 0.24f) else pal.text.copy(alpha = 0.08f))
+            .combinedClickable(onLongClickLabel = "More about ${t.title}", onLongClick = onMore, onClick = t.onTap)
+            .semantics(mergeDescendants = true) { toggleableState = androidx.compose.ui.state.ToggleableState(t.on) }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Icon(t.icon, null, tint = if (t.on) pal.accent else pal.textDim, modifier = Modifier.size(24.dp))
+        Column {
+            Text(t.title, color = ink, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(t.state, color = ink.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -145,7 +220,7 @@ private fun SettingsGroup(pages: List<SettingsPage>, onOpen: (SettingsPage) -> U
 @Composable
 private fun SettingsRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, about: String, onClick: () -> Unit) {
     val pal = LocalPalette.current
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = pal.accent, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -211,6 +286,10 @@ fun SettingsPageScreen(page: SettingsPage, onBack: () -> Unit, onOpenRooms: () -
                 CrashReportsCard()
                 Spacer(Modifier.height(12.dp))
                 PerformanceCard()
+                Text(
+                    "LToTS ${appVersion(context)}", color = pal.textFaint, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
+                )
             }
         }
         Spacer(Modifier.height(bottomChrome()))

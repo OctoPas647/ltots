@@ -69,6 +69,24 @@ object YtmAccount {
         return sapisid(c) != null
     }
 
+    /** Signed in to Google, but YouTube hasn't heard of it yet: its own page has to be opened once ([LOGIN_URL]). */
+    fun googleOnly(): Boolean = !browserSignedIn() && CookieManager.getInstance().getCookie("https://accounts.google.com")?.let { sapisid(it) } != null
+
+    private const val NAME = "YOUTUBE_MUSIC"
+
+    /** Takes up a session LToTS's browser has and nobody noticed. True if it's new. */
+    fun recognise(context: android.content.Context): Boolean {
+        load()
+        if (cookie != null || com.ltots.app.identify.Platforms.leftByHand(context, NAME) || !browserSignedIn()) return false
+        return saveFromBrowser()
+    }
+
+    fun signOutByHand(context: android.content.Context) {
+        com.ltots.app.identify.Platforms.setLeftByHand(context, NAME, true)
+        signOut()
+    }
+    fun signingIn(context: android.content.Context) = com.ltots.app.identify.Platforms.setLeftByHand(context, NAME, false)
+
     /** Keeps the browser's YouTube session after a sign-in. False when it isn't signed in yet. */
     @Synchronized
     fun saveFromBrowser(): Boolean {

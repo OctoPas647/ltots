@@ -85,7 +85,29 @@ object SignInHost {
 fun SignInOverlay() {
     val req by SignInHost.request.collectAsStateWithLifecycle()
     val r = req ?: return
-    SignInPage(r.target, onClose = { SignInHost.close() }, onSignedIn = { SignInHost.close(); r.onSignedIn() })
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    fun done(signedIn: Boolean) {
+        SignInHost.close()
+        // Closed by hand the moment it was done, or one sign-in that opened several sites: all of them count.
+        val news = SignIns.recognise(context)
+        if (signedIn || news.any { it == r.target.label }) r.onSignedIn()
+        if (news.isNotEmpty()) android.widget.Toast.makeText(context, "Signed in to " + news.joinToString(", "), android.widget.Toast.LENGTH_SHORT).show()
+        if (YtmAccount.signedIn) scope.launch { YtmAccount.refreshInfo() }
+    }
+    SignInPage(r.target, onClose = { done(false) }, onSignedIn = { done(true) })
+}
+
+/** Everything LToTS's browser is signed in to, taken up by itself. */
+object SignIns {
+    /** What's new: the names. Cheap when the browser has never been used: then it isn't even started. */
+    fun recognise(context: android.content.Context): List<String> = runCatching {
+        if (android.os.Build.FINGERPRINT != "robolectric" && !java.io.File(context.dataDir, "app_webview").exists()) return emptyList()
+        val sites = Platforms.recognise(context).map { it.label }
+        val ytm = YtmAccount.recognise(context)
+        if (ytm) com.ltots.app.recs.Recommender.invalidate()
+        if (ytm) sites + "YouTube Music" else sites
+    }.getOrDefault(emptyList())
 }
 
 /**
@@ -124,10 +146,18 @@ fun SignInPage(target: SignInTarget, onClose: () -> Unit, onSignedIn: () -> Unit
 
     // Signed in? Checked after every page load and every couple of seconds (some sites sign in
     // without loading a new page).
+    // (For as long as the page is open: a code sent by text message can take its time.)
+    LaunchedEffect(Unit) { if (target == SignInTarget.YouTubeMusic) YtmAccount.signingIn(context) }
     LaunchedEffect(pageVersion) {
-        repeat(60) {
+        var sentOn = false
+        while (!finishing) {
             if (signedInNow()) { finish(manual = false); return@LaunchedEffect }
-            delay(2000)
+            // Google is in, but stayed on a page of its own: on to YouTube, which is what this is for.
+            if (target == SignInTarget.YouTubeMusic && !sentOn && YtmAccount.googleOnly() && web?.url?.contains("myaccount.google.com") == true) {
+                sentOn = true
+                web?.loadUrl(YtmAccount.LOGIN_URL)
+            }
+            delay(1000)
         }
     }
 
@@ -208,8 +238,11 @@ fun SignInPage(target: SignInTarget, onClose: () -> Unit, onSignedIn: () -> Unit
 fun FinderAccounts() {
     val context = LocalContext.current
     val pal = LocalPalette.current
-    var version by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { YtmAccount.load() }
+    val version by Platforms.changes.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        YtmAccount.load()
+        if (SignIns.recognise(context).isNotEmpty() && YtmAccount.signedIn) YtmAccount.refreshInfo()
+    }
     val ytm by YtmAccount.account.collectAsStateWithLifecycle()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -220,7 +253,7 @@ fun FinderAccounts() {
                     color = pal.textFaint, style = MaterialTheme.typography.labelSmall,
                 )
             }
-            if (ytm != null) Pill("Sign out", false, { YtmAccount.signOut(); com.ltots.app.recs.Recommender.invalidate() })
+            if (ytm != null) Pill("Sign out", false, { YtmAccount.signOutByHand(context); com.ltots.app.recs.Recommender.invalidate() })
             else Pill("Sign in", false, { SignInHost.open(SignInTarget.YouTubeMusic) { com.ltots.app.recs.Recommender.invalidate() } })
         }
         Spacer(Modifier.height(4.dp))
@@ -235,8 +268,8 @@ fun FinderAccounts() {
                 if (signed) {
                     Text("Signed in", color = pal.textFaint, style = MaterialTheme.typography.labelSmall)
                     Spacer(Modifier.width(8.dp))
-                    Pill("Sign out", false, { Platforms.signOut(context, p); version++ })
-                } else Pill("Sign in", false, { SignInHost.open(SignInTarget.Site(p)) { version++ } })
+                    Pill("Sign out", false, { Platforms.signOut(context, p) })
+                } else Pill("Sign in", false, { SignInHost.open(SignInTarget.Site(p)) })
             }
         }
     }

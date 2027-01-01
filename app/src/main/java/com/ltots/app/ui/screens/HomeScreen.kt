@@ -123,6 +123,8 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
     val accountKnown by YtmAccount.loaded.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { YtmAccount.load() }
+        // (A sign-in nobody noticed, from another page in LToTS: Home uses it from now on.)
+        if (!YtmAccount.signedIn && com.ltots.app.ui.components.SignIns.recognise(context).isNotEmpty() && YtmAccount.signedIn) YtmAccount.refreshInfo()
         // The history file can be big: read off the main thread (it froze the first screen).
         // (The download engine isn't unpacked for this page: the first download, or the Get tab, does that.)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ListenHistory.ensureLoaded() }
@@ -486,6 +488,7 @@ private fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_
 
 @Composable
 private fun AccountButton(account: YtmAccount.Account?, onClick: () -> Unit) {
+    val context = LocalContext.current
     val pal = LocalPalette.current
     var menu by remember { mutableStateOf(false) }
     Box {
@@ -499,7 +502,7 @@ private fun AccountButton(account: YtmAccount.Account?, onClick: () -> Unit) {
         }
         DropdownMenu(menu, onDismissRequest = { menu = false }) {
             account?.let { DropdownMenuItem(text = { Text("Signed in as ${it.name}") }, onClick = { menu = false }, enabled = false) }
-            DropdownMenuItem(text = { Text("Sign out of YouTube Music") }, onClick = { menu = false; YtmAccount.signOut(); Recommender.invalidate() })
+            DropdownMenuItem(text = { Text("Sign out of YouTube Music") }, onClick = { menu = false; YtmAccount.signOutByHand(context); Recommender.invalidate() })
         }
     }
 }
