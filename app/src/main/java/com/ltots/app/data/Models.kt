@@ -394,6 +394,8 @@ data class AppSettings(
     val wrappedSlides: WrappedSlides = WrappedSlides.BOTH,
     /** How firm pages, bars and buttons move. */
     val motion: MotionFeel = MotionFeel.FIRM,
+    /** A tap on a song on the Get page plays it and opens the Playing page; off: it only plays. */
+    val getOpensPlaying: Boolean = true,
 )
 
 /** How far [AppSettings.visualSyncOffsetMs] goes either way. */
@@ -573,7 +575,7 @@ object Json {
         put("batteryStats", s.batteryStats)
         put("restAfter", s.restAfterSeconds); put("restAll", s.restStopsAll); put("restBg", s.restBackground)
         put("restVisFps", s.restVisualizerFps); put("bgFps", s.backgroundFps); put("visSync", s.visualSyncOffsetMs)
-        put("motion", s.motion.name)
+        put("motion", s.motion.name); put("getOpens", s.getOpensPlaying)
         put("rollSeed", s.rollSeed)
         put("wTone", s.wrappedTone.name); put("wSleep", s.sleepRule.name); put("wSlides", s.wrappedSlides.name)
     }
@@ -616,6 +618,7 @@ object Json {
         backgroundFps = o.optInt("bgFps", 30).coerceIn(0, 240),
         visualSyncOffsetMs = o.optInt("visSync", 0).coerceIn(-MAX_VISUAL_SYNC_MS, MAX_VISUAL_SYNC_MS),
         motion = runCatching { MotionFeel.valueOf(o.optString("motion")) }.getOrDefault(MotionFeel.FIRM),
+        getOpensPlaying = o.optBoolean("getOpens", true),
         rollSeed = o.optLong("rollSeed", 1L),
         wrappedTone = runCatching { WrappedTone.valueOf(o.optString("wTone")) }.getOrDefault(WrappedTone.SNARKY),
         sleepRule = runCatching { SleepRule.valueOf(o.optString("wSleep")) }.getOrDefault(SleepRule.EITHER),

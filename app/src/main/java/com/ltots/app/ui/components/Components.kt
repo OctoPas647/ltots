@@ -81,7 +81,7 @@ fun Logo(size: Dp = 36.dp, modifier: Modifier = Modifier) {
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     val pal = LocalPalette.current
     Text(
-        text.uppercase(), modifier.padding(start = 4.dp, bottom = 8.dp, top = 4.dp),
+        text.uppercase(), modifier.sectionStart(text).padding(start = 4.dp, bottom = 8.dp, top = 4.dp),
         style = androidx.compose.material3.MaterialTheme.typography.labelSmall, color = pal.textFaint,
     )
 }
@@ -118,7 +118,7 @@ fun LabeledSlider(
             if (onReset != null) {
                 Spacer(Modifier.width(6.dp))
                 Box(
-                    Modifier.size(30.dp).clip(CircleShape)
+                    Modifier.size(36.dp).clip(CircleShape)
                         .background(pal.text.copy(alpha = if (isDefault) 0.04f else 0.10f))
                         .clickable(enabled = enabled && !isDefault, onClick = onReset)
                         .alpha(if (isDefault) 0.4f else 1f),
@@ -221,8 +221,8 @@ fun SwitchRow(
 ) {
     val pal = LocalPalette.current
     Row(
-        modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.38f).clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled) { onChange(!checked) }.padding(vertical = 6.dp),
+        modifier.spot(label).fillMaxWidth().alpha(if (enabled) 1f else 0.38f).clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled) { onChange(!checked) }.padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -243,6 +243,8 @@ fun Pill(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     enabled: Boolean = true,
+    /** Over a page that scrolls under it: a surface of its own, that stands out from it. */
+    floating: Boolean = false,
 ) {
     val pal = LocalPalette.current
     val shape = RoundedCornerShape(50)
@@ -252,10 +254,10 @@ fun Pill(
             .then(if (enabled) Modifier else Modifier.alpha(0.4f))
             .pressScale(touch)
             .clip(shape)
-            .background(if (selected) pal.accent else pal.text.copy(alpha = 0.08f))
-            .border(1.dp, if (selected) Color.Transparent else pal.text.copy(alpha = 0.12f), shape)
+            .background(if (selected) pal.accent else if (floating) floatingFill() else pal.text.copy(alpha = 0.08f))
+            .border(1.dp, if (floating) floatingEdge() else if (selected) Color.Transparent else pal.text.copy(alpha = 0.12f), shape)
             .combinedClickable(interactionSource = touch, indication = androidx.compose.material3.ripple(), enabled = enabled, onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 15.dp, vertical = 10.dp),
     ) {
         Text(
             text, color = if (selected) pal.onAccent else pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -311,13 +313,14 @@ fun SegmentedToggle(
     selected: Int,
     modifier: Modifier = Modifier,
     background: Color? = null,
+    edge: Color? = null,
     onSelect: (Int) -> Unit,
 ) {
     val pal = LocalPalette.current
     val shape = RoundedCornerShape(50)
     Row(
         modifier.clip(shape).background(background ?: pal.text.copy(alpha = 0.08f))
-            .border(1.dp, pal.text.copy(alpha = 0.10f), shape).padding(3.dp),
+            .border(1.dp, edge ?: pal.text.copy(alpha = 0.10f), shape).padding(3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         options.forEachIndexed { i, label ->
@@ -326,7 +329,7 @@ fun SegmentedToggle(
                 Modifier.clip(shape)
                     .background(if (on) pal.accent else Color.Transparent)
                     .clickable(enabled = !on) { onSelect(i) }
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
             ) {
                 Text(
                     label, color = if (on) pal.onAccent else pal.textDim, maxLines = 1,

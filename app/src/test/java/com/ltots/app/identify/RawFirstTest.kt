@@ -36,6 +36,9 @@ class RawFirstTest {
         this.shazam = { pcm -> shazam(synchronized(heard) { heard += pcm; heard.size }) }
         search = { q -> searched += q; emptyList() }
         catalog = { null }
+        hearSong = { _, _ -> null }
+        versionsOf = { emptyList() }
+        namedIn = { emptyList() }
         elsewhere = { com.ltots.app.download.OtherSources.notOnYouTube(it.title, it.artist, it.album, it.coverUrl) }
         searchLyrics = { emptyList() }
         separate = { _, pcm, _ -> separated++; MusicSeparator.Stems(pcm.copyOf(), FloatArray(pcm.size)) }
@@ -155,6 +158,79 @@ class RawFirstTest {
         }.run(named, IdentifyMode.RAW)
         assertEquals("yt", rows.first().song?.videoId)
         assertEquals("the other name is there too", 2, rows.size)
+    }
+
+    /** Steady notes, different for each [seed]: a song that can be told from another. */
+    private fun music(seed: Int, seconds: Int): FloatArray {
+        val r = java.util.Random(seed.toLong()); val out = FloatArray(seconds * rate)
+        var t = 0.0
+        while (t < seconds) {
+            val hz = 220 * Math.pow(2.0, r.nextInt(30) / 12.0); val a = (t * rate).toInt()
+            for (i in 0 until rate / 2) if (a + i < out.size) for (h in 1..4) out[a + i] += (0.1 * sin(2 * PI * hz * h * i / rate) / h * Math.exp(-6.0 * i / rate)).toFloat()
+            t += 0.15 + r.nextDouble() * 0.15
+        }
+        return out
+    }
+
+    private fun video(plays: Int, tag: ClipTag?, hints: List<ClipTag> = emptyList(), caption: String = "") =
+        ClipAudio(ClipLoader.normalize(music(plays, 40).copyOfRange(10 * rate, 24 * rate)), tag, "x", hints, caption)
+
+    /** The video is tagged with one song and plays another: what plays comes first, and it says so. */
+    @Test fun whatPlaysComesBeforeWhatItSays() = runBlocking {
+        val rows = finder { hit("Heard Song") }.apply { hearSong = { _, _ -> music(2, 40) } }.run(video(1, ClipTag("Named Song", "Somebody")), IdentifyMode.RAW)
+        assertEquals("Heard Song", rows.first().title)
+        val named = rows.single { it.title == "Named Song" }
+        assertTrue("${named.confidence} vs ${rows.first().confidence}", named.confidence < 0.3)
+        assertTrue(named.reasons.toString(), "another song" in named.reasons.first())
+        assertTrue(last.details[Step.COMPARE]!!, "plays “Heard Song”" in last.details[Step.COMPARE]!!)
+    }
+
+    /** Shazam knows the recording by another name, and the named song sounds just like the video: the name was right. */
+    @Test fun theNamedSongWithTheVideosSoundComesFirst() = runBlocking {
+        val rows = finder { hit("Something Else") }.apply { hearSong = { _, _ -> music(1, 40) } }.run(video(1, ClipTag("Named Song", "Somebody")), IdentifyMode.RAW)
+        assertEquals("Named Song", rows.first().title)
+        assertTrue(rows.first().reasons.toString(), rows.first().reasons.any { "sound is the video's" in it })
+    }
+
+    /** The song is out as the original, slowed and sped up; the tag says slowed. What counts is which of them plays. */
+    @Test fun theVersionThatPlaysIsTheOne() {
+        val original = music(1, 40)
+        val sounds = mapOf("Tune" to original, "Tune (Slowed)" to Dsp.resample(original, 1 / 0.84), "Tune (Sped Up)" to Dsp.resample(original, 1 / 1.2))
+        fun find(plays: String, versions: Collection<String> = sounds.keys) = runBlocking {
+            finder { hit("Something Else") }.apply {
+                versionsOf = { versions.map { Identity(it, "Somebody", previewUrl = "x") } }
+                hearSong = { id, _ -> sounds[id.title] }
+                search = { q -> if ("Tune" in q) sounds.keys.mapIndexed { i, t -> song("v$i", t, "Somebody") } else emptyList() }
+            }.run(ClipAudio(ClipLoader.normalize(sounds[plays]!!.copyOfRange(10 * rate, 24 * rate)), ClipTag("Tune (Slowed)", "Somebody"), "x"), IdentifyMode.RAW).first().title
+        }
+        for (v in sounds.keys) assertEquals(v, find(v))
+        // Only the original can be heard: then it's told by the speed.
+        for (v in sounds.keys) assertEquals(v, find(v, listOf("Tune")))
+        // Only the sped-up one can be, and it isn't that: what the tag says stays.
+        assertEquals("Tune (Slowed)", find("Tune (Slowed)", listOf("Tune (Sped Up)")))
+    }
+
+    /** Shazam doesn't know it: the title does, and its sound proves it. Without the nine speeds. */
+    @Test fun aNameInTheTitleCountsOnceItSoundsTheSame() = runBlocking {
+        fun find(sounds: Int) = runBlocking { finder { null }.apply { hearSong = { id, _ -> if (id.title == "Title Song") music(sounds, 40) else null } }
+            .run(video(1, null, listOf(ClipTag("Title Song", "Somebody", weak = true))), IdentifyMode.RAW) }
+        assertEquals("Title Song", find(1).first().title)
+        assertEquals(StepState.SKIPPED, last.steps[Step.SPEED])
+        assertTrue("words alone aren't a song", find(2).isEmpty())
+    }
+
+    /** Nobody knows it, and the tagged song sounds different: still shown, as the unlikely thing it is. */
+    @Test fun aTagThatSoundsDifferentIsDoubted() = runBlocking {
+        val rows = finder { null }.apply { hearSong = { _, _ -> music(2, 40) } }.run(video(1, ClipTag("Named Song", "Somebody")), IdentifyMode.RAW)
+        assertTrue("${rows.map { it.confidence }}", rows.single().confidence < 0.3)
+    }
+
+    @Test fun songsFromTheCaptionAreHeardToo() = runBlocking {
+        val rows = finder { null }.apply {
+            namedIn = { words -> assertEquals("that caption song", words); listOf(Identity("Wrong", "A"), Identity("Caption Song", "B")) }
+            hearSong = { id, _ -> if (id.title == "Caption Song") music(1, 40) else music(3, 40) }
+        }.run(video(1, null, caption = "that caption song"), IdentifyMode.RAW)
+        assertEquals(listOf("Caption Song"), rows.map { it.title })
     }
 
     @Test fun theCatalogueKnowsItsOtherName() = runBlocking {

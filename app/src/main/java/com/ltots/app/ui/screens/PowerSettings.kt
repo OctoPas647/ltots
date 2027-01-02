@@ -54,6 +54,7 @@ import com.ltots.app.ui.components.Pill
 import com.ltots.app.ui.components.SectionTitle
 import com.ltots.app.ui.components.SegmentedToggle
 import com.ltots.app.ui.components.SwitchRow
+import com.ltots.app.ui.components.spot
 import com.ltots.app.ui.glass.GlassPanel
 import com.ltots.app.ui.theme.LocalPalette
 import kotlin.math.roundToInt
@@ -74,7 +75,7 @@ internal fun ScreenOnSettings() {
     )
 
     val restChoices = listOf(0, 5, 10, 30, 60)
-    Text("Rest when untouched for", color = pal.text, style = MaterialTheme.typography.bodyMedium)
+    Text("Rest when untouched for", color = pal.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.spot("Rest when untouched for"))
     SegmentedToggle(
         restChoices.map { if (it == 0) "Never" else "$it s" }, restChoices.indexOf(settings.restAfterSeconds).coerceAtLeast(0), Modifier.padding(vertical = 8.dp),
     ) { i -> AudioEngine.updateSettings { it.copy(restAfterSeconds = restChoices[i]) } }

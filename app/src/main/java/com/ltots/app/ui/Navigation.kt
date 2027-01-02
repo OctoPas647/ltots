@@ -310,3 +310,40 @@ fun rememberGestureNav(): Boolean {
     val fromInsets = gestures.getLeft(density, dir) > 0 || gestures.getRight(density, dir) > 0
     return fromSettings ?: fromInsets
 }
+
+/** How big everything that can be tapped is for a finger, at the least: what's drawn smaller takes the touches around it too, up to the next button. */
+private val TOUCH = androidx.compose.ui.unit.DpSize(56.dp, 56.dp)
+
+/** The phone's own way with touches, with more room around every button (Android asks for 48 dp; testers still missed some). */
+@Composable
+internal fun roomyTouch(): androidx.compose.ui.platform.ViewConfiguration {
+    val phone = androidx.compose.ui.platform.LocalViewConfiguration.current
+    return remember(phone) {
+        object : androidx.compose.ui.platform.ViewConfiguration by phone {
+            override val minimumTouchTargetSize get() = TOUCH
+        }
+    }
+}
+
+/**
+ * What of a list is built before it's on the screen, in the quiet moments between frames, and kept after it has left: rows that
+ * had to be built in the very frame they came up in made a fast scroll stutter.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private val READY = androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.6f, behindFraction = 0.4f)
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun rememberReadyList() = androidx.compose.foundation.lazy.rememberLazyListState(READY)
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun rememberReadyGrid() = androidx.compose.foundation.lazy.grid.rememberLazyGridState(READY)
+
+/** Only ahead: for a page that looks at where its things are, which those that have left can't say. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private val READY_AHEAD = androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.6f, behindFraction = 0f)
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun rememberReadyAheadList() = androidx.compose.foundation.lazy.rememberLazyListState(READY_AHEAD)

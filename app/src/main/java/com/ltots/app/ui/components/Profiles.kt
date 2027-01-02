@@ -115,7 +115,7 @@ fun ProfileRowActions(content: @Composable RowScope.() -> Unit) {
 @Composable
 fun ProfileIconButton(icon: ImageVector, description: String, onClick: () -> Unit, tint: Color? = null) {
     val pal = LocalPalette.current
-    IconButton(onClick = onClick, modifier = Modifier.size(36.dp)) {
+    IconButton(onClick = onClick, modifier = Modifier.size(42.dp)) {
         Icon(icon, description, tint = tint ?: pal.textDim, modifier = Modifier.size(20.dp))
     }
 }

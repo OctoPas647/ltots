@@ -143,7 +143,16 @@ class NewControlsUiTest {
         rule.onNodeWithText("Song number 9").assertIsDisplayed()
         rule.onNodeWithText("Search 30 songs").assertIsDisplayed()
         org.junit.Assert.assertEquals(search, searchTop(), 0.5f)
+        // How they're sorted went away on the way down…
+        fun sorts() = rule.onAllNodes(hasText("Genre") and hasClickAction()).fetchSemanticsNodes().filter { it.boundsInRoot.height > 0f && it.layoutInfo.isPlaced }.size
+        assertEquals("the sort buttons are gone while scrolling down", 0, sorts())
         shot("10a_library_end")
+        // …and is back with the first scroll up, in the middle of the list, right under the search.
+        rule.onRoot().performTouchInput { swipeDown(startY = height * 0.4f, endY = height * 0.62f, durationMillis = 200) }; idle()
+        assertEquals("back on the way up", 1, sorts())
+        assertTrue(rule.onAllNodesWithText("Song number 1").fetchSemanticsNodes().isEmpty() || rule.onNodeWithText("Song number 1").fetchSemanticsNode().boundsInRoot.top < search)
+        assertTrue(rule.onNode(hasText("Genre") and hasClickAction()).fetchSemanticsNode().boundsInRoot.top > search)
+        shot("10b_library_sorts_back")
         repeat(5) { rule.onRoot().performTouchInput { swipeDown(startY = height * 0.4f, endY = height * 0.8f, durationMillis = 120) }; idle() }
         println("LIBRARY rootH=$rootH shown=${shown.size}")
 

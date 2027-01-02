@@ -39,6 +39,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
@@ -192,7 +194,7 @@ fun FinderList(
                 val open = unfolded[e.id] ?: s.suggestions.firstOrNull()?.let { keyOf(it) } ?: ""
                 itemsIndexed(s.suggestions, key = { i, it -> "${e.id}-$i-" + keyOf(it) }) { i, sug ->
                     SuggestionRow(i + 1, sug, expanded = open == keyOf(sug), onClick = { unfolded[e.id] = if (open == keyOf(sug)) "" else keyOf(sug) },
-                        player = player, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist, onToast = onToast,
+                        player = player, onOpenPlayer = onOpenPlayer, onOpenAlbum = onOpenAlbum, onOpenArtist = onOpenArtist, onToast = onToast,
                         onDownloadAndPlay = { playWhenReady = it })
                 }
                 item("r${e.id}") { RetryRow(e.id, s.progress) }
@@ -285,7 +287,7 @@ private fun Steps(p: IdentifyProgress) {
         for (step in Step.entries) {
             val st = p.steps[step] ?: StepState.WAITING
             // The AI steps only show when they were asked for.
-            if (st == StepState.SKIPPED && (step == Step.SEPARATE || step == Step.LYRICS)) continue
+            if (st == StepState.SKIPPED && (step == Step.SEPARATE || step == Step.LYRICS || step == Step.COMPARE)) continue
             Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
                 Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
                     when (st) {
@@ -323,7 +325,7 @@ private fun songOf(s: Suggestion): com.ltots.app.ytm.YtSong =
 @Composable
 private fun SuggestionRow(
     rank: Int, s: Suggestion, expanded: Boolean, onClick: () -> Unit,
-    player: PlayerUi, onOpenAlbum: (String) -> Unit, onOpenArtist: (String) -> Unit,
+    player: PlayerUi, onOpenPlayer: () -> Unit, onOpenAlbum: (String) -> Unit, onOpenArtist: (String) -> Unit,
     onToast: (String) -> Unit, onDownloadAndPlay: (Suggestion) -> Unit,
 ) {
     val pal = LocalPalette.current
@@ -331,10 +333,18 @@ private fun SuggestionRow(
     val preview by Preview.state.collectAsStateWithLifecycle()
     val done by DownloadManager.downloaded.collectAsStateWithLifecycle()
     val key = keyOf(s)
+    // A tap plays the match, like every song on this page; the arrow at its end unfolds the rest of what can be done with it.
+    fun play() {
+        val song = songOf(s)
+        Preview.stop()
+        if (player.streaming == song.videoId) { tappedAgain(player, onOpenPlayer); return }
+        player.playSongs(listOf(song), 0) { savedTrack(it, done[it.videoId]) }
+        if (opensPlaying()) onOpenPlayer()
+    }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).clip(RoundedCornerShape(16.dp))
             .background(if (expanded) pal.text.copy(alpha = 0.06f) else Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp)
+            .clickable(onClickLabel = "Play", onClick = ::play).padding(start = 8.dp, end = 2.dp, top = 8.dp, bottom = 8.dp)
     ) {
         s.part?.let { part ->
             // A clip with several songs: which one this is and when it plays.
@@ -368,6 +378,7 @@ private fun SuggestionRow(
                 }
             }
             if (done.containsKey(songOf(s).videoId)) Icon(Icons.Rounded.CheckCircle, "Downloaded", tint = pal.accent, modifier = Modifier.size(22.dp))
+            IconButton(onClick = onClick) { Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (expanded) "Less" else "More about ${s.title}", tint = pal.textDim) }
         }
         if (expanded) {
             Column(Modifier.padding(start = 24.dp, top = 8.dp)) {

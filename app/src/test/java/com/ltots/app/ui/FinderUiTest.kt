@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -23,6 +24,7 @@ import com.ltots.app.ui.theme.LToTSTheme
 import com.ltots.app.ui.theme.LocalPalette
 import com.ltots.app.ytm.YtRef
 import com.ltots.app.ytm.YtSong
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,10 +52,12 @@ class FinderUiTest {
         fraction = null,
     )
 
+    private var opened = 0
+
     private fun show(vararg states: FinderState) = rule.setContent {
         LToTSTheme {
             Box(Modifier.fillMaxSize().background(LocalPalette.current.glows.first())) {
-                FinderList(states.mapIndexed { i, st -> FinderEntry(i + 1L, ClipSource.Mic, st) }, PlayerUi(), {}, {}, {}, {})
+                FinderList(states.mapIndexed { i, st -> FinderEntry(i + 1L, ClipSource.Mic, st) }, PlayerUi(), { opened++ }, {}, {}, {})
             }
         }
     }
@@ -83,6 +87,23 @@ class FinderUiTest {
         rule.onNodeWithText("How it was found").performClick()
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/ui-shots/32_finder_results_steps.png")
+    }
+
+    /** A tap on a match plays it and goes to Playing; the arrow at its end unfolds it, and stays here. Playing can be told not to open. */
+    @Test fun aTapPlaysAndOpensPlaying() {
+        val rows = listOf("First", "Second").mapIndexed { i, t ->
+            Suggestion(t, "Somebody", null, null, YtSong("id$i", t, listOf(YtRef("Somebody", "UC1"))), 0.8 - i * 0.2, listOf("Why $t"), null, null, "k$i")
+        }
+        show(FinderState.Results("x", rows, progress))
+        rule.onNodeWithText("Why Second").assertDoesNotExist()
+        rule.onNodeWithContentDescription("More about Second").performClick()
+        rule.onNodeWithText("Why Second").assertIsDisplayed()
+        assertEquals("unfolding stays here", 0, opened)
+        rule.onNodeWithText("Second").performClick()
+        assertEquals(1, opened)
+        com.ltots.app.audio.AudioEngine.updateSettings { it.copy(getOpensPlaying = false) }
+        try { rule.onNodeWithText("First").performClick(); assertEquals("only plays", 1, opened) }
+        finally { com.ltots.app.audio.AudioEngine.updateSettings { it.copy(getOpensPlaying = true) } }
     }
 
     /** The AI steps are only listed when they ran. */

@@ -83,8 +83,9 @@ object Engine {
         val ok = withContext(Dispatchers.IO) {
             runCatching { alone {
                 val prefs = readPrefs()
-                val installed = prefs.optString("installed").ifBlank { null }
                 val binary = File(app.noBackupFilesDir, "${YoutubeDL.baseName}/${YoutubeDL.ytdlpDirName}/${YoutubeDL.ytdlpBin}")
+                // (Cut off while it was being updated, when the phone went off say: nothing would play or download any more. Back to the one that came with LToTS.)
+                val installed = prefs.optString("installed").ifBlank { null }?.takeUnless { binary.isFile && binary.length() < 100_000 }
                 if (installed == null || installed < BUNDLED_YTDLP) binary.delete()
                 initEngine()
                 val now = if (installed == null || installed < BUNDLED_YTDLP) BUNDLED_YTDLP else installed

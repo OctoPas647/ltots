@@ -62,7 +62,7 @@ class RoomsUiTest {
         rule.mainClock.autoAdvance = false
         idle()
         rule.openPlace("Rooms") { idle(it) }
-        rule.onNodeWithText("Your phones playing as one.").assertIsDisplayed()
+        rule.onNodeWithText("Your phones playing as one").assertIsDisplayed()
         rule.onNodeWithText("Start a room here").assertIsDisplayed()
         rule.onNodeWithText("Join rooms on this Wi-Fi").assertExists()
         // Nothing starts until asked.

@@ -57,11 +57,17 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.platform.LocalConfiguration
 import com.ltots.app.ui.PageBars
 import com.ltots.app.ui.rememberTopArea
+import com.ltots.app.ui.TopArea
+import androidx.compose.foundation.layout.displayCutout
+import com.ltots.app.ui.components.Floating
+import com.ltots.app.ui.glass.TopBlur
+import com.ltots.app.ui.glass.blurEdge
+import com.ltots.app.ui.glass.pageLayer
+import com.ltots.app.ui.glass.rememberPageLayer
+import androidx.compose.ui.layout.layout
 import com.ltots.app.ui.components.GlassScrollbar
 import com.ltots.app.ui.components.LocalScrollbarHost
 import com.ltots.app.ui.components.RegisterScroll
@@ -69,8 +75,6 @@ import com.ltots.app.ui.components.ScrollLabel
 import com.ltots.app.ui.components.ScrollbarHost
 import com.ltots.app.ui.components.initialOf
 import androidx.compose.ui.platform.LocalDensity
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.ltots.app.ui.glass.LocalBackdrop
 import com.ltots.app.ui.glass.LocalGlassOverContent
 import androidx.compose.runtime.LaunchedEffect
@@ -229,32 +233,27 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     val cfg = LocalThemeConfig.current
     val density = LocalDensity.current
     val headerGlass = cfg.libraryHeaderGlass
-    val inner = pal.text.copy(alpha = 0.08f)
 
     // By default the clock and status icons are hidden on this page and the buttons stand beside the camera;
     // with them shown (Look > Library page) the buttons are right below.
     val compactTop = !cfg.libraryStatusBar
     PageBars.StatusBar(hide = compactTop && !cfg.hideStatusBar, show = cfg.libraryStatusBar && cfg.hideStatusBar)
     val area = rememberTopArea()
-    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-    // Songs and Albums to the left of the camera, Artists and Mixes to the right: inside the screen's rounded
-    // corners, and clear of the camera. With the clock shown, or the camera elsewhere, they're one row below.
-    val around = compactTop && area.hasCutout && area.cutoutLeft > 110.dp && screenWidth - area.cutoutRight > 110.dp
-    val placesTop = when {
-        !compactTop -> topInset() + 6.dp
-        around || !area.hasCutout -> area.minTop(CORNER_PAD, 60.dp, PLACE_HEIGHT / 2)
-        else -> maxOf(area.cutoutBottom + 4.dp, area.minTop(CORNER_PAD, 60.dp, PLACE_HEIGHT / 2))
-    }
+    // (Without the curved sides some screens have: the page doesn't go there.)
+    val sides = WindowInsets.displayCutout.asPaddingValues()
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp - sides.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) - sides.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
+    // Songs, Albums, Artists and Mixes go round the camera, wherever this phone has it (TopArea.buttonRow): two on
+    // each side of one in the middle, all beside one in a corner. With the clock shown they're one row below it.
+    val placed = remember(area, screenWidth, compactTop) { if (compactTop) area.buttonRow(screenWidth, PLACE_HEIGHT, CORNER_PAD) else TopArea().buttonRow(screenWidth, PLACE_HEIGHT, CORNER_PAD) }
+    val placesTop = if (compactTop) placed.top else topInset() + 6.dp
     val placesEnd = placesTop + PLACE_HEIGHT + 8.dp
     val albums = remember(filtered) { filtered.distinctBy { it.albumId }.size }
     val artists = remember(filtered) { filtered.distinctBy { it.artist }.size }
     fun show(v: LibView) { view = v; openGroup = null }
     androidx.activity.compose.BackHandler(enabled = view != LibView.SONGS && openGroup == null) { view = LibView.SONGS }
-    // Songs pass behind what floats here: it has to be solid enough to read.
-    val solid = com.ltots.app.ui.glass.pageBase(cfg.pureBlack, pal.dark).copy(alpha = if (headerGlass) 0.72f else 0.94f)
 
     val places: @Composable () -> Unit = {
-        @Composable fun RowScope.place(v: LibView, name: String) = Floating(headerGlass, RoundedCornerShape(50), if (view == v) pal.accent else solid, Modifier.weight(1f).height(PLACE_HEIGHT)) {
+        @Composable fun RowScope.place(v: LibView, name: String) = Floating(headerGlass, RoundedCornerShape(50), Modifier.weight(1f).height(PLACE_HEIGHT), fill = pal.accent.takeIf { view == v }) {
             Box(
                 Modifier.fillMaxSize().clickable { show(v) }.semantics { selected = view == v }, contentAlignment = Alignment.Center,
             ) {
@@ -265,12 +264,10 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
                 )
             }
         }
-        Row(Modifier.fillMaxWidth().padding(start = CORNER_PAD, end = CORNER_PAD, top = placesTop), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (around) {
-                Row(Modifier.width(area.cutoutLeft - CORNER_PAD - 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { place(LibView.SONGS, "Songs"); place(LibView.ALBUMS, "Albums") }
-                Spacer(Modifier.weight(1f))
-                Row(Modifier.width(screenWidth - area.cutoutRight - CORNER_PAD - 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { place(LibView.ARTISTS, "Artists"); place(LibView.MIXES, "Mixes") }
-            } else { place(LibView.SONGS, "Songs"); place(LibView.ALBUMS, "Albums"); place(LibView.ARTISTS, "Artists"); place(LibView.MIXES, "Mixes") }
+        var next = 0
+        placed.parts.forEach { p ->
+            val mine = PLACES.subList(next, next + p.count).also { next += p.count }
+            Row(Modifier.padding(start = p.x, top = placesTop).width(p.width), horizontalArrangement = Arrangement.spacedBy(6.dp)) { mine.forEach { (v, name) -> place(v, name) } }
         }
     }
 
@@ -278,7 +275,7 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     val finder: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().height(FINDER_HEIGHT).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Logo(46.dp)
-            Floating(headerGlass, RoundedCornerShape(24.dp), solid, Modifier.weight(1f).height(48.dp)) {
+            Floating(headerGlass, RoundedCornerShape(24.dp), Modifier.weight(1f).height(48.dp)) {
                 Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Search, null, tint = pal.textDim, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(10.dp))
@@ -299,11 +296,11 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }, Modifier.size(42.dp)) { Icon(Icons.Rounded.Close, "Clear", tint = pal.text) }
-                    else IconButton(onClick = onOpenHistory, Modifier.size(42.dp)) { Icon(Icons.Rounded.History, "History", tint = pal.textDim) }
+                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }, Modifier.size(46.dp)) { Icon(Icons.Rounded.Close, "Clear", tint = pal.text) }
+                    else IconButton(onClick = onOpenHistory, Modifier.size(46.dp)) { Icon(Icons.Rounded.History, "History", tint = pal.textDim) }
                 }
             }
-            Floating(headerGlass, CircleShape, if (filtered.isEmpty()) solid else pal.accent, Modifier.size(48.dp)) {
+            Floating(headerGlass, CircleShape, Modifier.size(48.dp), fill = pal.accent.takeIf { filtered.isNotEmpty() }) {
                 Box(
                     Modifier.fillMaxSize().clickable(enabled = filtered.isNotEmpty()) { player.play(filtered, filtered.indices.random(), shuffle = true); onOpenPlayer() },
                     contentAlignment = Alignment.Center,
@@ -312,24 +309,31 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
         }
     }
 
-    // Goes up with the songs: how they're sorted, and what's left out.
-    val more: @Composable ColumnScope.() -> Unit = {
-        if (hasPerm && allTracks.isNotEmpty() && openGroup == null && (view == LibView.SONGS || view == LibView.DUPLICATES)) {
-            val filtering = settings.hiddenArtists.isNotEmpty() || settings.onlyHits || settings.onlyMostPlayed
+    val sortable = hasPerm && allTracks.isNotEmpty() && openGroup == null && (view == LibView.SONGS || view == LibView.DUPLICATES)
+    val filtering = settings.hiddenArtists.isNotEmpty() || settings.onlyHits || settings.onlyMostPlayed
+    // How the songs are sorted: stays under the search, goes away while scrolling down and comes back on the way up.
+    val sorts: @Composable () -> Unit = {
+        if (sortable) {
             Row(
-                Modifier.padding(bottom = 6.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 // Songs / All: only real songs, or every audio file on the phone.
-                SegmentedToggle(listOf("Songs", "All"), if (showAll) 1 else 0, background = inner) { showAll = it == 1; openGroup = null }
-                Pill("Filter", filtering, { showFilter = true })
-                for (o in listOf(SongSort.COLOR, SongSort.GENRE)) Pill(o.label, sortBy == o, { SongSorter.setQuick(if (quickSort == o) null else o) })
+                SegmentedToggle(listOf("Songs", "All"), if (showAll) 1 else 0, background = com.ltots.app.ui.components.floatingFill(headerGlass), edge = com.ltots.app.ui.components.floatingEdge()) { showAll = it == 1; openGroup = null }
+                Pill("Filter", filtering, { showFilter = true }, floating = true)
+                for (o in listOf(SongSort.COLOR, SongSort.GENRE)) Pill(o.label, sortBy == o, { SongSorter.setQuick(if (quickSort == o) null else o) }, floating = true)
                 // The same recording saved more than once (remixes, live and sped-up versions don't count).
                 Pill(
                     duplicates.orEmpty().sumOf { it.size - 1 }.let { if (it == 0) "Duplicates" else "Duplicates · $it" },
-                    view == LibView.DUPLICATES, { show(if (view == LibView.DUPLICATES) LibView.SONGS else LibView.DUPLICATES) },
+                    view == LibView.DUPLICATES, { show(if (view == LibView.DUPLICATES) LibView.SONGS else LibView.DUPLICATES) }, floating = true,
                 )
             }
+        }
+    }
+
+    // Goes up with the songs: what's left out.
+    val more: @Composable ColumnScope.() -> Unit = {
+        if (sortable) {
             val readingColors = remember(tracks, colors, sortBy) { sortBy == SongSort.COLOR && tracks.any { it.id !in colors } }
             val said = listOfNotNull(
                 when {
@@ -413,39 +417,44 @@ fun LibraryScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenHistory: () 
     // The scroll slider (Look > Library page): starts a few pixels below the top menu and ends
     // just above the mini player and nav bar, or runs down behind them.
     val scrollHost = remember { ScrollbarHost() }
-    val listLayer = rememberLayerBackdrop()
+    val listLayer = rememberPageLayer()
+    val bars = com.ltots.app.ui.LocalBars.current
     var morePx by remember { mutableIntStateOf(0) }
+    var sortsPx by remember { mutableIntStateOf(0) }
     val scrolled = { scrollHost.target?.scrolledPx() ?: 0f }
     val atTop by remember { androidx.compose.runtime.derivedStateOf { scrolled() < morePx + 1f } }
     val moreDp = with(density) { morePx.toDp() }
+    val sortsDp = with(density) { sortsPx.toDp() }
     val topEnd = placesEnd + FINDER_HEIGHT
+    // How much of the sort buttons is gone: in step with the bars at the bottom, and never more than what has scrolled by. Only read while laying out and drawing.
+    val sortsGone = { minOf((bars?.value ?: 0f) * sortsPx, scrolled()) }
+    val sortsShown by remember { androidx.compose.runtime.derivedStateOf { sortsGone() < sortsPx * 0.5f || sortsPx == 0 } }
+    val topEdge: androidx.compose.ui.unit.Density.() -> Float = { blurEdge(topEnd.toPx() + sortsPx - sortsGone(), scrolled()) }
 
     Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier.fillMaxSize().layerBackdrop(listLayer)
-                // The songs fade out at the lower edge of the search: none behind its words, the buttons or the camera.
-                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    val to = topEnd.toPx()
-                    drawRect(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = to - 24.dp.toPx(), endY = to),
-                        size = androidx.compose.ui.geometry.Size(size.width, to), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
-                    )
-                }.padding(horizontal = 16.dp),
-        ) {
-            CompositionLocalProvider(LocalListTop provides topEnd + moreDp + 4.dp, LocalScrollbarHost provides scrollHost, content = list)
-        }
-        CompositionLocalProvider(LocalBackdrop provides listLayer, LocalGlassOverContent provides true) {
+        // The songs blur more and more as they come up under the buttons, as strongly as the glass is set to.
+        Box(Modifier.fillMaxSize().pageLayer(listLayer).padding(horizontal = 16.dp)) {
+            CompositionLocalProvider(LocalListTop provides topEnd + sortsDp + moreDp + 4.dp, LocalScrollbarHost provides scrollHost, content = list)
             Column(
-                Modifier.offset { androidx.compose.ui.unit.IntOffset(0, (topEnd.toPx() - scrolled()).roundToInt()) }
-                    .graphicsLayer { alpha = (1f - scrolled() / morePx.coerceAtLeast(1)).coerceIn(0f, 1f) }
-                    .onSizeChanged { morePx = it.height }.padding(horizontal = 16.dp),
+                Modifier.offset { androidx.compose.ui.unit.IntOffset(0, (topEnd.toPx() + sortsPx - scrolled()).roundToInt()) }.onSizeChanged { morePx = it.height },
                 content = more,
             )
+        }
+        TopBlur(listLayer, topEnd + sortsDp, edge = topEdge)
+        CompositionLocalProvider(LocalBackdrop provides listLayer, LocalGlassOverContent provides true) {
+            Box(
+                Modifier.onSizeChanged { sortsPx = it.height }.layout { m, c ->
+                    val p = m.measure(c)
+                    layout(p.width, p.height) {
+                        val gone = sortsGone()
+                        // (Gone altogether it isn't there to be touched either.)
+                        if (p.height > 0 && gone < p.height) p.placeWithLayer(0, (topEnd.toPx() - gone).roundToInt()) { alpha = (1f - 1.5f * gone / p.height).coerceIn(0f, 1f) }
+                    }
+                },
+            ) { sorts() }
             Box(Modifier.padding(top = placesEnd)) { finder() }
             places()
-            LibrarySlider(scrollHost, topEnd + 4.dp, if (atTop) moreDp else 0.dp, Modifier.align(Alignment.TopEnd))
+            LibrarySlider(scrollHost, topEnd + 4.dp, (if (sortsShown) sortsDp else 0.dp) + (if (atTop) moreDp else 0.dp), Modifier.align(Alignment.TopEnd))
         }
     }
     if (showFilter) LibraryFilterDialog(tracks, settings, onDismiss = { showFilter = false })
@@ -492,22 +501,16 @@ private fun LibrarySlider(host: ScrollbarHost, top: Dp, more: Dp, modifier: Modi
 
 /** How far in the first and last button stand, and how tall they are. */
 private val CORNER_PAD = 18.dp
-private val PLACE_HEIGHT = 38.dp
+private val PLACE_HEIGHT = 42.dp
+private val PLACES = listOf(LibView.SONGS to "Songs", LibView.ALBUMS to "Albums", LibView.ARTISTS to "Artists", LibView.MIXES to "Mixes")
 private val FINDER_HEIGHT = 60.dp
-
-/** One thing floating over the songs by itself: glass (Look › Glass Library buttons), or plain. */
-@Composable
-private fun Floating(glass: Boolean, shape: androidx.compose.ui.graphics.Shape, fill: Color, modifier: Modifier, content: @Composable () -> Unit) {
-    if (glass) GlassPanel(modifier, shape = shape, strength = 0.7f) { Box(Modifier.fillMaxSize().clip(shape).background(fill)) { content() } }
-    else Box(modifier.clip(shape).background(fill)) { content() }
-}
 
 @Composable
 private fun SongList(
     tracks: List<Track>, player: PlayerUi, onPlayed: () -> Unit,
     note: ((Track) -> String?)? = null, byTitle: Boolean = false, label: ((Track) -> ScrollLabel?)? = null,
 ) {
-    val state = rememberLazyListState()
+    val state = com.ltots.app.ui.rememberReadyList()
     RegisterScroll(state, index = remember(tracks, byTitle) { if (byTitle) com.ltots.app.data.Alphabet.index(tracks.map { it.title }) else null }, label = label?.let { l -> { i: Int -> tracks.getOrNull(i)?.let(l) } })
     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = roomAtEnd(state), end = if (byTitle) LETTERS_ROOM else 0.dp)) {
         itemsIndexed(tracks, key = { _, t -> t.id }) { i, t ->
@@ -555,7 +558,7 @@ private fun Thumb(trackId: Long, sizeDp: Int) {
 @Composable
 private fun AlbumGrid(groups: List<Group>, onOpen: (Group) -> Unit) {
     val pal = LocalPalette.current
-    val state = rememberLazyGridState()
+    val state = com.ltots.app.ui.rememberReadyGrid()
     RegisterScroll(state, index = remember(groups) { com.ltots.app.data.Alphabet.index(groups.map { it.title }) }, label = { i -> groups.getOrNull(i)?.let { ScrollLabel.Words(initialOf(it.title)) } })
     LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(start = 2.dp, end = LETTERS_ROOM, top = LocalListTop.current + 4.dp, bottom = roomAtEnd(state)),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -599,7 +602,7 @@ private fun MixGrid(mixes: List<Mix>, onOpen: (Mix) -> Unit) {
 @Composable
 private fun MixGridBody(mixes: List<Mix>, onOpen: (Mix) -> Unit) {
     val pal = LocalPalette.current
-    val state = rememberLazyGridState()
+    val state = com.ltots.app.ui.rememberReadyGrid()
     // The bubble names the section: each section's title, then its mixes.
     val sections = remember(mixes) { mixes.groupBy { it.kind }.flatMap { (k, g) -> List(g.size + 1) { k.label } } }
     RegisterScroll(state, label = { i -> sections.getOrNull(i)?.let { ScrollLabel.Words(it) } })
@@ -640,7 +643,7 @@ private fun BigThumb(trackId: Long) {
 @Composable
 private fun ArtistList(groups: List<Group>, onOpen: (Group) -> Unit) {
     val pal = LocalPalette.current
-    val state = rememberLazyListState()
+    val state = com.ltots.app.ui.rememberReadyList()
     RegisterScroll(state, index = remember(groups) { com.ltots.app.data.Alphabet.index(groups.map { it.title }) }, label = { i -> groups.getOrNull(i)?.let { ScrollLabel.Words(initialOf(it.title)) } })
     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = roomAtEnd(state), end = LETTERS_ROOM)) {
         items(groups, key = { it.title }) { g ->
@@ -676,7 +679,7 @@ private fun GroupDetail(g: Group, player: PlayerUi, onBack: () -> Unit, onPlayed
             }
         }
         // The slider starts below this title row, clear of the play button.
-        val state = rememberLazyListState()
+        val state = com.ltots.app.ui.rememberReadyList()
         RegisterScroll(state, extraTop = 56.dp)
         LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = roomAtEnd(state))) {
             itemsIndexed(g.tracks, key = { _, t -> t.id }) { i, t ->
@@ -714,7 +717,7 @@ private fun DuplicatesView(groups: List<List<Track>>, player: PlayerUi, onPlayed
         }.onFailure { android.widget.Toast.makeText(context, "Couldn't ask Android to delete these files", android.widget.Toast.LENGTH_SHORT).show() }
     }
     val bytes = groups.flatten().filter { it.id in remove }.sumOf { it.sizeBytes }
-    val state = rememberLazyListState()
+    val state = com.ltots.app.ui.rememberReadyList()
     RegisterScroll(state)
     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = LocalListTop.current + 2.dp, bottom = roomAtEnd(state))) {
         item("head") {

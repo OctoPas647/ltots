@@ -27,6 +27,10 @@ class ClipAudio(
     val tag: ClipTag? = null,
     /** Title of the video / file, shown while working. */
     val label: String,
+    /** Other songs its title and caption may name, the likeliest first: only worth something once their sound has been compared. */
+    val hints: List<ClipTag> = emptyList(),
+    /** The words of the title and the caption. */
+    val caption: String = "",
 ) {
     val seconds: Double get() = pcm.size / RATE.toDouble()
 
@@ -132,13 +136,18 @@ object ClipLoader {
                 }
                 throw IllegalStateException("Couldn't get the sound from ${platform.label}. $why".trim())
             }
-            if (tag == null) tag = info?.let { PageProbe.creditIn(it.optString("description")) }
-            if (tag == null && (platform == Platform.YOUTUBE || platform == Platform.YOUTUBE_MUSIC)) tag = PageProbe.titleHint(info?.optString("title"))
+            val credit = info?.let { PageProbe.creditIn(it.optString("description")) }
+            val inTitle = PageProbe.titleHint(info?.optString("title") ?: page?.title)
+            if (tag == null) tag = credit
+            if (tag == null && (platform == Platform.YOUTUBE || platform == Platform.YOUTUBE_MUSIC)) tag = inTitle
+            // ("Song - Artist" is as common as "Artist - Song".)
+            val hints = listOfNotNull(credit, inTitle, inTitle?.let { ClipTag(it.artist, it.title, weak = true) }).filter { it != tag }
 
             onStatus("Reading the sound…")
             val pcm = decode(context, Uri.fromFile(media))
             val label = info?.optString("title")?.ifBlank { null } ?: page?.title ?: url
-            return ClipAudio(pcm, tag, label)
+            val words = listOfNotNull(info?.optString("title") ?: page?.title, info?.optString("description")?.lines()?.firstOrNull()).distinct().joinToString(" ").take(200)
+            return ClipAudio(pcm, tag, label, hints, words)
         } finally {
             work.deleteRecursively()
         }

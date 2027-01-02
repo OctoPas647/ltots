@@ -56,19 +56,7 @@ fun SoundScreen(onBack: () -> Unit, onOpenRooms: () -> Unit = {}) {
     val phoneEq by AudioEngine.phoneEq.status.collectAsStateWithLifecycle()
     val bands = (phoneEq as? com.ltots.app.audio.PhoneEq.Status.Ready)?.layout?.bandCount ?: 0
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topInset()).padding(horizontal = 14.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            com.ltots.app.ui.glass.GlassCircleButton(onBack, Modifier.size(40.dp)) {
-                Icon(androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = pal.text, modifier = Modifier.size(22.dp))
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text("Sound", style = MaterialTheme.typography.displaySmall, color = pal.text)
-                Text("Output and the signal path.", color = pal.textDim, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-
+    com.ltots.app.ui.components.StickyColumn("Output & signal path", "Sound", onBack) {
         // Output device
         GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.06f) {
             Column(Modifier.padding(16.dp)) {
@@ -154,7 +142,6 @@ fun SoundScreen(onBack: () -> Unit, onOpenRooms: () -> Unit = {}) {
             "LToTS ${appVersion(context)} · phase 1 (local music). YouTube Music sync, downloads and lyrics search are coming in the next phases.",
             color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp),
         )
-        Spacer(Modifier.height(bottomChrome()))
     }
 }
 

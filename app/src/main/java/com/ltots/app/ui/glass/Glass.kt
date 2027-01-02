@@ -40,7 +40,6 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.emptyBackdrop
 import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.drawBackdrop
@@ -62,7 +61,7 @@ import kotlin.math.sin
 val LocalGlassOverContent = staticCompositionLocalOf { false }
 
 /** The layer everything glass refracts. Provided by the app root. */
-val LocalBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
+val LocalBackdrop = staticCompositionLocalOf<com.kyant.backdrop.Backdrop?> { null }
 
 /** Default glass shape, following the user's corner-roundness setting. */
 @Composable

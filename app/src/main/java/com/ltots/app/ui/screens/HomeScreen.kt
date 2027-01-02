@@ -248,7 +248,7 @@ fun HomeScreen(player: PlayerUi, onOpenPlayer: () -> Unit, onOpenGet: () -> Unit
 
     com.ltots.app.ui.components.SwipeBackPage("Radio", enabled = radio != null, onBack = { radio = null }) {
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topInset() + 10.dp, bottom = bottomChrome())) {
+        LazyColumn(Modifier.fillMaxSize(), state = com.ltots.app.ui.rememberReadyList(), contentPadding = PaddingValues(top = topInset() + 10.dp, bottom = bottomChrome())) {
             // Greeting, refresh, account
             item("head") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {

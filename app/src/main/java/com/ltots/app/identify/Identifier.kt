@@ -26,6 +26,7 @@ enum class Step(val label: String) {
     TAG("Reading the video's music tag"),
     SEPARATE("AI: pulling the music out of voices & noise"),
     MATCH("Matching the sound"),
+    COMPARE("Comparing the song it names with its sound"),
     SPEED("Trying sped-up & slowed versions"),
     MELODY("AI: matching the tune (covers, instruments, humming)"),
     LYRICS("AI: listening to the lyrics"),
@@ -96,7 +97,8 @@ object IdentifyRetry {
  * Finds the song in a clip, Shazam-style, and ranks what it finds:
  *  1. the video's own music tag (TikTok's music label),
  *  2. Shazam fingerprints of the untouched sound: the two best moments first, a few more only
- *     while there's no match,
+ *     while there's no match; when that isn't the song the video names, the named song's own sound is
+ *     compared with the video's ([SoundMatch]). What counts is what plays, not what it says,
  *  3. if that fails, the same at the speeds TikTok edits use (sped up / slowed), most common first,
  *  4. if that fails too, the tune itself: an instrument cover or a hummed melody sounds nothing
  *     like the record, so its melody is compared with the melodies of today's most played songs,
@@ -139,6 +141,12 @@ class Identifier(
         MusicSeparator(model).use { it.separate(pcm, onProgress) }
     }
     internal var hearWords: (FloatArray) -> Heard? = ::listenToLyrics
+    /** How a song sounds, to compare the clip with: 30 seconds of it, or ([whole]) all of it. Null when it can't be had. */
+    internal var hearSong: suspend (Identity, Boolean) -> FloatArray? = ::fetchSound
+    /** The versions of a song there is a preview of (the original, slowed, sped up…), each under its own title. */
+    internal var versionsOf: suspend (Identity) -> List<Identity> = { id -> SongCatalog.versions(id).map { Identity(it.title, it.artist, previewUrl = it.previewUrl) } }
+    /** Songs the words of a caption may mean. */
+    internal var namedIn: suspend (String) -> List<Identity> = { words -> MelodyIndex.songsNamedIn(words).map { (t, a, url) -> Identity(t, a, previewUrl = url) } }
 
     /** One listen: [window] of [src], played at [speed]. [ai]: of the music the separator pulled out. */
     private class Listen(val src: FloatArray, val window: Window, val ai: Boolean, val speed: Double = 1.0)
@@ -207,6 +215,7 @@ class Identifier(
     suspend fun run(clip: ClipAudio, mode: IdentifyMode): List<Suggestion> = withContext(Dispatchers.Default) {
         set(Step.SOUND, StepState.DONE, "%.0f s of sound".format(clip.seconds))
         val identities = ArrayList<Identity>()
+        set(Step.COMPARE, StepState.SKIPPED)
 
         // 1. Tag
         if (clip.tag != null) {
@@ -233,9 +242,15 @@ class Identifier(
                 set(Step.SEPARATE, StepState.SKIPPED, "Only when you ask for it")
                 null
             }
-            matchSound(pcm, stems, answers)
-            identities += answers.hits.map { identity(it) }
-            if (answers.hits.isEmpty()) identities += byMelody(clip, stems?.tune ?: pcm)
+            val named = Named(clip, identities.firstOrNull())
+            matchSound(pcm, stems, answers) { named.compare(emptyList()) }
+            val heard = answers.hits.map { identity(it) }
+            // (Again once an edit's speed has given it away: then there's something to compare the name with.)
+            if (!named.found && (heard.isNotEmpty() || !named.compared)) named.compare(heard)
+            identities.clear()
+            identities += named.songs
+            identities += heard
+            if (heard.isEmpty() && !named.found) identities += byMelody(clip, stems?.tune ?: pcm)
             else set(Step.MELODY, StepState.SKIPPED, "Not needed")
         }
 
@@ -302,6 +317,116 @@ class Identifier(
         null
     }
 
+    /**
+     * The songs a video names — its music tag, and what its title and caption say — and whether they're
+     * what it plays. One that sounds the same comes first, also before what Shazam calls it; one that
+     * doesn't steps back behind the song that was heard. Names out of a title or a caption only count once
+     * their sound has been found in the video: until then they're just words.
+     */
+    private inner class Named(private val clip: ClipAudio, private val tag: Identity?) {
+        var songs: List<Identity> = listOfNotNull(tag)
+            private set
+        var compared = false
+            private set
+        var found = false
+            private set
+
+        /** [heard]: what Shazam made of it; nothing: it didn't know it (or couldn't be asked). Returns whether one of the named songs is it. */
+        suspend fun compare(heard: List<Identity>): Boolean {
+            compared = true
+            if (tag != null && heard.any { it.key == tag.key }) { set(Step.COMPARE, StepState.DONE, "The video names the song it plays"); return true }
+            val hints = clip.hints.map { Identity(it.title, it.artist) }
+            // With a song recognised the title has nothing to add; only the tag is checked against it.
+            val asked = (listOfNotNull(tag) + if (heard.isEmpty()) hints else emptyList()).distinctBy { it.key }
+            if (asked.isEmpty() && (heard.isNotEmpty() || clip.caption.isBlank())) return false
+            set(Step.COMPARE, StepState.RUNNING, "Listening to ${(asked.firstOrNull()?.title ?: "songs with that name").take(50)}…")
+            val print = SoundMatch.print(clip.pcm)
+            for (id in asked.take(3)) {
+                val isTag = id.key == tag?.key
+                // Worth fetching the whole song for: nothing else is known, or the two may be one song under two names.
+                val related = heard.any { alike(id.title, it.title) }
+                when (verdict(id, print, whole = heard.isEmpty() || related)) {
+                    SoundMatch.Verdict.SAME -> { isIt(id, "Its sound is the video's"); return true }
+                    SoundMatch.Verdict.DIFFERENT -> if (isTag) doubt(id, if (heard.isEmpty()) "The video names it, but it sounds different" else "The video names it, but plays another song")
+                    SoundMatch.Verdict.UNSURE -> if (isTag && heard.isNotEmpty() && !related) doubt(id, "The video names it, but another song was heard")
+                }
+            }
+            if (heard.isEmpty() && clip.caption.isNotBlank()) {
+                val known = asked.map { it.key }
+                for (id in attempt { namedIn(clip.caption) }.getOrNull().orEmpty().filter { it.key !in known }.take(4)) {
+                    if (verdict(id, print, whole = false) == SoundMatch.Verdict.SAME) { isIt(id, "The caption names it, and its sound is the video's"); return true }
+                }
+            }
+            val other = heard.maxByOrNull { it.score }
+            set(Step.COMPARE, StepState.DONE, when {
+                other != null && songs.any { it.clues.any { c -> c.kind == Clue.Kind.TAG && c.weight < 1 } } -> "It names “${tag?.title}”, but plays “${other.title}”"
+                songs.any { it.clues.any { c -> c.kind == Clue.Kind.TAG && c.weight < 1 } } -> "“${tag?.title}” sounds different"
+                tag != null -> "Couldn't be compared"
+                else -> "None of the songs it names"
+            })
+            return false
+        }
+
+        private fun isIt(id: Identity, why: String) {
+            found = true
+            songs = listOf((tag?.takeIf { it.key == id.key } ?: id).let { it.copy(previewUrl = it.previewUrl ?: id.previewUrl, title = title ?: it.title, speed = it.speed ?: speed.takeIf { v -> abs(v - 1.0) >= 0.06 }, clues = it.clues + Clue(Clue.Kind.SOUND_SAME, 2.0, why)) })
+            set(Step.COMPARE, StepState.DONE, "It plays “${id.title}”")
+        }
+
+        private fun doubt(id: Identity, why: String) { songs = listOf(id.copy(clues = listOf(Clue(Clue.Kind.TAG, 0.35, why)))) }
+
+        /** How fast the video plays the song that was found in it, as against the original. */
+        private var speed = 1.0
+        /** What the song is called in the version that plays, when that's another than the one it's said to be. */
+        private var title: String? = null
+
+        private suspend fun verdict(id: Identity, print: SoundMatch.Print, whole: Boolean): SoundMatch.Verdict {
+            suspend fun hear(song: Identity, all: Boolean): SoundMatch.Match? = attempt { hearSong(song, all) }.getOrNull()?.takeIf { it.size > 8 * ClipAudio.RATE }
+                ?.let { SoundMatch.compare(print, SoundMatch.Song(SoundMatch.print(it))) }
+            // Thirty seconds of it first: that's there in a moment. They may just not be the ones the video plays.
+            // A song is out slowed and sped up as well, and all of them match, at some speed: the one that plays is the one that does at its own.
+            val said = Ranking.versionOf(id.title)
+            val versions = if (id.previewUrl != null) listOf(id) else attempt { versionsOf(id) }.getOrNull().orEmpty().ifEmpty { listOf(id) }
+                .sortedBy { Ranking.versionOf(it.title) != said }.distinctBy { it.title }.take(5)
+            var matched: Pair<Identity, SoundMatch.Match>? = null
+            for (v in versions) {
+                val m = hear(v, false)?.takeIf { it.same } ?: continue
+                val own = abs(m.speed - 1.0) < OWN_SPEED
+                if (matched == null || own) matched = v to m
+                if (own) break
+            }
+            matched?.let { (v, m) ->
+                val plays = Ranking.versionOf(v.title)
+                when {
+                    abs(m.speed - 1.0) < OWN_SPEED -> if (plays != said) title = Ranking.baseTitle(id.title) + (plays?.let { " ($it)" } ?: "")
+                    plays == null -> speed = m.speed
+                    // (Faster or slower than a version that is itself: no telling which that makes it. It stays what it's said to be.)
+                }
+                return SoundMatch.Verdict.SAME
+            }
+            if (!whole) return SoundMatch.Verdict.UNSURE
+            return when (hear(id, true)?.same) { true -> SoundMatch.Verdict.SAME; false -> SoundMatch.Verdict.DIFFERENT; null -> SoundMatch.Verdict.UNSURE }
+        }
+    }
+
+    /** The sound of a song: the catalogues' free half minute, or all of it from where it would be played. */
+    private suspend fun fetchSound(id: Identity, whole: Boolean): FloatArray? {
+        val app = context ?: return null
+        if (!whole) {
+            val url = id.previewUrl ?: catalog(id)?.previewUrl ?: return null
+            return withContext(Dispatchers.IO) { MelodyIndex.sound(app, url) }
+        }
+        val song = Ranking.queries(id).take(2).firstNotNullOfOrNull { q -> search(q).let { l -> l.filter { !it.isVideo } + l.filter { it.isVideo } }.firstOrNull { Ranking.exact(id, it) } } ?: return null
+        if (!com.ltots.app.download.Engine.ensureReady()) return null
+        // (Kept where a streamed song looks for it: playing it afterwards needs no second fetch.)
+        val file = kotlinx.coroutines.withTimeoutOrNull(WHOLE_MS) {
+            kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                com.ltots.app.download.OtherSources.fetch(app, "https://www.youtube.com/watch?v=${song.videoId}", File(app.cacheDir, "stream-copies/${song.videoId}"))
+            }
+        } ?: return null
+        return ClipLoader.decode(app, android.net.Uri.fromFile(file), maxSeconds = 8 * 60)
+    }
+
     /** What the separator made of the clip. */
     private class Isolated(
         val music: FloatArray,
@@ -342,7 +467,7 @@ class Identifier(
     }
 
     /** Shazam, at normal speed and then at the speeds edits use. */
-    private suspend fun matchSound(pcm: FloatArray, stems: Isolated?, answers: Answers) {
+    private suspend fun matchSound(pcm: FloatArray, stems: Isolated?, answers: Answers, beforeSpeeds: suspend () -> Boolean) {
         set(Step.MATCH, StepState.RUNNING, "Asking Shazam…")
         val raw = rawWindows(pcm).map { Listen(pcm, it, ai = false) }
         val isolated = stems?.let { s -> pickWindows(s.music, s.music, s.voice, forStem = true).take(2).map { Listen(s.music, it, ai = true) } }.orEmpty()
@@ -368,6 +493,8 @@ class Identifier(
             set(Step.SPEED, StepState.SKIPPED, if (hits.isNotEmpty()) "Not needed" else "Shazam isn't answering")
             return
         }
+        // The song may be in the video's own words: looking there is quicker than asking at nine speeds.
+        if (beforeSpeeds()) { set(Step.SPEED, StepState.SKIPPED, "Not needed"); return }
         // When voices cover the song, sweep the separated music; otherwise the untouched sound.
         val best = isolated.firstOrNull()?.takeIf { stems?.voiceHeavy == true } ?: raw.first()
         ask(SPEEDS.map { Listen(best.src, best.window, best.ai, it) }, answers) { from, wave ->
@@ -523,6 +650,17 @@ class Identifier(
         const val SEG = 12
         /** How long the other sites are searched for a song. */
         private const val ELSEWHERE_MS = 45_000L
+        /** This close to its own speed it is that version: the speeds of edits are further apart. */
+        private const val OWN_SPEED = 0.03
+        /** How long a whole song may take to come, only to be compared. */
+        private const val WHOLE_MS = 30_000L
+
+        /** Names that may well be the same song: one is the other, or has it in it ("Paparazzi", "Paparazzi (Dubstep)"). */
+        internal fun alike(a: String, b: String): Boolean {
+            val x = com.ltots.app.lyrics.SongMatch.norm(Ranking.baseTitle(a)).split(' ').filter { it.isNotBlank() }
+            val y = com.ltots.app.lyrics.SongMatch.norm(Ranking.baseTitle(b)).split(' ').filter { it.isNotBlank() }
+            return x.isNotEmpty() && y.isNotEmpty() && (x.containsAll(y) || y.containsAll(x))
+        }
 
         /**
          * The results without those there's nothing to download for. [copies]: what was found elsewhere, by

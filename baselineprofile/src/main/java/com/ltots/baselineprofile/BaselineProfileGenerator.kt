@@ -20,7 +20,7 @@ class BaselineProfileGenerator {
     @get:Rule val rule = BaselineProfileRule()
 
     private val pkg = "com.ltots.app.benchmark"
-    private val tabs = listOf("Library", "Playing", "Get", "Profile", "Home")
+    private val tabs = listOf("Library", "Playing", "Get", "Settings", "Home")
 
     @Test
     fun generate() = rule.collect(packageName = pkg) {
@@ -46,14 +46,22 @@ class BaselineProfileGenerator {
             repeat(4) { device.swipe((w * 0.15).toInt(), h / 2, (w * 0.85).toInt(), h / 2, 25); device.waitForIdle() }
         }
 
-        // Profile › Look, and back.
-        device.findObject(By.text("Profile"))?.click()
+        // The Library's other lists, and the letters down its side.
+        tap(device, "Library")
+        for (t in listOf("Albums", "Artists", "Mixes", "Songs")) { tap(device, t); scroll(device) }
+        val w = device.displayWidth
+        val h = device.displayHeight
+        device.swipe(w - 20, h * 4 / 10, w - 20, h * 7 / 10, 60)
         device.waitForIdle()
-        device.findObject(By.text("Look"))?.click()
-        device.waitForIdle()
-        scroll(device)
-        device.pressBack()
-        device.waitForIdle()
+        // Every page of the Settings. (A name that isn't there any more stops the recording: the tab was renamed once,
+        // and for weeks none of this was in the profile.)
+        for (p in listOf("Look", "Sound", "Battery", "Library & accounts", "Reports")) {
+            tap(device, "Settings")
+            tap(device, p)
+            repeat(2) { scroll(device) }
+            device.pressBack()
+            device.waitForIdle()
+        }
         // Playing › Sound (the speaker button at the top), and back.
         device.findObject(By.text("Playing"))?.click()
         device.waitForIdle()
@@ -61,6 +69,12 @@ class BaselineProfileGenerator {
         device.waitForIdle()
         scroll(device)
         device.pressBack()
+        device.waitForIdle()
+    }
+
+    /** The last one with that name: the bar's, when a page says it as well. */
+    private fun tap(device: UiDevice, text: String) {
+        checkNotNull(device.findObjects(By.text(text)).lastOrNull()) { "nothing called $text on the screen" }.click()
         device.waitForIdle()
     }
 

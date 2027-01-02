@@ -42,7 +42,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -120,7 +119,7 @@ enum class SettingsPage(val title: String, val about: String, val icon: androidx
  * what the menu leaves. On a small screen, or with large text, the page scrolls.
  */
 @Composable
-fun SettingsScreen(onOpen: (SettingsPage) -> Unit) {
+fun SettingsScreen(onOpen: (SettingsPage, String?) -> Unit, onOpenEq: () -> Unit = {}) {
     val pal = LocalPalette.current
     val users by Users.users.collectAsStateWithLifecycle()
     val activeId by Users.active.collectAsStateWithLifecycle()
@@ -139,22 +138,22 @@ fun SettingsScreen(onOpen: (SettingsPage) -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Settings", style = MaterialTheme.typography.displaySmall, color = pal.text)
-                        Text("Tap to switch, hold for more", color = pal.textDim, style = MaterialTheme.typography.bodySmall)
+                        Text("Tap to switch, hold to go to its setting", color = pal.textDim, style = MaterialTheme.typography.bodySmall)
                     }
-                    Box(Modifier.clip(CircleShape).clickable { onOpen(SettingsPage.LIBRARY) }) { Avatar(me?.name ?: "?", active = true, size = 44) }
+                    Box(Modifier.clip(CircleShape).clickable { onOpen(SettingsPage.LIBRARY, "Users") }) { Avatar(me?.name ?: "?", active = true, size = 44) }
                 }
                 // Only after the phone ended LToTS mid-song, until dismissed.
                 ReliabilitySuggestion()
             }
             rows.forEach { row ->
                 Row(Modifier.fillMaxWidth().padding(bottom = TILE_GAP), horizontalArrangement = Arrangement.spacedBy(TILE_GAP)) {
-                    row.forEach { t -> QuickTileView(t, Modifier.weight(1f).height(tile)) { onOpen(t.page) } }
+                    row.forEach { t -> QuickTileView(t, Modifier.weight(1f).height(tile)) { if (t.page == null) onOpenEq() else onOpen(t.page, t.spot) } }
                     repeat(TILES_ACROSS - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
             Box(Modifier.onSizeChanged { menu = it.height }) {
                 GlassPanel(Modifier.fillMaxWidth(), tintBoost = 0.05f) {
-                    Column(Modifier.padding(vertical = 4.dp)) { SettingsPage.entries.forEach { p -> SettingsRow(p.icon, p.title, p.about) { onOpen(p) } } }
+                    Column(Modifier.padding(vertical = 4.dp)) { SettingsPage.entries.forEach { p -> SettingsRow(p.icon, p.title, p.about) { onOpen(p, null) } } }
                 }
             }
             // (The bars' own space, without the extra a long list wants.)
@@ -166,13 +165,13 @@ fun SettingsScreen(onOpen: (SettingsPage) -> Unit) {
 private const val TILES_ACROSS = 3
 private val TILE_GAP = 8.dp
 
-/** One thing to switch: [state] says how it is, [page] has the rest of it. */
+/** One thing to switch: [state] says how it is. Held, it goes to the very setting: [spot] on [page] (see Modifier.spot), or the EQ's own page (null). */
 internal class QuickTile(
-    val title: String, val state: String, val on: Boolean, val icon: androidx.compose.ui.graphics.vector.ImageVector, val page: SettingsPage, val onTap: () -> Unit,
+    val title: String, val state: String, val on: Boolean, val icon: androidx.compose.ui.graphics.vector.ImageVector, val page: SettingsPage?, val spot: String?, val onTap: () -> Unit,
 )
 
 @Composable
-private fun quickTiles(): List<QuickTile> {
+internal fun quickTiles(): List<QuickTile> {
     val context = LocalContext.current
     val s by AudioEngine.settings.collectAsStateWithLifecycle()
     val look by ThemeState.config.collectAsStateWithLifecycle()
@@ -183,16 +182,16 @@ private fun quickTiles(): List<QuickTile> {
     fun onOff(on: Boolean) = if (on) "On" else "Off"
     val styles = com.ltots.app.data.PlayingStyle.entries
     return listOf(
-        QuickTile("Equalizer", onOff(eq.enabled), eq.enabled, Icons.Rounded.GraphicEq, SettingsPage.SOUND) { AudioEngine.updateEq { it.copy(enabled = !it.enabled) } },
-        QuickTile("Fade songs", if (s.crossfade) "${s.crossfadeSeconds} s" else "Off", s.crossfade, Icons.Rounded.Tune, SettingsPage.SOUND) { sound { it.copy(crossfade = !it.crossfade) } },
+        QuickTile("Equalizer", onOff(eq.enabled), eq.enabled, Icons.Rounded.GraphicEq, null, null) { AudioEngine.updateEq { it.copy(enabled = !it.enabled) } },
+        QuickTile("Fade songs", if (s.crossfade) "${s.crossfadeSeconds} s" else "Off", s.crossfade, Icons.Rounded.Tune, SettingsPage.SOUND, "Fade into the next song") { sound { it.copy(crossfade = !it.crossfade) } },
         QuickTile("Sleep timer", timer?.let { t -> android.text.format.DateUtils.formatDateTime(context, System.currentTimeMillis() + (t.endsAt - android.os.SystemClock.elapsedRealtime()), android.text.format.DateUtils.FORMAT_SHOW_TIME).let { "Until $it" } } ?: "${s.sleepMinutes} min",
-            timer != null, Icons.Rounded.Bedtime, SettingsPage.SOUND) { com.ltots.app.playback.SleepTimer.toggle(context) },
-        QuickTile("Playing page", look.playingStyle.label, look.playingStyle != styles.first(), Icons.Rounded.MusicNote, SettingsPage.LOOK) { look { it.copy(playingStyle = styles[(it.playingStyle.ordinal + 1) % styles.size]) } },
-        QuickTile("Visualizer", if (look.visualizerFps > 0) "${look.visualizerFps} fps" else "Off", look.visualizerFps > 0, Icons.Rounded.Equalizer, SettingsPage.LOOK) { look { it.copy(visualizerFps = if (it.visualizerFps > 0) 0 else 30) } },
-        QuickTile("Cover light", onOff(look.gradientFlow), look.gradientFlow, Icons.Rounded.WbIncandescent, SettingsPage.LOOK) { look { it.copy(gradientFlow = !it.gradientFlow) } },
-        QuickTile("Beat", onOff(look.coverBeat), look.coverBeat, Icons.Rounded.Favorite, SettingsPage.LOOK) { look { it.copy(coverBeat = !it.coverBeat) } },
-        QuickTile("Rest", if (s.restAfterSeconds > 0) "After ${s.restAfterSeconds} s" else "Never", s.restAfterSeconds > 0, Icons.Rounded.BatteryChargingFull, SettingsPage.BATTERY) { sound { it.copy(restAfterSeconds = if (it.restAfterSeconds > 0) 0 else 10) } },
-        QuickTile("Swipe pages", onOff(look.swipeTabs), look.swipeTabs, Icons.Rounded.Swipe, SettingsPage.LOOK) { look { it.copy(swipeTabs = !it.swipeTabs) } },
+            timer != null, Icons.Rounded.Bedtime, SettingsPage.SOUND, "Sleep timer") { com.ltots.app.playback.SleepTimer.toggle(context) },
+        QuickTile("Playing page", look.playingStyle.label, look.playingStyle != styles.first(), Icons.Rounded.MusicNote, SettingsPage.LOOK, "Playing page") { look { it.copy(playingStyle = styles[(it.playingStyle.ordinal + 1) % styles.size]) } },
+        QuickTile("Visualizer", if (look.visualizerFps > 0) "${look.visualizerFps} fps" else "Off", look.visualizerFps > 0, Icons.Rounded.Equalizer, SettingsPage.LOOK, "Refresh rate") { look { it.copy(visualizerFps = if (it.visualizerFps > 0) 0 else 30) } },
+        QuickTile("Cover light", onOff(look.gradientFlow), look.gradientFlow, Icons.Rounded.WbIncandescent, SettingsPage.LOOK, "Gradient flow") { look { it.copy(gradientFlow = !it.gradientFlow) } },
+        QuickTile("Beat", onOff(look.coverBeat), look.coverBeat, Icons.Rounded.Favorite, SettingsPage.LOOK, "Move with the beat") { look { it.copy(coverBeat = !it.coverBeat) } },
+        QuickTile("Rest", if (s.restAfterSeconds > 0) "After ${s.restAfterSeconds} s" else "Never", s.restAfterSeconds > 0, Icons.Rounded.BatteryChargingFull, SettingsPage.BATTERY, "Rest when untouched for") { sound { it.copy(restAfterSeconds = if (it.restAfterSeconds > 0) 0 else 10) } },
+        QuickTile("Swipe pages", onOff(look.swipeTabs), look.swipeTabs, Icons.Rounded.Swipe, SettingsPage.LOOK, "Swipe between pages") { look { it.copy(swipeTabs = !it.swipeTabs) } },
     )
 }
 
@@ -203,7 +202,7 @@ private fun QuickTileView(t: QuickTile, modifier: Modifier, onMore: () -> Unit) 
     val ink = pal.text
     Column(
         modifier.clip(RoundedCornerShape(22.dp)).background(if (t.on) pal.accent.copy(alpha = 0.24f) else pal.text.copy(alpha = 0.08f))
-            .combinedClickable(onLongClickLabel = "More about ${t.title}", onLongClick = onMore, onClick = t.onTap)
+            .combinedClickable(onLongClickLabel = "Go to the setting for ${t.title}", onLongClick = onMore, onClick = t.onTap)
             .semantics(mergeDescendants = true) { toggleableState = androidx.compose.ui.state.ToggleableState(t.on) }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.SpaceBetween,
@@ -220,7 +219,7 @@ private fun QuickTileView(t: QuickTile, modifier: Modifier, onMore: () -> Unit) 
 @Composable
 private fun SettingsRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, about: String, onClick: () -> Unit) {
     val pal = LocalPalette.current
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = pal.accent, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -231,24 +230,13 @@ private fun SettingsRow(icon: androidx.compose.ui.graphics.vector.ImageVector, t
     }
 }
 
-/** The title of a page behind Settings, with the way back. */
+/** A page behind Settings (Look has a screen of its own). [onOpenSound]: output and signal path. [spot]: the setting to go to. */
 @Composable
-internal fun SettingsBack(onBack: () -> Unit) {
-    com.ltots.app.ui.glass.GlassCircleButton(onBack, Modifier.padding(top = 10.dp).size(40.dp)) {
-        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Settings", tint = LocalPalette.current.text, modifier = Modifier.size(22.dp))
-    }
-}
-
-/** A page behind Settings (Look has a screen of its own). [onOpenSound]: output and signal path. */
-@Composable
-fun SettingsPageScreen(page: SettingsPage, onBack: () -> Unit, onOpenRooms: () -> Unit, onOpenSound: () -> Unit) {
+fun SettingsPageScreen(page: SettingsPage, onBack: () -> Unit, onOpenRooms: () -> Unit, onOpenSound: () -> Unit, spot: String? = null, onSpot: () -> Unit = {}) {
     val pal = LocalPalette.current
     val context = LocalContext.current
     val files = rememberProfileFiles()
-    // (The page itself can be scrolled far down: it's the one thing tests look for.)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topInset()).padding(horizontal = 14.dp)) {
-        SettingsBack(onBack)
-        Text(page.title, style = MaterialTheme.typography.displaySmall, color = pal.text, modifier = Modifier.padding(top = 8.dp, bottom = 14.dp))
+    com.ltots.app.ui.components.StickyColumn(page.title, "Settings", onBack, backLabel = "Back to Settings", spot = spot, onSpot = onSpot) {
         when (page) {
             SettingsPage.LOOK -> {}
             SettingsPage.SOUND -> {
@@ -292,7 +280,6 @@ fun SettingsPageScreen(page: SettingsPage, onBack: () -> Unit, onOpenRooms: () -
                 )
             }
         }
-        Spacer(Modifier.height(bottomChrome()))
     }
 }
 
@@ -871,8 +858,8 @@ private fun AddRow(label: String, onClick: () -> Unit) {
 @Composable
 private fun SmallAction(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onClick: () -> Unit) {
     val pal = LocalPalette.current
-    androidx.compose.material3.IconButton(onClick = onClick, modifier = Modifier.size(36.dp)) {
-        Icon(icon, description, tint = pal.textDim, modifier = Modifier.size(20.dp))
+    androidx.compose.material3.IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+        Icon(icon, description, tint = pal.textDim, modifier = Modifier.size(21.dp))
     }
 }
 

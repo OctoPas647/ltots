@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -373,7 +374,9 @@ private fun LetterIndex(target: ScrollTarget, x: com.ltots.app.data.Alphabet.Ind
         val written = remember(x, every, style) { x.letters.zip(lettersWritten(x.letters, every)).map { (l, on) -> if (on) text.measure(l, style) else null } }
         Box(
             Modifier.align(Alignment.TopEnd).padding(end = INDEX_EDGE).width(INDEX_WIDTH).fillMaxHeight()
-                .then(layer).glass(RoundedCornerShape(50), strength = 0.7f, tintBoost = 0.06f)
+                .then(layer).clip(RoundedCornerShape(50)).background(floatingFill().copy(alpha = 0.5f))
+                // (Not glass: what's behind it is black or a plain colour, and the whole list had to be drawn again to blur it.)
+                .border(1.dp, floatingEdge(), RoundedCornerShape(50))
                 .drawWithCache {
                     val dot = pal.text.copy(alpha = 0.35f)
                     onDrawBehind {

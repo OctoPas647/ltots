@@ -71,6 +71,7 @@ import com.ltots.app.ui.components.Pill
 import com.ltots.app.ui.components.SectionTitle
 import com.ltots.app.ui.components.Swatch
 import com.ltots.app.ui.components.SwitchRow
+import com.ltots.app.ui.components.spot
 import com.ltots.app.ui.glass.GlassPanel
 import com.ltots.app.ui.theme.LocalPalette
 import com.ltots.app.ui.theme.LocalThemeConfig
@@ -87,7 +88,7 @@ private val swatches = listOf(
 )
 
 @Composable
-fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> Unit = {}) {
+fun LookScreen(artwork: android.graphics.Bitmap? = null, onBack: () -> Unit = {}, spot: String? = null, onSpot: () -> Unit = {}) {
     // Edit the saved theme (LocalThemeConfig may be showing cover-based colours).
     val cfg by ThemeState.config.collectAsStateWithLifecycle()
     val pal = LocalPalette.current
@@ -97,14 +98,14 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
     // A new value redraws the whole app: while a slider is held only its thumb follows the finger at once.
     CompositionLocalProvider(com.ltots.app.ui.components.LocalSliderThrottle provides LOOK_THROTTLE_MS) {
     // Only the cards on screen are built: there are more than thirty sliders and switches on this page.
-    LazyColumn(Modifier.fillMaxSize().testTag("look page"), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = topInset(), bottom = bottomChrome())) {
+    val list = com.ltots.app.ui.rememberReadyAheadList()
+    com.ltots.app.ui.components.StickyPage("Look", "Settings", onBack, list, { com.ltots.app.ui.components.leftToScroll(list) }, { com.ltots.app.ui.components.scrolledBy(list) }, backLabel = "Back to Settings", spot = spot, onSpot = onSpot,
+        // A setting on a card that isn't built yet can't say where it is: to its card first.
+        bring = { s -> LOOK_SPOTS[s]?.let { list.scrollToItem(it) } }) { top ->
+    LazyColumn(Modifier.fillMaxSize().testTag("look page"), state = list, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top, bottom = bottomChrome())) {
         item("top") {
-        top()
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Look", style = MaterialTheme.typography.displaySmall, color = pal.text)
-                Text("Everything here changes live.", color = pal.textDim, style = MaterialTheme.typography.bodySmall)
-            }
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Everything here changes live.", color = pal.textDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
             LookProfiles(cfg)
             Spacer(Modifier.width(8.dp))
             // Reset everything on this page to the default look, like the EQ's reset button.
@@ -183,8 +184,8 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                     if (level == Effects.LIGHT) "Smoothness is on Light (Settings › Battery): the glass is plain frosted, without blur or bending, so these two are off for now."
                     else if (level == Effects.BALANCED) "Smoothness is on Balanced (Settings › Battery): the glass bends without blurring, so Blur is off for now." +
                         (if (cfg.pureBlack) " On the AMOLED themes the bars sit on pure black too." else "")
-                    else if (cfg.pureBlack) "Blur and Refraction show on the bars at the bottom, bending the page as it scrolls under them. The panels sit on pure black, which looks the same bent or not. (On this page the bars stay plain, so that the sliders move smoothly.)"
-                    else "Blur and Refraction bend what's behind the glass: the animated colours under the panels, and the page scrolling under the bars at the bottom (except on this one, so that the sliders move smoothly).",
+                    else if (cfg.pureBlack) "Blur and Refraction show on the bars at the bottom, bending the page as it scrolls under them, and Blur at the top of the Library. The panels sit on pure black, which looks the same bent or not. (On this page the bars stay plain, so that the sliders move smoothly.)"
+                    else "Blur and Refraction bend what's behind the glass: the animated colours under the panels, and the page scrolling under the bars at the bottom (except on this one, so that the sliders move smoothly). Blur is also what the top of the Library fades into.",
                     color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp),
                 )
                 LabeledSlider("Frost / tint", cfg.glassTint, { v -> set { it.copy(glassTint = v) } }, 0f..0.7f, pct(cfg.glassTint / 0.7f))
@@ -204,7 +205,7 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                 )
                 SwitchRow(
                     "Glass Library buttons", cfg.libraryHeaderGlass, { on -> set { it.copy(libraryHeaderGlass = on) } },
-                    sub = "Songs, Albums, Artists and Mixes, the search and shuffle float over the Library, each by itself, as glass. Off: they're plain and solid.",
+                    sub = "The Library's buttons and its search let the blurred songs shine through a little. Off: they're solid. What scrolls up under them blurs as much as Blur above says.",
                 )
             }
         }
@@ -453,7 +454,7 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
                         "Nothing runs while it's frozen, so it costs no battery.",
                 )
                 Spacer(Modifier.height(8.dp))
-                Text("Refresh rate", color = LocalPalette.current.textDim, style = MaterialTheme.typography.bodyMedium)
+                Text("Refresh rate", color = LocalPalette.current.textDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.spot("Refresh rate"))
                 Spacer(Modifier.height(6.dp))
                 FlowPills {
                     listOf(30 to "30 fps", 45 to "45 fps", 60 to "60 fps", 120 to "120 fps", 0 to "Off").forEach { (f, l) ->
@@ -488,8 +489,12 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, top: @Composable () -> 
         }
     }
     }
+    }
     if (resetAsk) ResetLookDialog(onDismiss = { resetAsk = false })
 }
+
+/** Which card of the page (counted from the top) has a setting that can be gone to from elsewhere. */
+internal val LOOK_SPOTS = mapOf("Playing page" to 2, "Swipe between pages" to 6, "Gradient flow" to 10, "Move with the beat" to 10, "Refresh rate" to 11)
 
 /** How often a held slider on this page changes the look itself. */
 private const val LOOK_THROTTLE_MS = 150L

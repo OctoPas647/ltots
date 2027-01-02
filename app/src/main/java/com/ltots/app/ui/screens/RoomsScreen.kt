@@ -89,19 +89,7 @@ fun RoomsScreen(onBack: () -> Unit) {
     }
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) Rooms.calibrate() }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topInset()).padding(horizontal = 14.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlassCircleButton(onBack, Modifier.size(40.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = pal.text, modifier = Modifier.size(22.dp))
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text("Rooms", style = MaterialTheme.typography.displaySmall, color = pal.text)
-                Text("Your phones playing as one.", color = pal.textDim, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-
+    com.ltots.app.ui.components.StickyColumn("Rooms", "Your phones playing as one", onBack) {
         if (ui.role == Rooms.Role.OFF) {
             OffCard(
                 available = ui.available,
@@ -140,7 +128,6 @@ fun RoomsScreen(onBack: () -> Unit) {
                 "of them on the same Wi-Fi. The first time two phones meet they show the same 4-digit code: confirm it on both.",
             color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp),
         )
-        Spacer(Modifier.height(bottomChrome()))
     }
 }
 

@@ -100,6 +100,7 @@ import com.ltots.app.playback.PlayerConnection
 import com.ltots.app.ui.glass.AppBackground
 import com.ltots.app.ui.glass.GlassPanel
 import com.ltots.app.ui.glass.LocalBackdrop
+import com.ltots.app.ui.glass.pageLayer
 import com.ltots.app.ui.components.Pill
 import com.ltots.app.ui.screens.DownloadsScreen
 import com.ltots.app.ui.screens.EqScreen
@@ -219,7 +220,7 @@ fun AppRoot() {
     val backdrop = rememberLayerBackdrop()
     // The page itself (background + the open tab): the floating bars at the bottom bend and blur
     // it as it scrolls under them, like liquid glass on iOS.
-    val pageBackdrop = rememberLayerBackdrop()
+    val pageBackdrop = com.ltots.app.ui.glass.rememberPageLayer()
     // Smoothness: on a phone that can't keep up, the bars bend only the background (Balanced) or
     // nothing (Light), instead of re-rendering the whole page under them on every frame.
     val effects = rememberEffects()
@@ -396,8 +397,9 @@ fun AppRoot() {
         val cover = BarsCover(chrome - 42.dp, chrome - 42.dp - (NAV_FULL - NAV_COMPACT) - (if (miniShown) MINI_FULL - MINI_COMPACT else 0.dp))
         val top = WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top)).asPaddingValues().calculateTopPadding()
 
-        CompositionLocalProvider(LocalBackdrop provides backdrop, LocalBottomChrome provides chrome, LocalBarsCover provides cover, LocalBars provides bar, LocalEffects provides effects, LocalTopInset provides top) {
-          Box(Modifier.fillMaxSize().then(if (bendPage) Modifier.layerBackdrop(pageBackdrop) else Modifier)) {
+        CompositionLocalProvider(LocalBackdrop provides backdrop, LocalBottomChrome provides chrome, LocalBarsCover provides cover, LocalBars provides bar, LocalEffects provides effects, LocalTopInset provides top,
+            androidx.compose.ui.platform.LocalViewConfiguration provides roomyTouch()) {
+          Box(Modifier.fillMaxSize().then(if (bendPage) Modifier.pageLayer(pageBackdrop) else Modifier)) {
             // The glass panels on the pages refract this layer.
             AppBackground(artwork, Modifier.fillMaxSize().then(if (backgroundUsed) Modifier.layerBackdrop(backdrop) else Modifier))
             // The pages reach up under the status bar, which stays transparent; each page leaves
@@ -470,6 +472,7 @@ fun AppRoot() {
                                         artwork, settingsPage,
                                         onOpenRooms = { CrashReport.step("open ROOMS (from Settings)"); overlay = Overlay.ROOMS },
                                         onOpenSound = { CrashReport.step("open SOUND (from Settings)"); overlay = Overlay.SOUND },
+                                        onOpenEq = { CrashReport.step("open EQ (from Settings)"); overlay = Overlay.EQ },
                                     ) { p ->
                                         CrashReport.step("Settings → ${p?.title ?: "the menu"}")
                                         settingsPage = p
@@ -560,9 +563,11 @@ private fun TabPages(
 /** The Settings tab: its menu, and the page opened from it. */
 @Composable
 private fun SettingsTab(
-    artwork: android.graphics.Bitmap?, page: SettingsPage?, onOpenRooms: () -> Unit, onOpenSound: () -> Unit, onPage: (SettingsPage?) -> Unit,
+    artwork: android.graphics.Bitmap?, page: SettingsPage?, onOpenRooms: () -> Unit, onOpenSound: () -> Unit, onOpenEq: () -> Unit, onPage: (SettingsPage?) -> Unit,
 ) {
     val holder = rememberSaveableStateHolder()
+    // The very setting a held tile goes to, until its page has gone there.
+    var spot by remember { mutableStateOf<String?>(null) }
     AnimatedContent(
         targetState = page,
         transitionSpec = {
@@ -576,10 +581,10 @@ private fun SettingsTab(
         label = "settings",
     ) { p ->
         holder.SaveableStateProvider(p?.name ?: "menu") {
-            if (p == null) SettingsScreen(onOpen = onPage)
+            if (p == null) SettingsScreen(onOpen = { to, at -> spot = at; onPage(to) }, onOpenEq = onOpenEq)
             else com.ltots.app.ui.components.SwipeBackPage(p.title, keepOffset = true, onBack = { onPage(null) }) {
-                if (p == SettingsPage.LOOK) LookScreen(artwork, top = { com.ltots.app.ui.screens.SettingsBack { onPage(null) } })
-                else SettingsPageScreen(p, onBack = { onPage(null) }, onOpenRooms, onOpenSound)
+                if (p == SettingsPage.LOOK) LookScreen(artwork, onBack = { onPage(null) }, spot = spot, onSpot = { spot = null })
+                else SettingsPageScreen(p, onBack = { onPage(null) }, onOpenRooms, onOpenSound, spot = spot, onSpot = { spot = null })
             }
         }
     }

@@ -171,11 +171,12 @@ fun DownloadsScreen(player: PlayerUi, onOpenPlayer: () -> Unit) {
     }
 
     val saved by DownloadManager.downloaded.collectAsStateWithLifecycle()
-    /** A tap on a song plays it, and the ones after it in [among] follow. It isn't saved: that's the arrow. */
+    /** A tap on a song plays it and opens Playing, and the ones after it in [among] follow. It isn't saved: that's the arrow. */
     fun play(song: YtSong, among: List<YtSong>) {
-        if (player.streaming == song.videoId) { player.togglePlay(); return }
+        if (player.streaming == song.videoId) { tappedAgain(player, onOpenPlayer); return }
         val list = among.distinctBy { it.videoId }
         player.playSongs(list, list.indexOfFirst { it.videoId == song.videoId }) { savedTrack(it, saved[it.videoId]) }
+        if (opensPlaying()) onOpenPlayer()
     }
 
     fun open(item: YtItem, among: List<YtItem>) {
@@ -294,7 +295,7 @@ private fun FloatingBar(
     val pal = LocalPalette.current
     GlassPanel(Modifier.fillMaxWidth().height(BAR_HEIGHT), shape = RoundedCornerShape(BAR_HEIGHT / 2), tintBoost = 0.1f) {
         Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (back != null) IconButton(onClick = back, Modifier.size(42.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = pal.text) }
+            if (back != null) IconButton(onClick = back, Modifier.size(46.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = pal.text) }
             else Icon(Icons.Rounded.Search, null, tint = pal.textDim, modifier = Modifier.padding(start = 12.dp, end = 10.dp).size(22.dp))
             Box(Modifier.weight(1f)) {
                 if (input.isEmpty()) Text("Song, artist or link", color = pal.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -305,10 +306,10 @@ private fun FloatingBar(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (input.isNotEmpty()) IconButton(onClick = onClear, Modifier.size(42.dp)) { Icon(Icons.Rounded.Close, "Clear", tint = pal.text) }
+            if (input.isNotEmpty()) IconButton(onClick = onClear, Modifier.size(46.dp)) { Icon(Icons.Rounded.Close, "Clear", tint = pal.text) }
             else {
-                IconButton(onClick = onListen, Modifier.size(42.dp)) { Icon(Icons.Rounded.Mic, "Listen for a song", tint = pal.text) }
-                IconButton(onClick = onPaste, Modifier.size(42.dp)) { Icon(Icons.Rounded.ContentPaste, "Paste link", tint = pal.text) }
+                IconButton(onClick = onListen, Modifier.size(46.dp)) { Icon(Icons.Rounded.Mic, "Listen for a song", tint = pal.text) }
+                IconButton(onClick = onPaste, Modifier.size(46.dp)) { Icon(Icons.Rounded.ContentPaste, "Paste link", tint = pal.text) }
             }
         }
     }
@@ -402,7 +403,7 @@ private fun SearchContent(r: SearchResult, params: String?, padding: PaddingValu
     val pal = LocalPalette.current
     val all = r.sections.sumOf { it.items.size }
     if (all == 0) { Message("Nothing found. Try other words, or paste a link.", null) {}; return }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+        LazyColumn(Modifier.fillMaxSize(), state = com.ltots.app.ui.rememberReadyList(), contentPadding = padding) {
             if (r.chips.isNotEmpty()) item(key = "chips") {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     r.chips.forEach { c -> Pill(c.text, c.selected || (params != null && c.params == params), { onChip(c) }) }
@@ -441,7 +442,7 @@ private fun CollectionContent(c: Collection, padding: PaddingValues, onToast: (S
     val missing = c.tracks.count { !done.containsKey(it.videoId) }
     val isSynced = synced.any { it.playlistId == c.id.removePrefix("VL") }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+    LazyColumn(Modifier.fillMaxSize(), state = com.ltots.app.ui.rememberReadyList(), contentPadding = padding) {
         item("header") {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -498,7 +499,7 @@ private fun CollectionContent(c: Collection, padding: PaddingValues, onToast: (S
 @Composable
 private fun ArtistContent(a: ArtistPage, padding: PaddingValues, onOpen: (YtItem, List<YtItem>) -> Unit) {
     val pal = LocalPalette.current
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+    LazyColumn(Modifier.fillMaxSize(), state = com.ltots.app.ui.rememberReadyList(), contentPadding = padding) {
         item("head") {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 NetImage(a.thumbUrl, 72.dp, CircleShape, placeholder = Icons.Rounded.Person, px = 300)
@@ -531,7 +532,7 @@ private fun ShelfContent(player: PlayerUi, onOpenPlayer: () -> Unit, onVideo: ()
     val newest = history.filter { it.state == TaskState.DONE && it.savedUri != null }.sortedByDescending { it.finishedAt }.take(12)
     var unfolded by rememberSaveable { mutableStateOf(false) }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+    LazyColumn(Modifier.fillMaxSize(), state = com.ltots.app.ui.rememberReadyList(), contentPadding = padding) {
         if (first != null) {
             item("now") { NowDownloading(first, active.size - 1, paused, unfolded) { unfolded = !unfolded } }
             if (unfolded) items(active.filter { it.id != first.id }, key = { "q" + it.id }) { TaskRow(it, player, onOpenPlayer) }
@@ -543,7 +544,7 @@ private fun ShelfContent(player: PlayerUi, onOpenPlayer: () -> Unit, onVideo: ()
                     items(newest, key = { it.id }) { t ->
                         var menu by remember { mutableStateOf(false) }
                         val mine = player.mediaId != null && player.mediaId == playable(t, saved)?.mediaId
-                        Column(Modifier.width(116.dp).clip(RoundedCornerShape(12.dp)).combinedClickable(onLongClick = { menu = true }) { playTask(t, saved, player) }.padding(bottom = 6.dp)) {
+                        Column(Modifier.width(116.dp).clip(RoundedCornerShape(12.dp)).combinedClickable(onLongClick = { menu = true }) { playTask(t, saved, player, onOpenPlayer) }.padding(bottom = 6.dp)) {
                             Box(contentAlignment = Alignment.Center) {
                                 NetImage(t.meta.coverUrl, 116.dp, RoundedCornerShape(12.dp), px = 300)
                                 if (mine) PlayingMark(player)
@@ -652,10 +653,22 @@ private fun playable(t: DownloadTask, saved: Map<String, String>): androidx.medi
     ))
 }
 
-/** Plays a download at once, here: the page stays as it is. The one that's playing already is paused, or goes on. */
-private fun playTask(t: DownloadTask, saved: Map<String, String>, player: PlayerUi) {
+/** Whether a tap on a song here opens the Playing page as well (Settings › Library & accounts › Get page). */
+internal fun opensPlaying(): Boolean = com.ltots.app.audio.AudioEngine.settings.value.getOpensPlaying
+
+/** A tap on the song that's playing already: to Playing, and it goes on if it was paused. Staying here: paused, or on again. */
+internal fun tappedAgain(player: PlayerUi, onOpenPlayer: () -> Unit) {
+    if (!opensPlaying()) { player.togglePlay(); return }
+    if (!player.isPlaying && !player.loading) player.togglePlay()
+    onOpenPlayer()
+}
+
+/** Plays a download at once and opens Playing. */
+private fun playTask(t: DownloadTask, saved: Map<String, String>, player: PlayerUi, onOpenPlayer: () -> Unit) {
     val item = playable(t, saved) ?: return
-    if (player.mediaId == item.mediaId) player.togglePlay() else player.playNow(item)
+    if (player.mediaId == item.mediaId) { tappedAgain(player, onOpenPlayer); return }
+    player.playNow(item)
+    if (opensPlaying()) onOpenPlayer()
 }
 
 /** Over the cover of the song that's playing. */
@@ -673,7 +686,7 @@ private fun QuickMenu(open: Boolean, t: DownloadTask, saved: Map<String, String>
     androidx.compose.material3.DropdownMenu(open, onDismissRequest = onDismiss) {
         @Composable fun entry(text: String, go: () -> Unit) =
             androidx.compose.material3.DropdownMenuItem(text = { Text(text) }, onClick = { onDismiss(); go() })
-        entry("Play") { playable(t, saved)?.let(player::playNow) }
+        entry("Play and stay here") { playable(t, saved)?.let(player::playNow) }
         entry("Play next") { playable(t, saved)?.let { player.enqueue(it, next = true) } }
         entry("Add to queue") { playable(t, saved)?.let { player.enqueue(it, next = false) } }
         entry("Open Playing") { playable(t, saved)?.let { if (player.mediaId != it.mediaId) player.playNow(it) }; onOpenPlayer() }
@@ -717,6 +730,12 @@ internal fun DownloadSettingsSection() {
         }
         synced.forEach { SyncedRow(it, onToast) }
     }
+    val app by com.ltots.app.audio.AudioEngine.settings.collectAsStateWithLifecycle()
+    SectionTitle("Get page")
+    SwitchRow(
+        "Open Playing with a song", app.getOpensPlaying, { on -> com.ltots.app.audio.AudioEngine.updateSettings { it.copy(getOpensPlaying = on) } },
+        sub = "A tap on a song on the Get page plays it and opens the Playing page. Off: it plays and you stay where you are.",
+    )
     FinderModelsCard()
     EngineCard(onToast)
 }
@@ -732,7 +751,7 @@ private fun TaskRow(t: DownloadTask, player: PlayerUi, onOpenPlayer: () -> Unit)
     Column(
         // A tap plays the song, whatever it's doing: saved it's the file, else it's streamed meanwhile. Held: what else there is.
         Modifier.fillMaxWidth().combinedClickable(onLongClick = { menu = true }) {
-            if (t.state == TaskState.FAILED) showLog = !showLog else playTask(t, saved, player)
+            if (t.state == TaskState.FAILED) showLog = !showLog else playTask(t, saved, player, onOpenPlayer)
         }.padding(horizontal = 12.dp, vertical = 7.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -842,7 +861,7 @@ private fun EngineCard(onToast: (String) -> Unit) {
             Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { n ->
                     Box(
-                        Modifier.size(38.dp).clip(CircleShape)
+                        Modifier.size(44.dp).clip(CircleShape)
                             .background(if (settings.concurrency == n) pal.accent else pal.text.copy(alpha = 0.08f))
                             .clickable { DownloadManager.updateSettings { it.copy(concurrency = n) } },
                         contentAlignment = Alignment.Center,

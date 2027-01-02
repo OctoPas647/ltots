@@ -15,7 +15,8 @@ import kotlin.math.exp
 
 /** One piece of evidence that the clip is a certain song. */
 data class Clue(val kind: Kind, val weight: Double, val note: String) {
-    enum class Kind { TAG, SOUND, SOUND_AI, SOUND_SPEED, LYRICS, MELODY }
+    /** SOUND_SAME: the song's own sound was found in the clip, here on the phone. */
+    enum class Kind { TAG, SOUND, SOUND_AI, SOUND_SPEED, SOUND_SAME, LYRICS, MELODY }
 }
 
 /** A song the clip might be, with everything that points to it. */
@@ -40,7 +41,7 @@ data class Identity(
     val otherName: Pair<String, String>? = null,
 ) {
     /** Recognised by its sound: this is the song, whether YouTube Music has it or not. */
-    val recognised: Boolean get() = clues.any { it.kind == Clue.Kind.SOUND || it.kind == Clue.Kind.SOUND_AI || it.kind == Clue.Kind.SOUND_SPEED }
+    val recognised: Boolean get() = clues.any { it.kind == Clue.Kind.SOUND || it.kind == Clue.Kind.SOUND_AI || it.kind == Clue.Kind.SOUND_SPEED || it.kind == Clue.Kind.SOUND_SAME }
     val key: String get() = Ranking.key(title, artist)
     val score: Double get() = Ranking.score(clues)
 }
@@ -295,6 +296,18 @@ object SongCatalog {
                 val r = JSONObject(get("https://api.deezer.com/search?limit=8&q=${enc(term)}")).optJSONArray("data")
                 best(id, (0 until (r?.length() ?: 0)).mapNotNull { deezer(r!!.getJSONObject(it)) })
             }
+    }
+
+    /** The song and its other versions (slowed, sped up, instrumental…) by the same artist, those with a preview. */
+    suspend fun versions(id: Identity): List<Entry> = withContext(Dispatchers.IO) {
+        val term = "${SongMatch.mainArtist(id.artist)} ${Ranking.baseTitle(id.title)}"
+        currentCoroutineContext().ensureActive()
+        sameSong(id, runCatching { itunes(JSONObject(get("https://itunes.apple.com/search?term=${enc(term)}&entity=song&limit=20&country=${Shazam.region().second}"))) }.getOrDefault(emptyList()))
+            .ifEmpty { listOfNotNull(find(id)).filter { it.previewUrl != null } }
+    }
+
+    internal fun sameSong(id: Identity, found: List<Entry>): List<Entry> = found.filter {
+        it.previewUrl != null && SongMatch.titleMatch(Ranking.baseTitle(id.title), Ranking.baseTitle(it.title)) >= 0.9 && SongMatch.artistMatch(id.artist, it.artist) >= 0.8
     }
 
     private suspend fun attempt(block: () -> Entry?): Entry? {

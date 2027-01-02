@@ -113,23 +113,35 @@ object MelodyIndex {
 
     /** Songs named in a video's caption or title: their previews, heard right now (at most [max]). */
     suspend fun hearNamed(context: Context, text: String, max: Int = 4): List<Entry> = withContext(Dispatchers.IO) {
-        val q = text.replace(Regex("#\\w+"), " ").replace(Regex("(?i)\\b(piano|guitar|violin|cello|sax|saxophone|flute|cover|tutorial|instrumental|version|easy|how to play|fingerstyle|ukulele|acoustic)\\b"), " ")
-            .replace(Regex("\\s+"), " ").trim().take(80)
-        if (q.length < 3) return@withContext emptyList()
-        val found = runCatching { search(q) }.getOrDefault(emptyList()).take(max)
+        val found = songsNamedIn(text).take(max)
+        if (found.isEmpty()) return@withContext emptyList()
         val dir = File(context.cacheDir, "melody-now").apply { mkdirs() }
         try {
             found.mapNotNull { (t, a, url) -> currentCoroutineContext().ensureActive(); runCatching { hear(context, url, dir) }.getOrNull()?.let { Entry(t, a, it) } }
         } finally { dir.deleteRecursively() }
     }
 
-    private suspend fun hear(context: Context, url: String, dir: File): FloatArray? {
+    /** Songs the words of a caption or title may mean: title, artist and the address of a preview. */
+    suspend fun songsNamedIn(text: String): List<Triple<String, String, String>> = withContext(Dispatchers.IO) {
+        val q = text.replace(Regex("#\\w+"), " ").replace(Regex("(?i)\\b(piano|guitar|violin|cello|sax|saxophone|flute|cover|tutorial|instrumental|version|easy|how to play|fingerstyle|ukulele|acoustic)\\b"), " ")
+            .replace(Regex("\\s+"), " ").trim().take(80)
+        if (q.length < 3) emptyList() else runCatching { search(q) }.getOrDefault(emptyList())
+    }
+
+    /** The preview at [url], as sound. */
+    suspend fun sound(context: Context, url: String): FloatArray {
+        val dir = File(context.cacheDir, "compare").apply { mkdirs() }
+        return pcm(context, url, dir)
+    }
+
+    private suspend fun hear(context: Context, url: String, dir: File): FloatArray? =
+        Melody.contourInBackground(pcm(context, url, dir)).takeIf { Melody.voiced(it) >= Melody.MIN_VOICED }
+
+    private suspend fun pcm(context: Context, url: String, dir: File): FloatArray {
         val f = File(dir, "p${url.hashCode()}.m4a")
         val c = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 8000; readTimeout = 15000 }
         try { c.inputStream.use { inp -> f.outputStream().use { inp.copyTo(it) } } } finally { c.disconnect() }
-        val pcm = ClipLoader.decode(context, Uri.fromFile(f), maxSeconds = 30)
-        f.delete()
-        return Melody.contourInBackground(pcm).takeIf { Melody.voiced(it) >= Melody.MIN_VOICED }
+        try { return ClipLoader.decode(context, Uri.fromFile(f), maxSeconds = 30) } finally { f.delete() }
     }
 
     private fun get(url: String): String {
