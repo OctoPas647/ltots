@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import com.ltots.app.ui.bottomChrome
 import com.ltots.app.ui.glass.TopBlur
 import com.ltots.app.ui.glass.blurEdge
+import com.ltots.app.ui.glass.pageLayer
 import com.ltots.app.ui.theme.LocalPalette
 import com.ltots.app.ui.topInset
 import kotlinx.coroutines.delay
@@ -156,7 +157,7 @@ private val BAR = 56.dp
 /**
  * A page with its way back and its title always there at the top of the screen. The title is that of the section being
  * read, and changes as the next one comes up; the page's own name stands small above it. What scrolls up
- * under it fades away.
+ * under it blurs, like at the top of the Library.
  *
  * [spot]: a setting to go to at once (see [Modifier.spot]); [onSpot] when that's done; [bring] has it built first, on a page
  * that only builds what's on the screen. [left]: how many px are left to scroll; [scrolled]: how many
@@ -172,6 +173,8 @@ fun StickyPage(
     val spots = remember { PageSpots() }
     // (Only then is it asked where it is: before, it may still be somewhere else.)
     LaunchedEffect(spot) { if (spot != null) { bring(spot); spots.wanted = spot } }
+    val layer = com.ltots.app.ui.glass.rememberPageLayer()
+    val blurs = com.ltots.app.ui.glass.topBlurs()
     val barEnd = topInset() + BAR
     var from by remember { mutableStateOf(0f) }
     val barPx = with(density) { barEnd.toPx() }
@@ -193,8 +196,11 @@ fun StickyPage(
         onSpot()
     }
     Box(modifier.fillMaxSize().onGloballyPositioned { from = it.positionInWindow().y }) {
-        CompositionLocalProvider(LocalSpots provides spots) { page(barEnd + 6.dp) }
-        TopBlur(null, barEnd) { blurEdge(barPx, scrolled()) }
+        Box(Modifier.fillMaxSize().then(if (blurs) Modifier.pageLayer(layer) else Modifier)) {
+            CompositionLocalProvider(LocalSpots provides spots, com.ltots.app.ui.glass.LocalFlatPanels provides blurs) { page(barEnd + 6.dp) }
+        }
+        // (Down to a little below the title: nothing with an edge touches its letters.)
+        TopBlur(layer, barEnd + 10.dp) { blurEdge(barPx + 10.dp.toPx(), scrolled()) }
         Row(Modifier.fillMaxWidth().padding(top = topInset()).height(BAR).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Floating(true, CircleShape, Modifier.size(44.dp)) {
                 Box(Modifier.fillMaxSize().clickable(onClick = onBack), contentAlignment = Alignment.Center) {

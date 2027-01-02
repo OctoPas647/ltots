@@ -314,7 +314,7 @@ fun rememberGestureNav(): Boolean {
 /** How big everything that can be tapped is for a finger, at the least: what's drawn smaller takes the touches around it too, up to the next button. */
 private val TOUCH = androidx.compose.ui.unit.DpSize(56.dp, 56.dp)
 
-/** The phone's own way with touches, with more room around every button (Android asks for 48 dp; testers still missed some). */
+/** The phone's own way with touches, with more room around every button (Android asks for 48 dp, which was still easy to miss). */
 @Composable
 internal fun roomyTouch(): androidx.compose.ui.platform.ViewConfiguration {
     val phone = androidx.compose.ui.platform.LocalViewConfiguration.current

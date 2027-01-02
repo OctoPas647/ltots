@@ -184,8 +184,8 @@ fun LookScreen(artwork: android.graphics.Bitmap? = null, onBack: () -> Unit = {}
                     if (level == Effects.LIGHT) "Smoothness is on Light (Settings › Battery): the glass is plain frosted, without blur or bending, so these two are off for now."
                     else if (level == Effects.BALANCED) "Smoothness is on Balanced (Settings › Battery): the glass bends without blurring, so Blur is off for now." +
                         (if (cfg.pureBlack) " On the AMOLED themes the bars sit on pure black too." else "")
-                    else if (cfg.pureBlack) "Blur and Refraction show on the bars at the bottom, bending the page as it scrolls under them, and Blur at the top of the Library. The panels sit on pure black, which looks the same bent or not. (On this page the bars stay plain, so that the sliders move smoothly.)"
-                    else "Blur and Refraction bend what's behind the glass: the animated colours under the panels, and the page scrolling under the bars at the bottom (except on this one, so that the sliders move smoothly). Blur is also what the top of the Library fades into.",
+                    else if (cfg.pureBlack) "Blur and Refraction show on the bars at the bottom, bending the page as it scrolls under them, and Blur at the top of the Library and of these pages. The panels sit on pure black, which looks the same bent or not. (On this page the bars stay plain, so that the sliders move smoothly.)"
+                    else "Blur and Refraction bend what's behind the glass: the animated colours under the panels, and the page scrolling under the bars at the bottom (except on this one, so that the sliders move smoothly). Blur is also what the top of the Library and of these pages fades into.",
                     color = pal.textFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp),
                 )
                 LabeledSlider("Frost / tint", cfg.glassTint, { v -> set { it.copy(glassTint = v) } }, 0f..0.7f, pct(cfg.glassTint / 0.7f))

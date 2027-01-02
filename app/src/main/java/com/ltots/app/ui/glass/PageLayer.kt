@@ -82,14 +82,13 @@ fun topBlurs(): Boolean = LocalEffects.current == Effects.FULL && LocalThemeConf
  *
  * It's laid over the page as it is, background and all, and is see-through only where it ends: so the page under it is drawn
  * once, whatever it's made of.
- * Without blur (Smoothness, or Blur at 0) the page fades into its background there instead; so it does with [page] null,
- * for pages made of glass panels: to blur those, each would have to be made again for every frame (Look scrolled half as fast).
+ * Without blur (Smoothness, or Blur at 0) the page fades into its background there instead. A page with glass panels needs [LocalFlatPanels].
  */
 @Composable
-fun TopBlur(page: PageLayer?, height: Dp, edge: Density.() -> Float) {
+fun TopBlur(page: PageLayer, height: Dp, edge: Density.() -> Float) {
     val cfg = LocalThemeConfig.current
     val tint = LocalPalette.current.glassTint.copy(alpha = cfg.glassTint.coerceIn(0f, 0.9f))
-    if (page == null || !topBlurs()) { Background(height, edge); return }
+    if (!topBlurs()) { Background(height, edge); return }
     // A light blur first, and the full one over it from a little further up.
     Strip(page, height, cfg.blurDp * 0.28f, null, 0.4f, 1f, edge)
     Strip(page, height, cfg.blurDp, tint, 0f, 0.65f, edge)

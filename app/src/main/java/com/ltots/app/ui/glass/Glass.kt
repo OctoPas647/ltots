@@ -60,6 +60,12 @@ import kotlin.math.sin
  */
 val LocalGlassOverContent = staticCompositionLocalOf { false }
 
+/**
+ * True on a page that's blurred at its top (the settings): its panels keep their tint and rim, but don't bend the soft
+ * background behind them. Every panel that does is made afresh for the page and again for the blur over it, and a page of them scrolled half as fast.
+ */
+val LocalFlatPanels = staticCompositionLocalOf { false }
+
 /** The layer everything glass refracts. Provided by the app root. */
 val LocalBackdrop = staticCompositionLocalOf<com.kyant.backdrop.Backdrop?> { null }
 
@@ -89,6 +95,7 @@ fun Modifier.glass(
 ): Modifier {
     val backdrop = LocalBackdrop.current
     val overContent = LocalGlassOverContent.current
+    val flat = LocalFlatPanels.current && !overContent
     val cfg = LocalThemeConfig.current
     val pal = LocalPalette.current
     val surface = (tint ?: pal.glassTint).copy(alpha = (cfg.glassTint + tintBoost).coerceIn(0f, 0.95f))
@@ -128,6 +135,7 @@ fun Modifier.glass(
             // black still gives black. So that work is skipped on the graphics chip entirely and
             // the black is painted directly; it looks exactly the same (the rim light stays).
             plainBlack = cfg.pureBlack && !bendsPage,
+            flat = flat,
             // (A panel has only the soft background behind it: blurred, that's the same picture.)
             blurDp = if (bendsPage) cfg.blurDp * strength else 0f,
             refraction = if (refract) cfg.refraction * strength else 0f,
@@ -139,7 +147,7 @@ fun Modifier.glass(
     val effects: BackdropEffectScope.() -> Unit = remember(look) {
         {
             val l = look.value
-            if (!l.plainBlack) {
+            if (!l.plainBlack && !l.flat) {
                 vibrancy()
                 if (l.blurDp > 0.01f) blur(l.blurDp.dp.toPx())
                 if (l.refraction > 0.01f) {
@@ -163,7 +171,7 @@ fun Modifier.glass(
     val highlight = remember(look) { { look.value.rimLight.let { if (it > 0.01f) Highlight.Default.copy(alpha = it) else null } } }
     val shadow = remember(look) { { look.value.shadowAlpha.let { if (it > 0f) Shadow(radius = 20.dp, color = Color.Black.copy(alpha = it)) else null } } }
     val shapeOf = remember(shape) { { shape } }
-    val source = if (cfg.pureBlack && !bendsPage) remember { emptyBackdrop() } else backdrop
+    val source = if (flat || (cfg.pureBlack && !bendsPage)) remember { emptyBackdrop() } else backdrop
     return here.drawBackdrop(
         backdrop = source,
         shape = shapeOf,
@@ -206,6 +214,7 @@ fun pageBase(pureBlack: Boolean, dark: Boolean): Color = when {
 private data class GlassLook(
     val surface: Color,
     val plainBlack: Boolean,
+    val flat: Boolean,
     val blurDp: Float,
     val refraction: Float,
     val rimLight: Float,
